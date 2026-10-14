@@ -1,0 +1,25 @@
+{
+  "name": "facet",
+  "productName": "Facet",
+  "version": "0.1.0",
+  "description": "Facet: parametric jewellery CAD for Mac and Windows",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "app": "vite build && electron .",
+    "shot": "vite build && electron . --shot=shot.png",
+    "test": "node src/kernel.test.ts"
+  },
+  "dependencies": {
+    "manifold-3d": "3.5.4",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.186.0",
+    "electron": "44.7.2",
+    "typescript": "7.0.2",
+    "vite": "8.3.4"
+  }
+}
