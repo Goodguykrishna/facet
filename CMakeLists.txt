@@ -24,3 +24,34 @@ add_executable(core_test tests/core_test.cpp)
 target_link_libraries(core_test PRIVATE facet_core)
 enable_testing()
 add_test(NAME core COMMAND core_test)
+
+# ---- desktop app (Qt 6: Metal on macOS, Direct3D on Windows) ----
+find_package(Qt6 REQUIRED COMPONENTS Widgets Gui GuiPrivate Concurrent ShaderTools)
+qt_standard_project_setup()
+
+set(APP_ICON "")
+if(APPLE)
+  set(APP_ICON ${CMAKE_BINARY_DIR}/Facet.icns)
+  add_custom_command(OUTPUT ${APP_ICON}
+    COMMAND ${CMAKE_SOURCE_DIR}/tools/make-icns.sh ${CMAKE_SOURCE_DIR}/build/icon.png ${APP_ICON}
+    DEPENDS ${CMAKE_SOURCE_DIR}/build/icon.png)
+  set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+
+qt_add_executable(Facet MACOSX_BUNDLE WIN32
+  src/app/main.cpp
+  src/app/Document.cpp
+  src/app/Viewport.cpp
+  src/app/ScrubField.cpp
+  src/app/MainWindow.cpp
+  ${APP_ICON})
+target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent)
+qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
+  src/app/shaders/mesh.vert src/app/shaders/mesh.frag
+  src/app/shaders/line.vert src/app/shaders/line.frag)
+set_target_properties(Facet PROPERTIES
+  MACOSX_BUNDLE_GUI_IDENTIFIER in.facet.cad
+  MACOSX_BUNDLE_BUNDLE_NAME Facet
+  MACOSX_BUNDLE_ICON_FILE Facet.icns
+  MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+  MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})

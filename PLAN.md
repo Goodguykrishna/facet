@@ -27,15 +27,18 @@ Sources: vendor pages, Stuller/Gemvision announcements, the McNeel (Rhino) forum
 
 ---
 
-## 2. Architecture decision (revised 2026-10-15)
+## 2. Architecture (final, 2026-10-15): fully C++, built the way Rhino and Blender are
 
-| Layer | Choice | Why |
+| Layer | Choice | What we copied |
 |---|---|---|
-| App shell + UI | Electron + TypeScript | One codebase for Mac and Windows; installs as a normal app (`/Applications/Facet.app`, Windows installer). Same approach as Figma desktop, VS Code, Discord, Claude and Plasticity CAD. The UI is not the secret, so being readable costs little. |
-| **Geometry kernel (all builders, gems, booleans, file I/O)** | **C++17** using Manifold (Apache-2), later OCCT (LGPL) and openNURBS (Rhino's free SDK) | This is the IP. C++ is the hardest to reverse (JS and C# decompile almost to source, and Matrix itself is .NET). It is the fastest option, and the libraries we need for STEP and .3dm are C++ anyway. |
-| How the kernel ships | 1) **WebAssembly** now: one build runs on Mac and Windows. 2) **Native addon** later: multithreaded, faster, harder to crack. Same C++ source for both. | — |
+| Language | **C++20** for the whole app | Rhino, Blender, KeyShot |
+| Geometry kernel | `src/core/`: our builders + parametric graph on **Manifold** (watertight booleans, multithreaded) | Matrix's Dynamic Commands + Parametric History |
+| Exact NURBS + STEP | **Open CASCADE** (next) | Rhino's NURBS kernel role |
+| .3dm in/out | **openNURBS**, McNeel's own library (`third_party/opennurbs`) | Rhino's file format |
+| UI | **Qt 6 Widgets + RHI** (Metal on Mac, Direct3D on Windows), Blender-style dark theme | DaVinci Resolve / Maya UI stack, Blender layout |
+| Renderer | Our RHI shaders now; **Cycles** (Apache-2) for final renders later | Blender + Rhino both use Cycles |
 
-The TS geometry written so far (`src/core/*.ts`, ~600 lines) is the reference implementation and test oracle. It gets ported to C++ before the kernel grows.
+The TypeScript/Electron prototype lives in `legacy/` as reference only.
 
 ### Protection (be realistic)
 - Every desktop app gets cracked eventually. Matrix cracks are sold openly on IndiaMART and eBay. The goal is to make cracking expensive and make paying more convenient.
@@ -75,21 +78,22 @@ The TS geometry written so far (`src/core/*.ts`, ~600 lines) is the reference im
 ## 3b. Code layout
 
 ```
-electron/        app shell, dialogs, app:// server, --shot screenshot mode
-src/main.ts      UI (Blender-style shell)
-src/worker.ts    runs the kernel off the UI thread
-src/core/*.ts    reference kernel (TS) → being ported to kernel/ (C++)
-build/icon.png   app icon (tools/make-icon.py)
+src/core/      C++ kernel (no UI): math, data (sizes/metals/stones/profiles/shapes), gems, solid, graph, builders
+src/app/       Qt app: MainWindow (ribbon, History, Properties, Production), Viewport (RHI), Document (undo, files, threads)
+src/app/shaders  GLSL → compiled to Metal/D3D/Vulkan by qsb at build time
+tests/core_test.cpp   M1 acceptance: replays the MatrixGold Quick Start
+tools/package-mac.sh  build → test → bundle → prune → fix paths → sign → DMG → install to /Applications
 ```
 
 **Commands:**
 
 | Command | What it does |
 |---|---|
-| `npm test` | Run the test suite |
-| `npm run app` | Run from source |
-| `npm run dist:mac` | Build `release/Facet-x.y.z-arm64.dmg` + `release/mac-arm64/Facet.app` |
-| `npm run dist:win` | Windows installer (build on Windows or CI) |
+| `cmake -S . -B build-rel -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew && cmake --build build-rel` | Build |
+| `./build-rel/core_test` | Run the M1 acceptance test |
+| `tools/package-mac.sh` | Build the Mac app and DMG and install to /Applications (refuses to package if the tests fail) |
+| `Facet --shot out.png` | Headless screenshot for automated checks |
+| Windows | Same CMake project with MSVC + Qt for Windows + vcpkg (manifold, opencascade); not set up yet |
 
 ## 4. Version 1 feature list (Matrix 9 + MatrixGold 4 parity)
 

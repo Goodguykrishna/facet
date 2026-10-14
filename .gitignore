@@ -7,3 +7,4 @@ third_party/
 *.png
 !build/icon.png
 .DS_Store
+release/
