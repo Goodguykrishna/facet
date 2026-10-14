@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
+  <title>Facet</title>
+  <script type="module" crossorigin src="./assets/index-BxUSPAAJ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index--in21210.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">◆ Facet</div>
+      <nav id="menus"></nav>
+      <div id="docname">Untitled</div>
+    </header>
+    <aside id="toolbar"></aside>
+    <main id="viewport">
+      <div id="vp-header">
+        <div class="seg" id="shading">
+          <button data-mode="material" class="on" title="Material preview">Material</button>
+          <button data-mode="studio" title="White studio">Studio</button>
+          <button data-mode="clay" title="Clay / form check">Clay</button>
+        </div>
+        <div class="seg">
+          <button data-view="front" title="Front (1)">Front</button>
+          <button data-view="side" title="Side (3)">Side</button>
+          <button data-view="top" title="Top (7)">Top</button>
+          <button data-view="frame" title="Frame all (F)">Frame</button>
+        </div>
+      </div>
+      <div id="vp-errors"></div>
+      <div id="vp-busy">Building…</div>
+    </main>
+    <aside id="sidebar">
+      <section id="outliner">
+        <div class="panel-title">Outliner</div>
+        <div id="outliner-list"></div>
+      </section>
+      <section id="props">
+        <div class="panel-title" id="props-title">Properties</div>
+        <div id="props-body"></div>
+      </section>
+    </aside>
+    <footer id="statusbar"></footer>
+  </div>
+</body>
+</html>

@@ -1,5 +1,9 @@
+legacy/node_modules
+legacy/dist
+legacy/release
 node_modules
-dist
-release
+build-*/
+third_party/
 *.png
 !build/icon.png
+.DS_Store

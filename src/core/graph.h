@@ -1,0 +1,122 @@
+// Parametric history: nodes (Matrix "Dynamic Commands") with typed inputs, cached incremental evaluation.
+#pragma once
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "gems.h"
+#include "math.h"
+#include "solid.h"
+
+namespace facet {
+
+using Value = std::variant<double, std::string, bool>;
+
+struct Node {
+  std::string id, type, name;
+  bool visible = true;
+  std::map<std::string, Value> p;
+  double num(const std::string& k) const;
+  const std::string& str(const std::string& k) const;
+  bool flag(const std::string& k) const;
+  std::vector<std::string> list(const std::string& k) const;  // comma-separated refs
+};
+
+// ---- outputs ----
+enum class Kind { None, Curve, Profiles, Solid, Gems };
+struct Station { double u, w, h; std::string profile; };
+struct GemInst {
+  GemSpec spec;
+  Frame frame;          // girdle centre, table along +z
+  double rest = 0;      // girdle centre → supporting rail/surface (for heads that sit on it)
+};
+struct Output {
+  Kind kind = Kind::None;
+  std::shared_ptr<const Curve> curve;  // Curve: itself; Profiles: their rail
+  std::vector<Station> stations;
+  Mesh solid;
+  std::string metal;
+  std::set<std::string> owns;   // gem nodes this solid sets (their open seat cutters must not cut it)
+  std::vector<GemInst> gems;
+  bool autoSeat = true;         // gems: cut open seats into other metal automatically
+  std::vector<float> lines;     // construction curves for display
+  std::string error;
+};
+
+// ---- builder registry (drives the UI) ----
+enum class PKind { Number, Enum, Bool, Ref, RefList, Text };
+struct ParamDef {
+  std::string key, label;
+  PKind kind = PKind::Number;
+  double min = 0, max = 1, step = 0.1;
+  std::string unit;
+  std::vector<std::pair<std::string, std::string>> options;  // Enum
+  Kind accepts = Kind::None;                                 // Ref / RefList
+  std::string tip;
+  std::string showIf;  // "key=value": only shown when another param matches
+};
+struct Ctx;
+struct BuilderDef {
+  std::string type, label, category, prompt;
+  std::vector<ParamDef> params;
+  std::map<std::string, Value> defaults;
+  Kind out;
+  std::function<Output(const Node&, Ctx&)> build;
+};
+const std::vector<BuilderDef>& builders();
+const BuilderDef* builder(const std::string& type);
+
+// ---- evaluation ----
+struct Part {
+  std::string nodeId;
+  enum Role { Metal, Gem, Line } role;
+  std::string material;  // metal / stone key
+  Mesh mesh;             // Metal: final cut mesh. Gem: template (draw once per frame)
+  std::vector<Frame> frames;  // Gem instances
+  std::vector<float> lines;
+  double volume = 0, weight = 0;  // mm³; grams (metal, after union) or carats (gem total)
+  int count = 0;
+};
+struct Stats {
+  double metalVolume = 0, metalGrams = 0, carats = 0, ms = 0;
+  int stones = 0;
+  size_t tris = 0;
+  std::map<std::string, double> gramsByMetal;
+  std::vector<std::string> errors;
+  bool watertight = true;
+};
+struct Result {
+  std::vector<Part> parts;
+  Stats stats;
+  Mesh metalUnion;  // what goes to the printer
+};
+
+class Graph {
+ public:
+  Result evaluate(const std::vector<Node>& nodes);
+  void clearCache() { cache_.clear(); }
+
+ private:
+  struct Entry { std::string hash; std::shared_ptr<const Output> out; };
+  std::map<std::string, Entry> cache_;
+  friend struct Ctx;
+};
+
+/** Passed to builders: resolves inputs (evaluating them first). */
+struct Ctx {
+  Graph& g;
+  const std::map<std::string, const Node*>& byId;
+  std::map<std::string, std::string>& hashes;
+  std::map<std::string, std::shared_ptr<const Output>>& outs;
+  std::set<std::string>& visiting;
+  std::shared_ptr<const Output> input(const std::string& id, Kind want, std::string& err);
+  std::shared_ptr<const Output> eval(const Node& n);
+};
+
+std::vector<Node> quickStartScene();  // Matrix Quick Start ring, built from Facet nodes
+
+}  // namespace facet
