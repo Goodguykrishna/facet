@@ -27,34 +27,69 @@ Sources: vendor pages, Stuller/Gemvision announcements, the McNeel (Rhino) forum
 
 ---
 
-## 2. Core decision (final, 2026-10-15): our own app, written from scratch
+## 2. Architecture decision (revised 2026-10-15)
 
-Facet is a standalone desktop app with one codebase for both Mac and Windows. It is not a Blender add-on or a Blender fork. We borrow ideas from Blender (UI layout, scrubbable fields, outliner), from Matrix (builders + live recall) and from Octane/Houdini (render, procedural), and write the code ourselves.
-
-| Layer | Choice | Licence |
+| Layer | Choice | Why |
 |---|---|---|
-| Desktop shell | Electron (the same approach as Plasticity CAD) | MIT |
-| Viewport / render | three.js, PBR + transmission/dispersion gems. A path tracer comes later. | MIT |
-| Solid kernel | **Manifold** (WASM): booleans, hulls, volumes, watertight output | Apache-2 |
-| NURBS / STEP (v2) | opencascade.js (OCCT WASM) | LGPL (dynamic link, fine for closed source) |
-| Builders | `src/kernel.ts`: our own parametric builders, pure functions of params | ours, closed |
-| UI | `src/main.ts`: vanilla TS, Blender-style dark shell | ours, closed |
+| App shell + UI | Electron + TypeScript | One codebase for Mac and Windows; installs as a normal app (`/Applications/Facet.app`, Windows installer). Same approach as Figma desktop, VS Code, Discord, Claude and Plasticity CAD. The UI is not the secret, so being readable costs little. |
+| **Geometry kernel (all builders, gems, booleans, file I/O)** | **C++17** using Manifold (Apache-2), later OCCT (LGPL) and openNURBS (Rhino's free SDK) | This is the IP. C++ is the hardest to reverse (JS and C# decompile almost to source, and Matrix itself is .NET). It is the fastest option, and the libraries we need for STEP and .3dm are C++ anyway. |
+| How the kernel ships | 1) **WebAssembly** now: one build runs on Mac and Windows. 2) **Native addon** later: multithreaded, faster, harder to crack. Same C++ source for both. | — |
 
-Closed source and fully ours: no GPL, so we can sell licences normally.
+The TS geometry written so far (`src/core/*.ts`, ~600 lines) is the reference implementation and test oracle. It gets ported to C++ before the kernel grows.
 
-## 3. Architecture (as built)
+### Protection (be realistic)
+- Every desktop app gets cracked eventually. Matrix cracks are sold openly on IndiaMART and eBay. The goal is to make cracking expensive and make paying more convenient.
+- **What we protect:**
+  - The C++ kernel, compiled to native/WASM with symbols stripped.
+  - Signed builds (Apple notarization, Windows code-signing).
+  - Licence activation with a 30-day offline grace (vs Matrix's 12 h).
+- **What can't be pirated:** server-side features. Live metal/gem price quotes, the cloud gem/setting library, AI design, render farm and team sync all run on our servers.
+
+## 3. Pipeline: where a Facet file goes, who receives it, in what format
+
+| Receiver | What they need | Facet output |
+|---|---|---|
+| **Resin/wax printer** (Formlabs, Asiga, Envisiontec, Chitubox) | One watertight solid in mm, metal only, shrinkage-compensated | **STL** + **3MF**. Metal union of all parts. Optional scale per alloy (e.g. +1.5 % for 18K). |
+| **CNC wax milling / CAM** | Exact surfaces | **STEP / IGES** via OCCT (v2), and STL |
+| **Caster** | Weight per alloy, sprue points, thin-wall warnings | Job card + thickness check |
+| **Stone setter / bench jeweller** | Stone list (shape, mm, count, ct, setting style), ring size + region, top/front/side views with dimensions, finishing notes | **PDF job card** (one click) |
+| **KeyShot** (renders) | Separate, named objects per material so KeyShot material templates auto-assign | **GLB / FBX / OBJ** with objects named `Metal_18K_Yellow`, `Gem_Diamond_Round_6.50` … plus **.3dm** |
+| **Blender** | The same | **GLB** (best), FBX, OBJ, STL |
+| **Matrix / Rhino** users | Native file with layers | **.3dm** export with layers per metal and per stone type (openNURBS) |
+| **Customer** | Approval image, 360° spin, AR on their phone | PNG, MP4 turntable, **USDZ** (iPhone AR Quick Look) / GLB (Android) |
+| **Shop owner** | Price | Quote PDF: weight × live gold rate + stones + labour |
+
+**Inputs:**
+- **.3dm** from Matrix/Rhino. Geometry and gems come through; Matrix's parametric history can't, because it's proprietary.
+- **STL/OBJ/GLB** from Blender, scans, or older JewelCAD exports.
+- **STEP** (v2).
+- **Gem scans.**
+
+**Checks before anything leaves Facet:**
+1. Watertight single solid.
+2. No gem–metal or gem–gem clash.
+3. Minimum wall ≥ 0.6 mm and prong ≥ 0.8 mm (thresholds configurable per caster).
+4. Ring size matches the region chart.
+5. Weight is computed on the final union.
+
+## 3b. Code layout
 
 ```
-electron/main.cjs   window, app:// file server, save/open dialogs, --shot=PATH screenshot mode
-src/main.ts         UI: menus, toolbar, viewport, outliner, properties, report, undo, files
-src/worker.ts       runs the kernel off the UI thread (latest edit wins)
-src/kernel.ts       builders: shank, gem (7 cuts), prong head, pavé; sizes, metals, stones, STL
-src/kernel.test.ts  `npm test`: weights, carats, every cut, 500-stone speed gate
+electron/        app shell, dialogs, app:// server, --shot screenshot mode
+src/main.ts      UI (Blender-style shell)
+src/worker.ts    runs the kernel off the UI thread
+src/core/*.ts    reference kernel (TS) → being ported to kernel/ (C++)
+build/icon.png   app icon (tools/make-icon.py)
 ```
 
-**Speed trick:** Manifold's rotate costs ~1 ms per call, so pavé copies one stone/cutter mesh into every position in plain JS and builds one solid per batch (a checkerboard split when copies could touch). 529 stones are cut and beaded in 0.68 s on the M4.
+**Commands:**
 
-**Commands:** `npm test` · `npm run app` (build + open) · `npm run shot` (headless screenshot).
+| Command | What it does |
+|---|---|
+| `npm test` | Run the test suite |
+| `npm run app` | Run from source |
+| `npm run dist:mac` | Build `release/Facet-x.y.z-arm64.dmg` + `release/mac-arm64/Facet.app` |
+| `npm run dist:win` | Windows installer (build on Windows or CI) |
 
 ## 4. Version 1 feature list (Matrix 9 + MatrixGold 4 parity)
 

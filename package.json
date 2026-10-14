@@ -10,16 +10,74 @@
     "build": "vite build",
     "app": "vite build && electron .",
     "shot": "vite build && electron . --shot=shot.png",
-    "test": "node src/kernel.test.ts"
-  },
-  "dependencies": {
-    "manifold-3d": "3.5.4",
-    "three": "0.186.1"
+    "test": "node src/kernel.test.ts",
+    "dist:mac": "vite build && electron-builder --mac",
+    "dist:win": "vite build && electron-builder --win"
   },
   "devDependencies": {
     "@types/three": "0.186.0",
     "electron": "44.7.2",
+    "electron-builder": "26.15.3",
     "typescript": "7.0.2",
-    "vite": "8.3.4"
+    "vite": "8.3.4",
+    "manifold-3d": "3.5.4",
+    "three": "0.186.1"
+  },
+  "author": "Facet",
+  "build": {
+    "appId": "in.facet.cad",
+    "productName": "Facet",
+    "copyright": "\u00a9 2026 Facet",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "Facet"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "fileAssociations": [
+      {
+        "ext": "facet",
+        "name": "Facet project",
+        "role": "Editor"
+      }
+    ]
   }
 }
