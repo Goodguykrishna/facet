@@ -1,0 +1,95 @@
+# Build and test Facet on Linux, macOS and Windows: core tests, document tests and the app's own UI self-test.
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  MANIFOLD_REF: v3.5.4
+  QT_VERSION: 6.8.3
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: macos, os: macos-14 }
+          - { name: windows, os: windows-2022 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-xkb1 libvulkan-dev xvfb mesa-vulkan-drivers
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: qtshadertools
+          cache: true
+
+      - name: Manifold (cache)
+        id: manifold-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/deps
+          key: manifold-${{ env.MANIFOLD_REF }}-static-${{ matrix.os }}-1
+      - name: Manifold (build)
+        if: steps.manifold-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$MANIFOLD_REF" https://github.com/elalish/manifold.git "$RUNNER_TEMP/manifold"
+          cmake -S "$RUNNER_TEMP/manifold" -B "$RUNNER_TEMP/manifold-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMANIFOLD_TEST=OFF -DMANIFOLD_CBIND=OFF -DMANIFOLD_PAR=OFF -DBUILD_SHARED_LIBS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/deps"
+          cmake --build "$RUNNER_TEMP/manifold-build" --parallel
+          cmake --install "$RUNNER_TEMP/manifold-build"
+
+      - name: Configure
+        run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/deps" -DQT_NO_PRIVATE_MODULE_WARNING=ON
+      - name: Build
+        run: cmake --build build-ci --parallel
+
+      - name: Core tests
+        run: ./build-ci/core_test
+      - name: Document tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./build-ci/document_test
+
+      - name: UI self-test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" ./build-ci/Facet --selftest "$RUNNER_TEMP/selftest"
+      - name: UI self-test (macOS)
+        if: runner.os == 'macOS'
+        run: ./build-ci/Facet.app/Contents/MacOS/Facet --selftest "$RUNNER_TEMP/selftest"
+      - name: UI self-test (Windows)
+        if: runner.os == 'Windows'
+        run: ./build-ci/Facet.exe --selftest "$RUNNER_TEMP/selftest"
+      - name: Self-test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-${{ matrix.name }}
+          path: ${{ runner.temp }}/selftest
+          if-no-files-found: ignore
