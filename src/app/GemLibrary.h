@@ -30,6 +30,7 @@ class GemLibrary : public QWidget {
  private:
   void refresh();
   void fillShapes();
+  void fillStyles();
   std::map<std::string, facet::Value> p_;
   QListWidget *styles_, *shapes_;
   QLabel* title_;

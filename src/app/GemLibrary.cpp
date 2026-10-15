@@ -37,24 +37,19 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
 
-  auto* h1 = new QLabel("CUT STYLE");
-  h1->setObjectName("section");
-  v->addWidget(h1);
-  styles_ = iconGrid(40, 58);
-  for (auto& c : cutStyles()) {
-    auto* it = new QListWidgetItem(gemThumb(c.key == "briolette" ? "pear" : "round", c.key), qs(c.label), styles_);
-    it->setData(Qt::UserRole, qs(c.key));
-    it->setToolTip(qs(c.label));
-  }
-  styles_->setFixedHeight(76 * 3 + 6);
-  v->addWidget(styles_);
-
-  auto* h2 = new QLabel("SHAPE");
+  auto* h2 = new QLabel("1  SHAPE");
   h2->setObjectName("section");
   v->addWidget(h2);
   shapes_ = iconGrid(44, 60);
   shapes_->setFixedHeight(78 * 3 + 6);
   v->addWidget(shapes_);
+
+  auto* h1 = new QLabel("2  CUT STYLE");
+  h1->setObjectName("section");
+  v->addWidget(h1);
+  styles_ = iconGrid(40, 58);
+  styles_->setFixedHeight(76 * 3 + 6);
+  v->addWidget(styles_);
 
   title_ = new QLabel;
   title_->setObjectName("gemTitle");
@@ -121,7 +116,6 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
     p_["cut"] = c;
     const CutStyle_& cs = cutStyle(c);
     p_["depth"] = c == "brilliant" || c == "step" ? gemShape(std::get<std::string>(p_["shape"])).depth : cs.depth;
-    fillShapes();
     refresh();
   });
   connect(shapes_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
@@ -133,6 +127,7 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
     p_["W"] = W;
     std::string c = std::get<std::string>(p_["cut"]);
     if (c == "brilliant" || c == "step") { p_["cut"] = gs.step ? std::string("step") : std::string("brilliant"); p_["depth"] = gs.depth; }
+    fillStyles();
     refresh();
   });
   connect(chart_, &QComboBox::activated, this, [this](int i) {
@@ -159,14 +154,22 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
   refresh();
 }
 
+// designers pick the outline first, then the cut: shapes show their natural cut, cuts are drawn in the chosen shape
 void GemLibrary::fillShapes() {
-  std::string cut = std::get<std::string>(p_["cut"]), cur = std::get<std::string>(p_["shape"]);
   shapes_->clear();
   for (auto& [k, gs] : gemShapes()) {
-    std::string c = cut == "brilliant" || cut == "step" ? (gs.step ? "step" : "brilliant") : cut;
-    auto* it = new QListWidgetItem(gemThumb(k, c), qs(gs.label), shapes_);
+    auto* it = new QListWidgetItem(gemThumb(k, gs.step ? "step" : "brilliant"), qs(gs.label), shapes_);
     it->setData(Qt::UserRole, qs(k));
-    if (k == cur) it->setSelected(true);
+  }
+  fillStyles();
+}
+void GemLibrary::fillStyles() {
+  const std::string shape = std::get<std::string>(p_["shape"]);
+  styles_->clear();
+  for (auto& c : cutStyles()) {
+    auto* it = new QListWidgetItem(gemThumb(c.key == "briolette" ? "pear" : shape, c.key), qs(c.label), styles_);
+    it->setData(Qt::UserRole, qs(c.key));
+    it->setToolTip(qs(c.label));
   }
 }
 
