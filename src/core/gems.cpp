@@ -53,6 +53,13 @@ std::vector<V2> gemOutline(const std::string& shape, double L, double Wd, int n)
   else if (shape == "asscher" || shape == "octagon") p = cutRect(0.586);
   else if (shape == "baguette") p = cutRect(0.0001);
   else if (shape == "hexagon") p = {{1, -0.5}, {1, 0.5}, {0, 1}, {-1, 0.5}, {-1, -0.5}, {0, -1}};
+  else if (shape == "triangle") p = {{1, -1}, {0, 1}, {-1, -1}};
+  else if (shape == "kite") p = {{0, -1}, {1, 0.35}, {0, 1}, {-1, 0.35}};
+  else if (shape == "shield") p = {{0, -1}, {1, -0.15}, {1, 0.65}, {0.65, 1}, {-0.65, 1}, {-1, 0.65}, {-1, -0.15}};
+  else if (shape == "bullet") p = {{1, -1}, {1, 0.35}, {0, 1}, {-1, 0.35}, {-1, -1}};
+  else if (shape == "coffin") p = {{0.5, -1}, {1, 0.5}, {0.55, 1}, {-0.55, 1}, {-1, 0.5}, {-0.5, -1}};
+  else if (shape == "lozenge") p = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+  else if (shape == "trapezoid") p = {{1, -1}, {0.6, 1}, {-0.6, 1}, {-1, -1}};
   else if (shape == "cushion") {
     for (int i = 0; i < n; i++) { double t = 2 * PI * i / n, c = std::cos(t), s = std::sin(t); p.push_back({std::copysign(std::sqrt(std::fabs(c)), c), std::copysign(std::sqrt(std::fabs(s)), s)}); }
   } else if (shape == "heart") {
@@ -153,6 +160,21 @@ const GemTemplate& gemTemplate(const GemSpec& s) {
     }
     auto base = ring(1, 1, 0);
     pts.insert(pts.end(), base.begin(), base.end());
+    t.mesh = fromManifold(hull(pts));
+    t.crown = D;
+  } else if (s.cut == "rose") {
+    // flat base, 2 rows of triangular facets meeting at a point (antique rose cut)
+    std::vector<V3> pts;
+    auto at = [&](int n, double k, double z, double rot) {
+      for (int i = 0; i < n; i++) {
+        double a = 2 * PI * (i + rot) / n, r = rayRadius(t.outline, a);
+        pts.push_back({std::cos(a) * r * k, std::sin(a) * r * k, z});
+      }
+    };
+    at(24, 1, 0, 0);
+    at(24, 1, D * 0.08, 0);
+    at(12, 0.62, D * 0.62, 0.5);
+    pts.push_back({0, 0, D});
     t.mesh = fromManifold(hull(pts));
     t.crown = D;
   } else if (gemShape(s.shape).step) {

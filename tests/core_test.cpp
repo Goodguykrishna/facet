@@ -88,6 +88,23 @@ int main() {
   report("edit bottom profile", d);
   CHECK(d.stats.errors.empty() && d.stats.watertight, "edit valid");
 
+  // every template builds cleanly: one watertight solid, no errors, no stone/metal clash
+  for (auto& t : templates()) {
+    if (t.key == "name") continue;  // needs the app's font engine
+    Graph tg;
+    auto nodes = t.make();
+    Result tr = tg.evaluate(nodes);
+    report(t.label.c_str(), tr);
+    CHECK(tr.stats.errors.empty(), t.key.c_str());
+    if (nodes.empty()) continue;
+    CHECK(tr.stats.watertight, t.key.c_str());
+    if (tr.stats.stones && !tr.metalUnion.empty()) {
+      double clash = (gemSolid(tr) ^ toManifold(tr.metalUnion)).Volume();
+      std::printf("  gem∩metal = %.4f mm³\n", clash);
+      CHECK(clash < 0.05, (t.key + " clash").c_str());
+    }
+  }
+
   std::printf("OK\n");
   return 0;
 }

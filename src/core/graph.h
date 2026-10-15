@@ -42,6 +42,7 @@ struct Output {
   std::string metal;
   std::set<std::string> owns;   // gem nodes this solid sets (their open seat cutters must not cut it)
   std::vector<GemInst> gems;
+  bool loop = false;            // gems form a closed line (necklace, eternity, halo)
   bool autoSeat = true;         // gems: cut open seats into other metal automatically
   std::vector<float> lines;     // construction curves for display
   std::string error;
@@ -55,7 +56,7 @@ struct ParamDef {
   double min = 0, max = 1, step = 0.1;
   std::string unit;
   std::vector<std::pair<std::string, std::string>> options;  // Enum
-  Kind accepts = Kind::None;                                 // Ref / RefList
+  Kind accepts = Kind::None;                                 // Ref / RefList (None = any curve / solid / gems)
   std::string tip;
   std::string showIf;  // "key=value": only shown when another param matches
 };
@@ -93,6 +94,7 @@ struct Result {
   std::vector<Part> parts;
   Stats stats;
   Mesh metalUnion;  // what goes to the printer
+  std::map<std::string, Kind> kinds;  // actual output kind per node (transforms take their input's kind)
 };
 
 class Graph {
@@ -117,6 +119,14 @@ struct Ctx {
   std::shared_ptr<const Output> eval(const Node& n);
 };
 
-std::vector<Node> quickStartScene();  // Matrix Quick Start ring, built from Facet nodes
+/** Templates: ready-made designs that show each workflow (all fully editable). */
+struct Template { std::string key, label, description; std::function<std::vector<Node>()> make; };
+const std::vector<Template>& templates();
+std::vector<Node> quickStartScene();  // Matrix Quick Start solitaire, built from Facet nodes
+
+/** Glyph outlines for Text builders (set by the app from its font engine; core stays UI-free). */
+using TextOutlines = std::function<std::vector<std::vector<V2>>(const std::string& text, const std::string& font, double size, bool bold, double spacing)>;
+void setTextOutlines(TextOutlines f);
+const TextOutlines& textOutlines();
 
 }  // namespace facet

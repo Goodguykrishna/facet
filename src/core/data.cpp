@@ -126,6 +126,13 @@ const std::vector<std::pair<std::string, GemShape>>& gemShapes() {
         {"octagon", {"Octagon", true, 64, 1, sq({4, 5, 6, 7, 8, 10})}},
         {"hexagon", {"Hexagon", true, 62, 1.15, {{4.6, 4}, {5.75, 5}, {6.9, 6}, {8, 7}}}},
         {"halfmoon", {"Half moon", true, 55, 0.5, {{3, 6}, {4, 8}, {5, 10}}}},
+        {"triangle", {"Triangle", true, 50, 1, sq({4, 5, 6, 7, 8})}},
+        {"kite", {"Kite", true, 58, 1.4, {{6, 4}, {8, 5}, {10, 7}}}},
+        {"shield", {"Shield", true, 58, 1.1, {{5, 4.5}, {6, 5.5}, {8, 7}}}},
+        {"bullet", {"Bullet", true, 58, 1.5, {{4, 2.5}, {6, 4}, {8, 5}}}},
+        {"coffin", {"Coffin", true, 60, 1.4, {{6, 4}, {8, 5.5}, {10, 7}}}},
+        {"lozenge", {"Lozenge", true, 58, 1.8, {{6, 3}, {8, 4.5}, {10, 5.5}}}},
+        {"trapezoid", {"Trapezoid", true, 55, 0.7, {{3, 4.5}, {4, 6}, {5, 7}}}},
     };
   }();
   return v;

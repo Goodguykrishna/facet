@@ -1,4 +1,6 @@
 #include <QApplication>
+#include <QFontMetricsF>
+#include <QPainterPath>
 #include <QCommandLineParser>
 #include <QStyleFactory>
 #include <QTimer>
@@ -6,6 +8,7 @@
 #include "Document.h"
 #include "MainWindow.h"
 #include "Viewport.h"
+#include "core/graph.h"
 
 // Blender-like dark theme.
 static const char* kStyle = R"(
@@ -39,6 +42,12 @@ QLabel#propTitle { font-size: 14px; font-weight: 600; color: #fff; padding-top: 
 QLabel#hint { color: #9a9a9a; }
 QStatusBar { background: #3a3a3a; color: #cfcfcf; }
 QStatusBar QLabel { padding: 0 6px; }
+QListWidget#gemLib { background: #232323; border-radius: 4px; }
+QListWidget#gemLib::item { color: #cfcfcf; border-radius: 6px; padding: 2px; }
+QListWidget#gemLib::item:selected { background: #33476b; }
+QToolButton#tplBtn { background: #3d3d3d; border: 1px solid #1a1a1a; padding: 4px 12px; min-width: 0; }
+QToolButton#tplBtn::menu-indicator { image: none; }
+QLineEdit { background: #1f1f1f; color: #eee; border: 1px solid #1a1a1a; border-radius: 4px; padding: 3px 6px; }
 QPushButton { background: #545454; color: #eee; border: 1px solid #222; border-radius: 4px; padding: 4px 10px; }
 QScrollBar:vertical { background: #262626; width: 10px; }
 QScrollBar::handle:vertical { background: #4a4a4a; border-radius: 4px; min-height: 30px; }
@@ -49,7 +58,7 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");
-  QApplication::setApplicationVersion("0.2.0");
+  QApplication::setApplicationVersion("0.3.0");
   QApplication::setStyle(QStyleFactory::create("Fusion"));
   QPalette pal;
   pal.setColor(QPalette::Window, QColor(43, 43, 43));
@@ -63,7 +72,30 @@ int main(int argc, char** argv) {
   app.setPalette(pal);
   app.setStyleSheet(kStyle);
 
+  // Text builder: glyph outlines from the system font engine (core stays UI-free)
+  facet::setTextOutlines([](const std::string& text, const std::string& family, double size, bool bold, double spacing) {
+    QFont f(QString::fromStdString(family));
+    f.setPixelSize(200);
+    f.setBold(bold);
+    QFontMetricsF fm(f);
+    double k = size / std::max(1.0, fm.capHeight());  // letter height = capital height in mm
+    f.setLetterSpacing(QFont::AbsoluteSpacing, spacing / k);
+    QPainterPath path;
+    path.addText(0, 0, f, QString::fromStdString(text));
+    std::vector<std::vector<facet::V2>> out;
+    for (const QPolygonF& poly : path.toSubpathPolygons()) {
+      std::vector<facet::V2> o;
+      for (const QPointF& q : poly) o.push_back({q.x() * k, -q.y() * k});
+      if (o.size() > 2) out.push_back(std::move(o));
+    }
+    return out;
+  });
+
   QCommandLineParser cli;
+  QCommandLineOption tplOpt("template", "Start from a design template (screenshot checks).", "key");
+  QCommandLineOption selOpt("select", "Select a node id after loading (screenshot checks).", "id");
+  cli.addOption(tplOpt);
+  cli.addOption(selOpt);
   QCommandLineOption shot("shot", "Render one frame of the default design to <png> and quit (for automated checks).", "png");
   cli.addOption(shot);
   cli.addPositionalArgument("file", "Design to open (.facet)");
@@ -74,6 +106,8 @@ int main(int argc, char** argv) {
     QString err;
     w.document()->open(cli.positionalArguments().first(), &err);
   }
+  if (cli.isSet(tplOpt)) w.document()->newFromTemplate(cli.value(tplOpt).toStdString());
+  if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
   w.show();
 
   if (cli.isSet(shot)) {
@@ -81,9 +115,10 @@ int main(int argc, char** argv) {
     auto* timer = new QTimer(&w);
     QObject::connect(timer, &QTimer::timeout, &w, [&w, out, timer] {
       static int ticks = 0;
-      if (!w.viewport()->ready() && ++ticks < 200) return;
+      if ((!w.viewport()->ready() || !w.document()->resultMatchesNodes()) && ++ticks < 400) return;
       timer->stop();
-      QTimer::singleShot(600, &w, [&w, out] {
+      w.viewport()->frameAll();
+      QTimer::singleShot(900, &w, [&w, out] {
         w.grab().save(out);
         const auto& s = w.document()->result().stats;
         std::printf("shot %s  metal %.3f g  stones %d  %.3f ct  %.0f ms  %s\n", qPrintable(out), s.metalGrams, s.stones, s.carats, s.ms, s.watertight ? "watertight" : "NOT watertight");

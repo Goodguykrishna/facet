@@ -28,6 +28,7 @@ class MainWindow : public QMainWindow {
   void refreshHistory();
   void refreshProperties();
   void refreshProduction();
+  void refreshInfo();
   void refreshStatus();
   void refreshTitle();
   bool confirmDiscard();
@@ -43,6 +44,8 @@ class MainWindow : public QMainWindow {
   QTreeWidget* history_;
   QScrollArea* props_;
   QTextBrowser* production_;
+  QTextBrowser* info_;
   QLabel* status_;
   QStringList categories_;
+  bool frameNext_ = true;
 };

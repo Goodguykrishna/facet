@@ -1,0 +1,155 @@
+// Settings (Matrix "Settings"): Head, Prong Placer, Bezel. All work on any gem node, anywhere.
+#include "builder_util.h"
+
+namespace facet {
+using namespace bu;
+
+BuilderDef head() {
+  BuilderDef b{"head", "Head", "Settings", "Pick the gem(s) to set: one head per stone"};
+  b.params = {ref("gem", "Gem", Kind::Gems),
+              num("prongs", "Prong count", 2, 8, 1),
+              num("offset", "Prong layout angle", 0, 90, 1, "°", "45° on 4 prongs = X layout, 0° = + layout"),
+              num("tip", "Prong tip Ø", 0.4, 2.5, 0.05, "mm"),
+              num("base", "Prong base Ø", 0.4, 2.5, 0.05, "mm"),
+              num("aboveGirdle", "Height above girdle", 0, 3, 0.05, "mm"),
+              flag("autoHeight", "Sit on support", "Reach down to the rail / curve the stone sits on"),
+              when(num("overall", "Overall height", 0.5, 20, 0.05, "mm", "Girdle down to the bottom rail"), "autoHeight=0"),
+              num("basket", "Basket taper", 0, 0.9, 0.01, "", "How much the prongs pull in toward the base"),
+              num("bend", "Prong bend", -1.5, 1.5, 0.05, "mm"),
+              num("rails", "Gallery rails", 0, 3, 1),
+              num("railSize", "Rail Ø", 0.3, 2, 0.05, "mm"),
+              pick("baseStyle", "Base style", {{"ring", "Bottom rail"}, {"point", "Prongs meet at base"}}),
+              metalParam()};
+  b.defaults = {{"gem", std::string()}, {"prongs", 4.0}, {"offset", 45.0}, {"tip", 1.0}, {"base", 0.9}, {"aboveGirdle", 0.6}, {"autoHeight", true},
+                {"overall", 3.5}, {"basket", 0.45}, {"bend", 0.0}, {"rails", 1.0}, {"railSize", 0.7}, {"baseStyle", std::string("ring")}, {"metal", std::string("au18w")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto gem = c.input(n.str("gem"), Kind::Gems, err);
+    if (!gem) return fail("pick a gem (" + err + ")");
+    std::vector<Mesh> heads;
+    for (auto& gi : gem->gems) {
+      const GemTemplate& t = gemTemplate(gi.spec);
+      const double gz = t.girdle / 2, tipR = n.num("tip") / 2, baseR = n.num("base") / 2;
+      const double overall = n.flag("autoHeight") && gi.rest > t.pav * 0.8 ? gi.rest : std::max(n.num("overall"), t.pav + gz + 0.3);
+      const double basket = n.num("basket"), bend = n.num("bend");
+      const int count = std::max(2, int(n.num("prongs")));
+      const bool point = n.str("baseStyle") == "point";
+      std::vector<Manifold> parts;
+      auto radiusAt = [&](double r0, double z) {  // prong centre radius at height z (girdle → base)
+        double s = std::clamp((-gz - z) / std::max(0.01, overall - gz), 0.0, 1.0);
+        return lerp(r0 + baseR * 0.25, point ? baseR * 0.4 : r0 * (1 - basket) + baseR * 0.5, s);
+      };
+      for (int k = 0; k < count; k++) {
+        double az = (n.num("offset") + 360.0 * k / count) * DEG;
+        V3 d{std::cos(az), std::sin(az), 0};
+        double r0 = outlineRadius(t.outline, az), hag = n.num("aboveGirdle");
+        std::vector<V3> path{d * (r0 + tipR * 0.3 - hag * 0.45) + V3{0, 0, gz + hag}, d * (r0 + baseR * 0.25) + V3{0, 0, -gz}};
+        std::vector<double> radii{tipR, lerp(tipR, baseR, 0.3)};
+        V3 m = path.back(), e = d * radiusAt(r0, -overall) + V3{0, 0, -overall}, ctrl = (m + e) * 0.5 + d * bend;
+        for (int i = 1; i <= 8; i++) {
+          double s = i / 8.0;
+          path.push_back(m * ((1 - s) * (1 - s)) + ctrl * (2 * s * (1 - s)) + e * (s * s));
+          radii.push_back(lerp(radii[1], baseR, s));
+        }
+        parts.push_back(tube(path, radii));
+      }
+      const double railR = n.num("railSize") / 2, r0 = outlineRadius(t.outline, 0) + 1e-9;
+      const int rails = int(n.num("rails"));
+      for (int i = 1; i <= rails; i++) {
+        double z = lerp(-gz - t.pav * 0.35, -overall + railR * 2.5, double(i) / (rails + 1));
+        parts.push_back(toManifold(loopWire(t.outline, radiusAt(r0, z) / r0, z, railR)));
+      }
+      if (!point) parts.push_back(toManifold(loopWire(t.outline, radiusAt(r0, -overall + baseR) / r0, -overall + baseR, std::max(railR, baseR * 0.9))));
+      else parts.push_back(Manifold::Sphere(baseR * 1.3, 24).Translate({0, 0, -overall + baseR}));
+      Manifold h = Manifold::BatchBoolean(parts, manifold::OpType::Add);
+      h = h - toManifold(gemCutter(gi.spec, CutStyle::Hug, 12, 0, 1.0));
+      heads.push_back(transform(fromManifold(h), gi.frame));
+    }
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = concat(heads);
+    o.owns.insert(n.str("gem"));
+    return o;
+  };
+  return b;
+}
+
+BuilderDef prongPlacer() {
+  BuilderDef b{"prongPlacer", "Prong Placer", "Settings", "Pick a line or group of gems: shared prongs between stones, or 2/4/6 per stone"};
+  b.params = {ref("gems", "Gems", Kind::Gems),
+              pick("layout", "Prong layout", {{"shared", "Shared between stones"}, {"two", "2 per stone"}, {"four", "4 per stone"}, {"six", "6 per stone"}}),
+              num("dia", "Prong Ø", 0.3, 2, 0.05, "mm"),
+              num("above", "Height above girdle", 0, 3, 0.05, "mm"),
+              num("below", "Depth below girdle", 0.2, 10, 0.05, "mm"),
+              num("nudge", "Nudge into stone", 0, 0.9, 0.05, "", "How far prongs overlap the girdle (fraction of prong Ø)"),
+              flag("rails", "Connect with rails", "Wires joining the prong bases (tennis lines, eternity)"),
+              when(num("railDia", "Rail Ø", 0.3, 2, 0.05, "mm"), "rails=1"),
+              metalParam()};
+  b.defaults = {{"gems", std::string()}, {"layout", std::string("shared")}, {"dia", 0.7}, {"above", 0.45}, {"below", 1.6}, {"nudge", 0.35}, {"rails", false},
+                {"railDia", 0.7}, {"metal", std::string("au18w")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto gems = c.input(n.str("gems"), Kind::Gems, err);
+    if (!gems) return fail("pick gems (" + err + ")");
+    Manifold m = prongsFor(gems->gems, gems->loop, {n.str("layout"), n.num("dia"), n.num("above"), n.num("below"), n.num("nudge"), n.flag("rails"), n.num("railDia")});
+    m = m - cuttersFor(gems->gems, CutStyle::Hug, 6, 0, 1.0);
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(m);
+    o.owns.insert(n.str("gems"));
+    return o;
+  };
+  return b;
+}
+
+BuilderDef bezel() {
+  BuilderDef b{"bezel", "Bezel", "Settings", "Pick the gem(s): a metal wall that wraps the girdle (any shape)"};
+  b.params = {ref("gem", "Gem", Kind::Gems),
+              num("wall", "Wall thickness", 0.2, 3, 0.05, "mm"),
+              num("gap", "Girdle offset", 0, 0.5, 0.01, "mm", "Clearance between stone and wall"),
+              num("lip", "Lip over crown", 0.05, 1.2, 0.05, "mm", "How far the bezel edge covers the crown"),
+              num("above", "Height above girdle", 0, 3, 0.05, "mm"),
+              num("below", "Depth below girdle", 0.3, 15, 0.05, "mm"),
+              flag("hole", "Light hole", "Open back so light reaches the stone"),
+              num("baseTaper", "Base taper", 0.5, 1, 0.01, "", "Bottom size relative to the top"),
+              metalParam()};
+  b.defaults = {{"gem", std::string()}, {"wall", 0.6}, {"gap", 0.03}, {"lip", 0.3}, {"above", 0.55}, {"below", 2.5}, {"hole", true}, {"baseTaper", 0.85}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto gem = c.input(n.str("gem"), Kind::Gems, err);
+    if (!gem) return fail("pick a gem (" + err + ")");
+    std::vector<Mesh> out;
+    for (auto& gi : gem->gems) {
+      const GemTemplate& t = gemTemplate(gi.spec);
+      CrossSection cs = outlineSection(t.outline);
+      const double gz = t.girdle / 2, top = gz + n.num("above"), bottom = -gz - n.num("below");
+      const double R = std::max(0.5, outlineRadius(t.outline, 0));
+      auto outer = cs.Offset(n.num("gap") + n.num("wall"), CrossSection::JoinType::Round, 2, 96).ToPolygons();
+      // extrude upward from the bottom, scaling the bottom down: build top-down then flip
+      double tp = n.num("baseTaper");
+      Manifold body = Manifold::Extrude(outer, top - bottom, 0, 0, {tp, tp}).Mirror({0, 0, 1}).Translate({0, 0, top});
+      body = body - toManifold(gemCutter(gi.spec, CutStyle::Hug, 0.01, 0, 1 + n.num("gap") / R));
+      auto window = cs.Offset(-n.num("lip"), CrossSection::JoinType::Round, 2, 96).ToPolygons();  // open above the crown
+      if (!window.empty()) body = body - Manifold::Extrude(window, 30).Translate({0, 0, gz + t.crown * 0.15});
+      if (n.flag("hole")) {
+        auto light = cs.Offset(-std::max(0.35, R * 0.35), CrossSection::JoinType::Round, 2, 96).ToPolygons();
+        if (!light.empty()) body = body - Manifold::Extrude(light, 40).Translate({0, 0, -30});
+      }
+      out.push_back(transform(fromManifold(body), gi.frame));
+    }
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = concat(out);
+    o.owns.insert(n.str("gem"));
+    return o;
+  };
+  return b;
+}
+
+}  // namespace facet

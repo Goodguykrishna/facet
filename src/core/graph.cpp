@@ -30,6 +30,10 @@ std::vector<std::string> Node::list(const std::string& k) const {
   return out;
 }
 
+static TextOutlines gTextOutlines;
+void setTextOutlines(TextOutlines f) { gTextOutlines = std::move(f); }
+const TextOutlines& textOutlines() { return gTextOutlines; }
+
 const BuilderDef* builder(const std::string& type) {
   for (auto& b : builders()) if (b.type == type) return &b;
   return nullptr;
@@ -45,7 +49,9 @@ std::shared_ptr<const Output> Ctx::input(const std::string& id, Kind want, std::
   auto it = byId.find(id);
   if (id.empty() || it == byId.end()) { err = "missing input"; return nullptr; }
   auto out = eval(*it->second);
-  if (!out || (out->kind != want && !(want == Kind::Curve && out->kind == Kind::Profiles))) { err = "input has the wrong type"; return nullptr; }
+  bool ok = out && (out->kind == want || (want == Kind::Curve && out->kind == Kind::Profiles) ||
+                    (want == Kind::None && (out->kind == Kind::Curve || out->kind == Kind::Solid || out->kind == Kind::Gems)));
+  if (!ok) { err = "input has the wrong type"; return nullptr; }
   if (!out->error.empty()) { err = "input has an error"; return nullptr; }
   return out;
 }
@@ -92,6 +98,13 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   for (auto it = cache_.begin(); it != cache_.end();) it = byId.count(it->first) ? std::next(it) : cache_.erase(it);
 
   Result r;
+  for (auto& n : nodes) r.kinds[n.id] = outs[n.id]->kind;
+  // auto-hide: inputs consumed by booleans / transforms (Matrix "Auto-Hide")
+  std::set<std::string> hidden;
+  for (auto& n : nodes) {
+    if (n.flag("hideInput")) hidden.insert(n.str("input"));
+    if (n.type == "boolean" && n.flag("hideInputs")) { hidden.insert(n.str("a")); for (auto& id : n.list("b")) hidden.insert(id); }
+  }
   // seat cutters of every auto-seat gem node, and finger-hole cylinders of every ring rail
   struct Cutter { std::string gemNode; Manifold m; };
   std::vector<Cutter> cutters;
@@ -99,26 +112,27 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   for (auto& n : nodes) {
     auto& o = outs[n.id];
     if (!o->error.empty()) { r.stats.errors.push_back(n.name + ": " + o->error); continue; }
-    if (o->kind == Kind::Gems && o->autoSeat && !o->gems.empty()) {
+    if (o->autoSeat && !o->gems.empty()) {
       std::vector<Manifold> ms;
       for (auto& gi : o->gems) ms.push_back(toManifold(transform(gemCutter(gi.spec, CutStyle::Open, 12, 1.5), gi.frame)));
       cutters.push_back({n.id, Manifold::BatchBoolean(ms, manifold::OpType::Add)});
     }
     if (n.type == "ringRail" && o->curve) {
       double rr = len(o->curve->pts[0]);
-      fingers.push_back(Manifold::Cylinder(200, rr, rr, 256, true).Rotate(90, 0, 0));  // along Y (finger axis)
+      fingers.push_back(Manifold::Cylinder(200, rr - 0.002, rr - 0.002, 256, true).Rotate(90, 0, 0));  // along Y (finger axis)
     }
   }
 
   std::vector<std::pair<std::string, Manifold>> metals;  // (metal key, cut solid) in node order
   for (auto& n : nodes) {
     auto& o = outs[n.id];
-    if (!o->error.empty() || !n.visible) continue;
-    Part part{n.id};
-    if (o->kind == Kind::Curve || o->kind == Kind::Profiles) {
-      part.role = Part::Line; part.lines = o->lines;
+    if (!o->error.empty() || !n.visible || hidden.count(n.id)) continue;
+    if (!o->lines.empty()) {
+      Part part{n.id, Part::Line};
+      part.lines = o->lines;
       r.parts.push_back(std::move(part));
-    } else if (o->kind == Kind::Gems) {
+    }
+    if (!o->gems.empty()) {
       std::map<std::string, Part> bySpec;  // one draw per gem template
       for (auto& gi : o->gems) {
         auto [it, fresh] = bySpec.try_emplace(gi.spec.key(), Part{n.id, Part::Gem, gi.spec.stone});
@@ -130,12 +144,15 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
         it->second.count++;
       }
       for (auto& [k, p] : bySpec) { r.stats.carats += p.weight; r.stats.stones += p.count; r.parts.push_back(std::move(p)); }
-    } else if (o->kind == Kind::Solid && !o->solid.empty()) {
+    }
+    if (!o->solid.empty()) {
       Manifold m = toManifold(o->solid);
       auto box = m.BoundingBox();
-      for (auto& c : cutters) if (!o->owns.count(c.gemNode) && box.DoesOverlap(c.m.BoundingBox())) m = m - c.m;
-      for (auto& f : fingers) m = m - f;
-      part.role = Part::Metal; part.material = o->metal; part.mesh = fromManifold(m); part.volume = m.Volume();
+      for (auto& c : cutters) if (!o->owns.count(c.gemNode) && c.gemNode != n.id && box.DoesOverlap(c.m.BoundingBox())) m = m - c.m;
+      for (auto& f : fingers) if (box.DoesOverlap(f.BoundingBox())) m = m - f;
+      Part part{n.id, Part::Metal, o->metal};
+      part.mesh = fromManifold(m);
+      part.volume = m.Volume();
       metals.push_back({o->metal, m});
       r.parts.push_back(std::move(part));
     }

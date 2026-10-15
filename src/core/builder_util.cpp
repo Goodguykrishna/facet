@@ -1,0 +1,270 @@
+#include "builder_util.h"
+
+namespace facet::bu {
+
+double outlineRadius(const std::vector<V2>& o, double phi) {
+  double dx = std::cos(phi), dy = std::sin(phi), best = 0;
+  for (size_t i = 0; i < o.size(); i++) {
+    V2 a = o[i], b = o[(i + 1) % o.size()];
+    double ex = b.x - a.x, ey = b.y - a.y, den = dx * ey - dy * ex;
+    if (std::fabs(den) < 1e-12) continue;
+    double t = (a.x * ey - a.y * ex) / den, s = (a.x * dy - a.y * dx) / den;
+    if (t > 0 && s >= -1e-9 && s <= 1 + 1e-9) best = std::max(best, t);
+  }
+  return best;
+}
+
+const std::vector<V2>& resampledProfile(const std::string& key) {
+  static std::map<std::string, std::vector<V2>> cache;
+  static std::mutex mu;
+  std::lock_guard<std::mutex> lock(mu);
+  auto it = cache.find(key);
+  if (it == cache.end()) it = cache.emplace(key, resample(profile(key).pts, 64)).first;
+  return it->second;
+}
+
+Section sectionAt(const std::vector<Station>& st, double u, bool closed) {
+  auto make = [](const Station& a, const Station& b, double t) {
+    t = smooth(t);
+    const auto &pa = resampledProfile(a.profile), &pb = resampledProfile(b.profile);
+    Section s{std::vector<V2>(pa.size()), lerp(a.w, b.w, t), lerp(a.h, b.h, t)};
+    for (size_t k = 0; k < pa.size(); k++) s.pts[k] = {lerp(pa[k].x, pb[k].x, t), lerp(pa[k].y, pb[k].y, t)};
+    return s;
+  };
+  if (st.size() == 1) return make(st[0], st[0], 0);
+  if (!closed) {
+    if (u <= st.front().u) return make(st.front(), st.front(), 0);
+    if (u >= st.back().u) return make(st.back(), st.back(), 0);
+  }
+  size_t i = 0;
+  while (i + 1 < st.size() && st[i + 1].u <= u) i++;
+  if (u < st.front().u || i == st.size() - 1) {  // wrap: last → first
+    double span = st.front().u + 1 - st.back().u, d = u >= st.back().u ? u - st.back().u : u + 1 - st.back().u;
+    return make(st.back(), st.front(), span > 0 ? d / span : 0);
+  }
+  double span = st[i + 1].u - st[i].u;
+  return make(st[i], st[i + 1], span > 0 ? (u - st[i].u) / span : 0);
+}
+
+void drawProfile(const Curve& rail, const Station& s, std::vector<float>& lines) {
+  Frame f = rail.frame(s.u);
+  const auto& pts = profile(s.profile).pts;
+  for (size_t k = 0; k < pts.size(); k++) {
+    const V2 &p0 = pts[k], &p1 = pts[(k + 1) % pts.size()];
+    V3 a = f.apply({0, p0.x * s.w, p0.y * s.h}), b = f.apply({0, p1.x * s.w, p1.y * s.h});
+    lines.insert(lines.end(), {float(a.x), float(a.y), float(a.z), float(b.x), float(b.y), float(b.z)});
+  }
+}
+
+std::vector<ParamDef> gemParams() {
+  return {pick("cut", "Gem cut", {{"diamond", "Faceted"}, {"rose", "Rose cut"}, {"cabochon", "Cabochon"}, {"pearl", "Pearl"}}),
+          pick("shape", "Shape", opts(gemShapes())),
+          num("L", "Length", 0.5, 40, 0.05, "mm"),
+          num("W", "Width", 0.5, 40, 0.05, "mm", "Fancy shapes only (round/square shapes use Length)"),
+          when(num("depth", "Depth %", 15, 100, 0.5, "%", "Total depth as % of width"), "cut!=pearl"),
+          when(pick("stone", "Stone", opts(stones())), "cut!=pearl")};
+}
+std::map<std::string, Value> gemDefaults() {
+  return {{"cut", std::string("diamond")}, {"shape", std::string("round")}, {"L", 6.5}, {"W", 6.5}, {"depth", 61.5}, {"stone", std::string("diamond")}};
+}
+GemSpec specFrom(const Node& n) {
+  GemSpec s;
+  s.cut = n.str("cut").empty() ? "diamond" : n.str("cut");
+  s.shape = n.str("shape").empty() ? "round" : n.str("shape");
+  s.L = n.num("L");
+  bool square = gemShape(s.shape).ratio == 1 && s.shape != "heart" && s.shape != "trillion" && s.shape != "triangle";
+  s.W = square || s.cut == "pearl" ? s.L : n.num("W");
+  s.depth = s.cut == "pearl" ? 100 : (s.cut == "cabochon" && n.num("depth") > 70 ? 45 : n.num("depth"));
+  s.stone = s.cut == "pearl" ? "pearl" : n.str("stone");
+  return s;
+}
+
+Manifold tube(const std::vector<V3>& path, const std::vector<double>& radii, int seg) {
+  std::vector<Manifold> parts;
+  for (size_t i = 0; i + 1 < path.size(); i++) {
+    Manifold a = Manifold::Sphere(radii[i], seg).Translate(mv(path[i]));
+    Manifold b = Manifold::Sphere(radii[i + 1], seg).Translate(mv(path[i + 1]));
+    parts.push_back(Manifold::Hull({a, b}));
+  }
+  return parts.empty() ? Manifold() : Manifold::BatchBoolean(parts, manifold::OpType::Add);
+}
+
+Mesh loopWire(const std::vector<V2>& outline, double scale, double z, double r, int samples, int sides) {
+  auto ol = resample(outline, samples);
+  std::vector<std::vector<V3>> rings;
+  for (size_t i = 0; i < ol.size(); i++) {
+    V2 a = ol[(i + ol.size() - 1) % ol.size()], b = ol[(i + 1) % ol.size()];
+    V3 t = norm({b.x - a.x, b.y - a.y, 0}), up{0, 0, 1}, out = norm(cross(t, up));
+    V3 c{ol[i].x * scale, ol[i].y * scale, z};
+    std::vector<V3> ring;
+    for (int k = 0; k < sides; k++) { double ang = 2 * PI * k / sides; ring.push_back(c + out * (r * std::cos(ang)) + up * (r * std::sin(ang))); }
+    rings.push_back(std::move(ring));
+  }
+  return loft(rings, true);
+}
+
+Manifold pipeAlong(const Curve& c, double r0, double r1, bool roundCaps, int sides) {
+  int N = std::clamp(int(c.length / 0.12), 24, 900);
+  std::vector<std::vector<V3>> rings;
+  int count = c.closed ? N : N + 1;
+  for (int i = 0; i < count; i++) {
+    double u = double(i) / N;
+    Frame f = c.frame(u);
+    double r = c.closed ? r0 : lerp(r0, r1, u);
+    std::vector<V3> ring;
+    for (int k = 0; k < sides; k++) { double a = 2 * PI * k / sides; ring.push_back(f.o + f.y * (r * std::cos(a)) + f.z * (r * std::sin(a))); }
+    rings.push_back(std::move(ring));
+  }
+  Manifold m = toManifold(loft(rings, c.closed));
+  if (!c.closed && roundCaps) m = m + Manifold::Sphere(r0, sides).Translate(mv(c.at(0))) + Manifold::Sphere(r1, sides).Translate(mv(c.at(1)));
+  return m;
+}
+
+std::vector<ParamDef> placeParams() {
+  return {num("x", "Position X", -200, 200, 0.05, "mm"), num("y", "Position Y", -200, 200, 0.05, "mm"), num("z", "Position Z", -200, 200, 0.05, "mm"),
+          num("rx", "Rotate X", -180, 180, 1, "°"), num("ry", "Rotate Y", -180, 180, 1, "°"), num("rz", "Rotate Z", -180, 180, 1, "°")};
+}
+std::map<std::string, Value> placeDefaults() { return {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}, {"rx", 0.0}, {"ry", 0.0}, {"rz", 0.0}}; }
+Frame placeFrom(const Node& n) { return placement({n.num("x"), n.num("y"), n.num("z")}, n.num("rx"), n.num("ry"), n.num("rz")); }
+
+std::vector<ParamDef> planeParams() {
+  return {pick("plane", "Plane", {{"top", "Top (XY)"}, {"front", "Front (XZ)"}, {"right", "Right (YZ)"}}),
+          num("cx", "Centre X", -200, 200, 0.05, "mm"), num("cy", "Centre Y", -200, 200, 0.05, "mm"), num("cz", "Centre Z", -200, 200, 0.05, "mm")};
+}
+std::map<std::string, Value> planeDefaults() { return {{"plane", std::string("top")}, {"cx", 0.0}, {"cy", 0.0}, {"cz", 0.0}}; }
+Frame planeFrom(const Node& n) { return planeFrame(n.str("plane"), {n.num("cx"), n.num("cy"), n.num("cz")}); }
+
+Output curveOutput(std::vector<V3> pts, bool closed, V3 normal) {
+  Output o;
+  o.kind = Kind::Curve;
+  if (pts.size() < 2) return fail("curve needs at least 2 points");
+  o.curve = std::make_shared<Curve>(std::move(pts), closed, normal);
+  o.curve->lines(o.lines);
+  return o;
+}
+
+CrossSection outlineSection(const std::vector<V2>& o) {
+  manifold::SimplePolygon poly;
+  for (auto& q : o) poly.push_back({q.x, q.y});
+  return CrossSection(manifold::Polygons{poly}, CrossSection::FillRule::NonZero);
+}
+
+Manifold cuttersFor(const std::vector<GemInst>& gems, CutStyle style, double up, double hole, double clear) {
+  std::map<std::string, std::vector<Frame>> bySpec;
+  std::map<std::string, GemSpec> specs;
+  for (auto& g : gems) { bySpec[g.spec.key()].push_back(g.frame); specs[g.spec.key()] = g.spec; }
+  std::vector<Manifold> parts;
+  for (auto& [k, frames] : bySpec) {
+    const Mesh& c = gemCutter(specs[k], style, up, hole, clear);
+    for (auto& f : frames) parts.push_back(toManifold(transform(c, f)));
+  }
+  return parts.empty() ? Manifold() : Manifold::BatchBoolean(parts, manifold::OpType::Add);
+}
+
+Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec& p) {
+  const double pr = p.dia / 2;
+  std::vector<Manifold> parts;
+  std::vector<V3> sideA, sideB;  // prong bases along each side (for rails)
+  auto prong = [&](const GemInst& g, V3 c, V3 z) {
+    const GemTemplate& t = gemTemplate(g.spec);
+    double gz = t.girdle / 2;
+    V3 top = c + z * (gz + p.above), bot = c - z * (gz + p.below);
+    parts.push_back(Manifold::Hull({Manifold::Sphere(pr, 20).Translate(mv(bot)), Manifold::Sphere(pr * 1.05, 20).Translate(mv(top))}));
+    return bot;
+  };
+  auto radiusToward = [&](const GemInst& g, V3 dirWorld) {
+    const GemTemplate& t = gemTemplate(g.spec);
+    return outlineRadius(t.outline, std::atan2(dot(dirWorld, g.frame.y), dot(dirWorld, g.frame.x)));
+  };
+  const size_t n = gems.size();
+  if (p.layout == "shared" && n >= 2) {
+    size_t pairs = loop ? n : n - 1;
+    for (size_t i = 0; i < pairs; i++) {
+      const GemInst &a = gems[i], &b = gems[(i + 1) % n];
+      V3 mid = (a.frame.o + b.frame.o) * 0.5, along = norm(b.frame.o - a.frame.o), z = norm(a.frame.z + b.frame.z);
+      V3 across = norm(cross(z, along));
+      double half = len(b.frame.o - a.frame.o) / 2, R = radiusToward(a, across);
+      double s = std::sqrt(std::max(0.0, std::pow(R + pr * (1 - p.nudge), 2) - half * half));
+      s = std::max(s, R * 0.35);
+      sideA.push_back(prong(a, mid + across * s, z));
+      sideB.push_back(prong(a, mid - across * s, z));
+    }
+    if (!loop) {  // end prongs
+      for (int e = 0; e < 2; e++) {
+        const GemInst& g = gems[e ? n - 1 : 0];
+        V3 other = gems[e ? n - 2 : 1].frame.o, away = norm(g.frame.o - other), across = norm(cross(g.frame.z, away));
+        for (int s = -1; s <= 1; s += 2) {
+          V3 d = norm(away * 0.5 + across * (0.866 * s));
+          V3 b = prong(g, g.frame.o + d * (radiusToward(g, d) + pr * (1 - p.nudge)), g.frame.z);
+          (s < 0 ? sideB : sideA).insert(e ? (s < 0 ? sideB : sideA).end() : (s < 0 ? sideB : sideA).begin(), b);
+        }
+      }
+    }
+  } else {
+    int each = p.layout == "two" ? 2 : p.layout == "six" ? 6 : 4;
+    double start = each == 2 ? 90 : each == 6 ? 30 : 45;
+    for (auto& g : gems) {
+      for (int k = 0; k < each; k++) {
+        double a = (start + 360.0 * k / each) * DEG;
+        V3 d = norm(g.frame.x * std::cos(a) + g.frame.y * std::sin(a));
+        V3 b = prong(g, g.frame.o + d * (radiusToward(g, d) + pr * (1 - p.nudge)), g.frame.z);
+        (std::sin(a) >= 0 ? sideA : sideB).push_back(b);
+      }
+    }
+  }
+  if (p.rails && sideA.size() >= 2) {
+    for (auto* side : {&sideA, &sideB}) {
+      std::vector<V3> path = *side;
+      if (loop) path.push_back(path.front());
+      parts.push_back(tube(path, std::vector<double>(path.size(), p.railDia / 2), 16));
+    }
+  }
+  return parts.empty() ? Manifold() : Manifold::BatchBoolean(parts, manifold::OpType::Add);
+}
+
+bool boundsOf(const Output& o, V3& lo, V3& hi) {
+  lo = {1e18, 1e18, 1e18};
+  hi = {-1e18, -1e18, -1e18};
+  auto grow = [&](V3 p) {
+    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+  };
+  if (o.curve) for (auto& p : o.curve->pts) grow(p);
+  for (size_t i = 0; i < o.solid.pos.size(); i += 3) grow({o.solid.pos[i], o.solid.pos[i + 1], o.solid.pos[i + 2]});
+  for (auto& g : o.gems) {
+    const Mesh& m = gemTemplate(g.spec).mesh;
+    for (size_t i = 0; i < m.pos.size(); i += 3) grow(g.frame.apply({m.pos[i], m.pos[i + 1], m.pos[i + 2]}));
+  }
+  return lo.x <= hi.x;
+}
+
+Output transformOutput(const Output& in, const Frame& f, double s, bool mirror) {
+  Output o = in;
+  auto X = [&](V3 p) { if (mirror) p.x = -p.x; return f.apply(p * s); };
+  auto R = [&](V3 v) { if (mirror) v.x = -v.x; return f.x * v.x + f.y * v.y + f.z * v.z; };
+  if (in.curve) {
+    std::vector<V3> pts;
+    for (auto& p : in.curve->pts) pts.push_back(X(p));
+    o.curve = std::make_shared<Curve>(std::move(pts), in.curve->closed, norm(R(in.curve->normal.value_or(V3{0, 0, 1}))));
+  }
+  if (!in.solid.empty()) {
+    for (size_t i = 0; i < o.solid.pos.size(); i += 3) {
+      V3 p = X({in.solid.pos[i], in.solid.pos[i + 1], in.solid.pos[i + 2]});
+      o.solid.pos[i] = float(p.x); o.solid.pos[i + 1] = float(p.y); o.solid.pos[i + 2] = float(p.z);
+    }
+    if (mirror) for (size_t t = 0; t < o.solid.tri.size(); t += 3) std::swap(o.solid.tri[t + 1], o.solid.tri[t + 2]);
+  }
+  for (auto& g : o.gems) {
+    Frame q{X(g.frame.o), R(g.frame.x), R(g.frame.y), R(g.frame.z)};
+    if (mirror) q.x = -q.x;  // keep frames right-handed (gems are mirror-symmetric across their y axis)
+    g.frame = q;
+  }
+  o.lines.clear();
+  for (size_t i = 0; i < in.lines.size(); i += 3) {
+    V3 p = X({in.lines[i], in.lines[i + 1], in.lines[i + 2]});
+    o.lines.insert(o.lines.end(), {float(p.x), float(p.y), float(p.z)});
+  }
+  return o;
+}
+
+}  // namespace facet::bu

@@ -27,6 +27,7 @@ class Document : public QObject {
   void setParam(const QString& id, const std::string& key, const facet::Value& v, bool live = false);
   QString addNode(const std::string& type);
   void removeNode(const QString& id);
+  QString duplicateNode(const QString& id);
   void renameNode(const QString& id, const QString& name);
   void setVisible(const QString& id, bool v);
   void select(const QString& id);
@@ -37,6 +38,8 @@ class Document : public QObject {
   bool canRedo() const { return pos_ + 1 < int(history_.size()); }
 
   void newDesign();
+  void newFromTemplate(const std::string& key);
+  facet::Kind kindOf(const facet::Node& n) const;
   bool open(const QString& file, QString* err);
   bool save(const QString& file, QString* err);
   bool exportStl(const QString& file, bool withGems, QString* err) const;
@@ -48,6 +51,7 @@ class Document : public QObject {
   void structureChanged();  // nodes added/removed/renamed/visibility/selection
   void paramsChanged();     // a value changed (properties may need refresh, not rebuild)
   void evaluated();         // new result ready
+  void designLoaded();      // a different design replaced the current one (frame it once built)
 
  private:
   void rebuild();
@@ -64,4 +68,6 @@ class Document : public QObject {
   std::shared_ptr<const facet::Result> result_ = std::make_shared<facet::Result>();
   QFutureWatcher<std::shared_ptr<const facet::Result>> watcher_;
   bool busy_ = false, pending_ = false;
+ public:
+  bool resultMatchesNodes() const { return result_->kinds.size() == nodes_.size() && !busy_ && !pending_; }
 };

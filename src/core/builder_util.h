@@ -1,0 +1,103 @@
+// Shared helpers for builder definitions (not part of the public core API).
+#pragma once
+#include <manifold/cross_section.h>
+
+#include <algorithm>
+#include <map>
+#include <mutex>
+
+#include "data.h"
+#include "graph.h"
+
+namespace facet::bu {
+using manifold::CrossSection;
+using manifold::Manifold;
+
+template <class T>
+std::vector<std::pair<std::string, std::string>> opts(const T& table) {
+  std::vector<std::pair<std::string, std::string>> o;
+  for (auto& [k, v] : table) o.push_back({k, v.label});
+  return o;
+}
+inline ParamDef num(std::string k, std::string l, double mn, double mx, double st, std::string unit = "", std::string tip = "") {
+  ParamDef p{k, l, PKind::Number, mn, mx, st, unit};
+  p.tip = std::move(tip);
+  return p;
+}
+inline ParamDef pick(std::string k, std::string l, std::vector<std::pair<std::string, std::string>> o, std::string tip = "") {
+  ParamDef p{k, l, PKind::Enum};
+  p.options = std::move(o);
+  p.tip = std::move(tip);
+  return p;
+}
+inline ParamDef ref(std::string k, std::string l, Kind accepts, bool many = false) {
+  ParamDef p{k, l, many ? PKind::RefList : PKind::Ref};
+  p.accepts = accepts;
+  return p;
+}
+inline ParamDef flag(std::string k, std::string l, std::string tip = "") {
+  ParamDef p{k, l, PKind::Bool};
+  p.tip = std::move(tip);
+  return p;
+}
+inline ParamDef text(std::string k, std::string l) { return ParamDef{k, l, PKind::Text}; }
+inline ParamDef when(ParamDef p, std::string cond) { p.showIf = std::move(cond); return p; }
+inline Output fail(std::string e) { Output o; o.error = std::move(e); return o; }
+inline ParamDef metalParam() { return pick("metal", "Metal", opts(metals())); }
+
+double outlineRadius(const std::vector<V2>& o, double phi);
+const std::vector<V2>& resampledProfile(const std::string& key);
+struct Section { std::vector<V2> pts; double w, h; };
+Section sectionAt(const std::vector<Station>& st, double u, bool closed);
+void drawProfile(const Curve& rail, const Station& s, std::vector<float>& lines);
+
+std::vector<ParamDef> gemParams();
+std::map<std::string, Value> gemDefaults();
+GemSpec specFrom(const Node& n);
+
+Manifold tube(const std::vector<V3>& path, const std::vector<double>& radii, int seg = 20);
+/** Closed round wire following a planar outline in the local XY plane at height z. */
+Mesh loopWire(const std::vector<V2>& outline, double scale, double z, double r, int samples = 96, int sides = 12);
+/** Round tube along any curve (open curves get flat or round caps). */
+Manifold pipeAlong(const Curve& c, double r0, double r1, bool roundCaps, int sides = 16);
+
+/** Shared placement params (position + rotation) and frame. */
+std::vector<ParamDef> placeParams();
+std::map<std::string, Value> placeDefaults();
+Frame placeFrom(const Node& n);
+/** Construction plane params (plane + centre). */
+std::vector<ParamDef> planeParams();
+std::map<std::string, Value> planeDefaults();
+Frame planeFrom(const Node& n);
+Output curveOutput(std::vector<V3> pts, bool closed, V3 normal);
+
+/** Prongs around/between gems (used by Prong Placer and Halo). */
+struct ProngSpec { std::string layout; double dia, above, below, nudge; bool rails; double railDia; };
+Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec& p);
+/** Union of a gem cutter style for every gem in the list. */
+Manifold cuttersFor(const std::vector<GemInst>& gems, CutStyle style, double up, double hole, double clear = 1.03);
+/** World-space bounding box of any output. */
+bool boundsOf(const Output& o, V3& lo, V3& hi);
+/** Apply a rigid transform (+scale for curves/solids) to any output; mirror flips handedness. */
+Output transformOutput(const Output& in, const Frame& f, double s, bool mirror);
+CrossSection outlineSection(const std::vector<V2>& o);
+
+}  // namespace facet::bu
+
+namespace facet {
+// rings (Matrix "Tools" + "Surface")
+BuilderDef ringRail(); BuilderDef profilePlacer(); BuilderDef sweep1(); BuilderDef gemOnRail();
+// curves
+BuilderDef circleCurve(); BuilderDef ellipseCurve(); BuilderDef rectCurve(); BuilderDef polygonCurve();
+BuilderDef arcCurve(); BuilderDef lineCurve(); BuilderDef splineCurve(); BuilderDef offsetCurve();
+// gems
+BuilderDef gemFree(); BuilderDef gemsOnCurve(); BuilderDef halo();
+// settings
+BuilderDef head(); BuilderDef prongPlacer(); BuilderDef bezel();
+// findings
+BuilderDef bail(); BuilderDef earringPost(); BuilderDef chain(); BuilderDef jumpRing();
+// solids
+BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); BuilderDef torusSolid(); BuilderDef pipe(); BuilderDef textSolid(); BuilderDef booleanOp();
+// transform
+BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
+}  // namespace facet

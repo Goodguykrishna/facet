@@ -2,6 +2,7 @@
 #pragma once
 #include <cmath>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace facet {
@@ -51,6 +52,7 @@ class Curve {
   std::optional<V3> normal;  // plane normal for planar curves
   std::vector<double> cum;
   double length = 0;
+  V3 centroid;
 
   Curve() = default;
   Curve(std::vector<V3> p, bool c, std::optional<V3> n = std::nullopt) : pts(std::move(p)), closed(c), normal(n) {
@@ -58,6 +60,8 @@ class Curve {
     size_t n_ = closed ? pts.size() : pts.size() - 1;
     for (size_t i = 0; i < n_; i++) cum.push_back(cum[i] + facet::len(pts[(i + 1) % pts.size()] - pts[i]));
     length = cum.back();
+    for (const V3& q : pts) centroid = centroid + q * (1.0 / double(pts.size()));
+    if (!normal) normal = fitNormal();
   }
   V3 at(double u) const {
     auto [i, t] = seg(u);
@@ -68,10 +72,20 @@ class Curve {
     double e = 0.5 / double(pts.size());
     return norm(at(u + e) - at(u - e));
   }
-  /** Planar frame: x = tangent, y = plane normal, z = outward (x × y). */
+  /** Planar frame: y = plane normal, z = in-plane and pointing away from the curve's centre, x = y × z (≈ tangent). */
   Frame frame(double u) const {
-    V3 t = tangent(u), b = normal.value_or(V3{0, 1, 0});
-    return {at(u), t, b, norm(cross(t, b))};
+    V3 t = tangent(u), b = normal.value_or(V3{0, 0, 1}), p = at(u);
+    V3 z = norm(cross(t, b));
+    if (dot(z, p - centroid) < -1e-6) z = -z;  // straight lines: no reliable inside, keep as is
+    return {p, cross(b, z), b, z};
+  }
+  /** Rigid transform (+ uniform scale about the frame origin's local origin). */
+  Curve transformed(const Frame& f, double s = 1) const {
+    std::vector<V3> q;
+    q.reserve(pts.size());
+    for (const V3& p : pts) q.push_back(f.apply(p * s));
+    V3 n = normal.value_or(V3{0, 0, 1});
+    return Curve(std::move(q), closed, norm(f.x * n.x + f.y * n.y + f.z * n.z));
   }
   /** Segment pairs for drawing as GL lines. */
   void lines(std::vector<float>& out) const {
@@ -83,6 +97,18 @@ class Curve {
   }
 
  private:
+  V3 fitNormal() const {  // Newell's method; straight lines fall back to +Z
+    V3 n{};
+    for (size_t i = 0; i < pts.size(); i++) {
+      const V3 &a = pts[i], &b = pts[(i + 1) % pts.size()];
+      n = n + V3{(a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)};
+    }
+    if (len(n) < 1e-9) {
+      V3 d = pts.back() - pts.front(), up = std::fabs(d.z) < 0.9 * len(d) ? V3{0, 0, 1} : V3{1, 0, 0};
+      n = cross(cross(d, up), d);
+    }
+    return norm(n);
+  }
   std::pair<size_t, double> seg(double u) const {
     u = closed ? u - std::floor(u) : std::fmin(1.0, std::fmax(0.0, u));
     double s = u * length;
@@ -92,6 +118,24 @@ class Curve {
     return {lo, d > 0 ? (s - cum[lo]) / d : 0};
   }
 };
+
+/** Euler XYZ (degrees) rotation + translation. */
+inline Frame placement(V3 pos, double rx, double ry, double rz) {
+  auto rot = [](V3 v, int axis, double deg) {
+    double c = std::cos(deg * DEG), s = std::sin(deg * DEG);
+    if (axis == 0) return V3{v.x, c * v.y - s * v.z, s * v.y + c * v.z};
+    if (axis == 1) return V3{c * v.x + s * v.z, v.y, -s * v.x + c * v.z};
+    return V3{c * v.x - s * v.y, s * v.x + c * v.y, v.z};
+  };
+  auto R = [&](V3 v) { return rot(rot(rot(v, 0, rx), 1, ry), 2, rz); };
+  return {pos, R({1, 0, 0}), R({0, 1, 0}), R({0, 0, 1})};
+}
+/** Construction planes, as in Matrix/Rhino viewports. Local (u, v) → x, y; z = plane normal. */
+inline Frame planeFrame(const std::string& plane, V3 origin) {
+  if (plane == "front") return {origin, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+  if (plane == "right") return {origin, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
+  return {origin, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};  // top
+}
 
 /** Circle starting at `start` direction, travelling toward normal × start. */
 inline Curve circle(V3 c, double r, V3 normal, V3 start, int seg = 512) {

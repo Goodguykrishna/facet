@@ -50,17 +50,21 @@ QString Document::addNode(const std::string& type) {
   // auto-wire inputs: prefer the selection, else the most recent node of the right kind
   for (auto& pd : def->params) {
     if (pd.kind != PKind::Ref && pd.kind != PKind::RefList) continue;
-    auto kindOf = [](const Node& x) { auto* d = builder(x.type); return d ? d->out : Kind::None; };
+    auto fits = [&](const Node& x) {
+      Kind k = kindOf(x);
+      return pd.accepts == Kind::None ? (k == Kind::Curve || k == Kind::Solid || k == Kind::Gems) : k == pd.accepts;
+    };
     std::vector<std::string> matches;
-    for (auto& x : nodes_) if (kindOf(x) == pd.accepts) matches.push_back(x.id);
+    for (auto& x : nodes_) if (fits(x)) matches.push_back(x.id);
     if (matches.empty()) continue;
+    if (pd.kind == PKind::RefList && type == "boolean") continue;  // tools are chosen explicitly
     if (pd.kind == PKind::RefList) {
       std::string all;
       for (auto& m : matches) all += (all.empty() ? "" : ",") + m;
       n.p[pd.key] = all;
     } else {
       Node* sel = node(selected_);
-      n.p[pd.key] = sel && kindOf(*sel) == pd.accepts ? sel->id : matches.back();
+      n.p[pd.key] = sel && fits(*sel) ? sel->id : matches.back();
     }
   }
   int same = 0;
@@ -82,6 +86,21 @@ void Document::removeNode(const QString& id) {
   commit();
   emit structureChanged();
   rebuild();
+}
+
+QString Document::duplicateNode(const QString& id) {
+  Node* src = node(id);
+  if (!src) return {};
+  Node n = *src;
+  n.id = "n" + std::to_string(nextId_++);
+  n.name += " copy";
+  nodes_.push_back(n);
+  selected_ = QString::fromStdString(n.id);
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  rebuild();
+  return selected_;
 }
 
 void Document::renameNode(const QString& id, const QString& name) {
@@ -135,9 +154,19 @@ void Document::reset(std::vector<Node> n, QString path) {
     graph_.clearCache();
   }
   emit structureChanged();
+  emit designLoaded();
   rebuild();
 }
 void Document::newDesign() { reset(quickStartScene(), {}); }
+void Document::newFromTemplate(const std::string& key) {
+  for (auto& t : templates()) if (t.key == key) { reset(t.make(), {}); return; }
+}
+Kind Document::kindOf(const Node& n) const {
+  auto it = result_->kinds.find(n.id);
+  if (it != result_->kinds.end() && it->second != Kind::None) return it->second;
+  const BuilderDef* d = builder(n.type);
+  return d ? d->out : Kind::None;
+}
 
 QJsonObject Document::toJson(const std::vector<Node>& nodes) {
   QJsonArray arr;
