@@ -105,6 +105,68 @@ int main() {
     }
   }
 
+  // ---- free modelling: the designer builds from nothing ----
+  {
+    auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+      Node n{id, type, id, true, builder(type)->defaults};
+      for (auto& [k, v] : over) n.p[k] = v;
+      return n;
+    };
+    using S = std::string;
+    std::vector<Node> s = {
+        mk("c1", "circle", {{"plane", S("front")}, {"d", 17.3}}),                                     // draw a circle
+        mk("r1", "ringFromCurve", {{"curve", S("c1")}}),                                                // → ring
+        mk("g1", "gemsOnSurface", {{"points", S("-1.0 0 10.55 -0.1 0 1; 1.0 0 10.55 0.1 0 1")}, {"L", 1.6}}),  // click 2 stones on top
+        mk("p1", "paveBeads", {{"gems", S("g1")}}),                                                     // prongs between them
+        mk("st", "polygon", {{"sides", 5.0}, {"d", 8.0}, {"cx", 30.0}}),                                // a pentagon curve
+        mk("cg", "customGem", {{"curve", S("st")}, {"cut", S("step")}}),                                 // → custom gem
+        mk("bz", "bezel", {{"gem", S("cg")}}),                                                          // → bezel it
+        mk("dome", "sphere", {{"d", 16.0}, {"x", -30.0}}),                                               // a dome
+        mk("reg", "circle", {{"d", 9.0}, {"cx", -30.0}, {"cz", 12.0}}),                                  // region over it
+        mk("pv", "autoPave", {{"target", S("dome")}, {"region", S("reg")}, {"L", 1.3}}),                 // auto pavé
+        mk("pl", "box", {{"sx", 12.0}, {"sy", 8.0}, {"sz", 1.6}, {"y", 30.0}}),                           // plate
+        mk("fg", "gem", {{"L", 3.0}, {"y", 30.0}, {"z", 0.6}}),                                          // free gem on it
+        mk("ct", "gemCutter", {{"gems", S("fg")}}),                                                     // cutter
+        mk("bo", "boolean", {{"a", S("pl")}, {"b", S("ct")}, {"op", S("difference")}}),                 // cut the plate
+        mk("hd", "head", {{"gem", S("fg")}, {"autoHeight", false}, {"overall", 2.0}}),                   // head on the free gem
+        mk("rv", "drawnCurve", {{"points", S("0 0 0; 3 0 1; 2 0 4; 0 0 5")}}),                           // profile
+        mk("rb", "revolve", {{"curve", S("rv")}, {"metal", S("au14y")}}),
+        mk("e1", "ellipse", {{"w", 10.0}, {"h", 6.0}, {"cz", 40.0}}),
+        mk("e2", "ellipse", {{"w", 6.0}, {"h", 4.0}, {"cz", 46.0}}),
+        mk("lf", "loft", {{"curves", S("e1,e2")}}),
+    };
+    Graph fg;
+    Result fr = fg.evaluate(s);
+    report("free modelling scene", fr);
+    CHECK(fr.stats.errors.empty(), "free modelling builds");
+    CHECK(fr.stats.watertight, "free modelling watertight");
+    int pave = 0;
+    for (auto& p : fr.parts) if (p.nodeId == "pv") pave += p.count;
+    std::printf("  auto pavé stones: %d\n", pave);
+    CHECK(pave >= 20, "auto pavé fills the region");
+    double clash = (gemSolid(fr) ^ toManifold(fr.metalUnion)).Volume();
+    std::printf("  gem∩metal = %.4f mm³\n", clash);
+    CHECK(clash < 0.05, "free modelling clash");
+    // gumball: move the free gem → its head follows (parametric)
+    V3 before{};
+    for (auto& p : fr.parts) if (p.nodeId == "hd") { V3 lo, hi; (void)lo; (void)hi; before = {p.mesh.pos[0], p.mesh.pos[1], p.mesh.pos[2]}; }
+    for (auto& n : s) if (n.id == "fg") n.p["_xf"] = S("1 0 0 0 1 0 0 0 1 5 0 0");
+    Result moved = fg.evaluate(s);
+    V3 after{};
+    for (auto& p : moved.parts) if (p.nodeId == "hd") after = {p.mesh.pos[0], p.mesh.pos[1], p.mesh.pos[2]};
+    std::printf("  head moved %.3f mm with its gem\n", after.x - before.x);
+    CHECK(std::fabs(after.x - before.x - 5) < 1e-3, "head follows a moved gem");
+  }
+  // every cut style on a few shapes
+  for (auto& cs : cutStyles())
+    for (const char* shape : {"round", "oval", "pear", "emerald", "star"}) {
+      GemSpec g;
+      g.cut = cs.key; g.shape = shape; g.L = 6; g.W = std::string(shape) == "round" || std::string(shape) == "star" ? 6 : 4.5; g.depth = cs.depth;
+      const GemTemplate& t = gemTemplate(g);
+      if (!(t.volume > 0.5)) { std::printf("FAIL: %s %s volume %.3f\n", cs.key.c_str(), shape, t.volume); return 1; }
+    }
+  std::printf("all %zu cut styles × 5 shapes build\n", cutStyles().size());
+
   std::printf("OK\n");
   return 0;
 }

@@ -133,6 +133,10 @@ const std::vector<std::pair<std::string, GemShape>>& gemShapes() {
         {"coffin", {"Coffin", true, 60, 1.4, {{6, 4}, {8, 5.5}, {10, 7}}}},
         {"lozenge", {"Lozenge", true, 58, 1.8, {{6, 3}, {8, 4.5}, {10, 5.5}}}},
         {"trapezoid", {"Trapezoid", true, 55, 0.7, {{3, 4.5}, {4, 6}, {5, 7}}}},
+        {"pentagon", {"Pentagon", true, 60, 1, sq({4, 5, 6, 7, 8})}},
+        {"epaulette", {"Epaulette", true, 58, 1.3, {{5, 4}, {6.5, 5}, {8, 6}}}},
+        {"star", {"Star", false, 45, 1, sq({5, 6, 8, 10})}},
+        {"flower", {"Flower", false, 50, 1, sq({5, 6, 8, 10})}},
     };
   }();
   return v;

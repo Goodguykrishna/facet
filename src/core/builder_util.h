@@ -100,4 +100,10 @@ BuilderDef bail(); BuilderDef earringPost(); BuilderDef chain(); BuilderDef jump
 BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); BuilderDef torusSolid(); BuilderDef pipe(); BuilderDef textSolid(); BuilderDef booleanOp();
 // transform
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
+// free modelling
+BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem();
+BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();
+/** Per-object move/rotate/scale (driven by the gumball): "_xf" = 12 numbers (row-major 3×3 rotation + translation), "_s" = scale. */
+Frame nodeXform(const Node& n, double& scale, bool& identity);
+std::string xformString(const Frame& f);
 }  // namespace facet

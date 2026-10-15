@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <sstream>
 
+#include "builder_util.h"
 #include "data.h"
 
 namespace facet {
@@ -79,7 +80,13 @@ std::shared_ptr<const Output> Ctx::eval(const Node& n) {
   auto& entry = g.cache_[n.id];
   if (entry.out && entry.hash == h) return outs[n.id] = entry.out;
   Output o;
-  try { o = def->build(n, *this); } catch (const std::exception& e) { o = Output{}; o.error = e.what(); }
+  try {
+    o = def->build(n, *this);
+    double sc;
+    bool ident;
+    Frame xf = nodeXform(n, sc, ident);
+    if (!ident && o.error.empty()) o = bu::transformOutput(o, xf, sc, false);  // gumball move/rotate/scale
+  } catch (const std::exception& e) { o = Output{}; o.error = e.what(); }
   auto sp = std::make_shared<const Output>(std::move(o));
   entry = {h, sp};
   return outs[n.id] = sp;
@@ -145,7 +152,11 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
       }
       for (auto& [k, p] : bySpec) { r.stats.carats += p.weight; r.stats.stones += p.count; r.parts.push_back(std::move(p)); }
     }
-    if (!o->solid.empty()) {
+    if (!o->solid.empty() && o->metal == "cutter") {  // tool solid: shown in red, never weighed or printed
+      Part part{n.id, Part::Tool, "cutter"};
+      part.mesh = o->solid;
+      r.parts.push_back(std::move(part));
+    } else if (!o->solid.empty()) {
       Manifold m = toManifold(o->solid);
       auto box = m.BoundingBox();
       for (auto& c : cutters) if (!o->owns.count(c.gemNode) && c.gemNode != n.id && box.DoesOverlap(c.m.BoundingBox())) m = m - c.m;

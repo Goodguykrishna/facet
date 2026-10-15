@@ -4,22 +4,37 @@
 namespace facet {
 
 const std::vector<BuilderDef>& builders() {
-  static const std::vector<BuilderDef> all = {
-      // Rings
-      ringRail(), profilePlacer(), sweep1(), gemOnRail(),
-      // Gems
-      gemFree(), gemsOnCurve(), halo(),
-      // Settings
-      head(), prongPlacer(), bezel(),
-      // Curves
-      circleCurve(), ellipseCurve(), rectCurve(), polygonCurve(), arcCurve(), lineCurve(), splineCurve(), offsetCurve(),
-      // Findings
-      bail(), jumpRing(), earringPost(), chain(),
-      // Solids
-      sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), pipe(), textSolid(), booleanOp(),
-      // Transform
-      transformOp(), mirrorOp(), polarArray(), linearArray(), twistOp(), taperOp(),
-  };
+  static const std::vector<BuilderDef> all = [] {
+    std::vector<BuilderDef> v = {
+        // Gems
+        gemFree(), customGem(), gemsOnCurve(), halo(),
+        // Settings
+        head(), prongPlacer(), bezel(),
+        // Pavé
+        gemsOnSurface(), autoPave(), paveBeads(),
+        // Cutters
+        gemCutterOp(), channelCutter(), booleanOp(),
+        // Ring
+        ringRail(), ringFromCurve(), profilePlacer(), sweep1(), gemOnRail(),
+        // Findings
+        bail(), jumpRing(), earringPost(), chain(),
+        // Curves
+        drawnCurve(), circleCurve(), ellipseCurve(), rectCurve(), polygonCurve(), arcCurve(), lineCurve(), splineCurve(), offsetCurve(),
+        // Surfaces
+        extrude(), revolve(), loftOp(), pipe(),
+        // Solids
+        sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), textSolid(),
+        // Transform
+        transformOp(), mirrorOp(), polarArray(), linearArray(), twistOp(), taperOp(),
+    };
+    for (auto& b : v) {
+      if (b.type == "gemsOnCurve") b.alsoIn = {"Pavé"};
+      if (b.type == "booleanOp" || b.type == "boolean") b.alsoIn = {"Solids", "Transform"};
+      if (b.type == "pipe") b.alsoIn = {"Solids"};
+      if (b.type == "gemOnRail") b.alsoIn = {"Gems"};
+    }
+    return v;
+  }();
   return all;
 }
 

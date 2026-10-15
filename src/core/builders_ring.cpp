@@ -5,7 +5,7 @@ namespace facet {
 using namespace bu;
 
 BuilderDef ringRail() {
-  BuilderDef b{"ringRail", "Ring Rail", "Rings", "Finger size: the inner circle a ring is built on"};
+  BuilderDef b{"ringRail", "Ring Rail", "Ring", "Finger size: the inner circle a ring is built on"};
   b.params = {pick("region", "Region", opts(sizeSystems())), num("size", "Finger size", 0, 100, 0.25, "", "Size in the selected region")};
   b.defaults = {{"region", std::string("us")}, {"size", 7.0}};
   b.out = Kind::Curve;
@@ -24,7 +24,7 @@ BuilderDef ringRail() {
 }
 
 BuilderDef profilePlacer() {
-  BuilderDef b{"profilePlacer", "Profile Placer", "Rings", "Pick a curve (ring rail or any curve), then set where the cross-section sits"};
+  BuilderDef b{"profilePlacer", "Profile Placer", "Ring", "Pick a curve (ring rail or any curve), then set where the cross-section sits"};
   b.params = {ref("rail", "Curve", Kind::Curve),
               pick("profile", "Profile", opts(profiles())),
               num("position", "Profile position", 0, 1, 0.005, "", "0 = start (12 o'clock on a ring rail), 0.5 = halfway"),
@@ -50,7 +50,7 @@ BuilderDef profilePlacer() {
 }
 
 BuilderDef sweep1() {
-  BuilderDef b{"sweep1", "Sweep 1", "Rings", "Pick a curve, then the profiles to sweep along it (rings, bangles, frames, wires)"};
+  BuilderDef b{"sweep1", "Sweep 1", "Ring", "Pick a curve, then the profiles to sweep along it (rings, bangles, frames, wires)"};
   b.params = {ref("rail", "Curve", Kind::Curve), ref("profiles", "Profiles", Kind::Profiles, true), metalParam()};
   b.defaults = {{"rail", std::string()}, {"profiles", std::string()}, {"metal", std::string("au18y")}};
   b.out = Kind::Solid;
@@ -88,7 +88,7 @@ BuilderDef sweep1() {
 }
 
 BuilderDef gemOnRail() {
-  BuilderDef b{"gemOnRail", "Gem on Ring Rail", "Rings", "Pick the ring rail; the gem sits above 12 o'clock"};
+  BuilderDef b{"gemOnRail", "Gem on Ring Rail", "Ring", "Pick the ring rail; the gem sits above 12 o'clock"};
   b.params = {ref("rail", "Ring rail", Kind::Curve)};
   for (auto& p : gemParams()) b.params.push_back(p);
   for (auto& p : {num("count", "Count", 1, 15, 1), num("spacing", "Spacing", 0, 5, 0.05, "mm"), num("zOffset", "Z offset", -5, 15, 0.05, "mm", "Rail to culet"),

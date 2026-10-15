@@ -64,6 +64,7 @@ struct Ctx;
 struct BuilderDef {
   std::string type, label, category, prompt;
   std::vector<ParamDef> params;
+  std::vector<std::string> alsoIn;  // extra ribbon tabs
   std::map<std::string, Value> defaults;
   Kind out;
   std::function<Output(const Node&, Ctx&)> build;
@@ -74,7 +75,7 @@ const BuilderDef* builder(const std::string& type);
 // ---- evaluation ----
 struct Part {
   std::string nodeId;
-  enum Role { Metal, Gem, Line } role;
+  enum Role { Metal, Gem, Line, Tool } role;  // Tool = cutter solids (red, never counted as metal)
   std::string material;  // metal / stone key
   Mesh mesh;             // Metal: final cut mesh. Gem: template (draw once per frame)
   std::vector<Frame> frames;  // Gem instances

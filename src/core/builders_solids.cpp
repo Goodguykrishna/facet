@@ -60,7 +60,7 @@ BuilderDef torusSolid() {
 }
 
 BuilderDef pipe() {
-  BuilderDef b{"pipe", "Pipe", "Solids", "Pick a curve: round wire along it (frames, hoops, wire work, tapered wire)"};
+  BuilderDef b{"pipe", "Pipe", "Surfaces", "Pick a curve: round wire along it (frames, hoops, wire work, tapered wire)"};
   b.params = {ref("curve", "Curve", Kind::Curve), num("d0", "Start Ø", 0.1, 30, 0.05, "mm"), num("d1", "End Ø", 0.1, 30, 0.05, "mm"), flag("round", "Round ends"), metalParam()};
   b.defaults = {{"curve", std::string()}, {"d0", 1.2}, {"d1", 1.2}, {"round", true}, {"metal", std::string("au18y")}};
   b.out = Kind::Solid;
@@ -114,7 +114,7 @@ BuilderDef textSolid() {
 }
 
 BuilderDef booleanOp() {
-  BuilderDef b{"boolean", "Boolean", "Solids", "Join, cut or intersect solids, and it stays live (edit the inputs any time)"};
+  BuilderDef b{"boolean", "Boolean", "Cutters", "Join, cut or intersect solids, and it stays live (edit the inputs any time)"};
   b.params = {ref("a", "Main solid", Kind::Solid), ref("b", "Tool solids", Kind::Solid, true),
               pick("op", "Operation", {{"union", "Union (join)"}, {"difference", "Difference (cut)"}, {"intersection", "Intersection"}}), flag("hideInputs", "Hide inputs")};
   b.defaults = {{"a", std::string()}, {"b", std::string()}, {"op", std::string("difference")}, {"hideInputs", true}};

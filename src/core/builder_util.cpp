@@ -1,5 +1,8 @@
 #include "builder_util.h"
 
+#include <cstdio>
+#include <sstream>
+
 namespace facet::bu {
 
 double outlineRadius(const std::vector<V2>& o, double phi) {
@@ -57,25 +60,35 @@ void drawProfile(const Curve& rail, const Station& s, std::vector<float>& lines)
 }
 
 std::vector<ParamDef> gemParams() {
-  return {pick("cut", "Gem cut", {{"diamond", "Faceted"}, {"rose", "Rose cut"}, {"cabochon", "Cabochon"}, {"pearl", "Pearl"}}),
+  std::vector<std::pair<std::string, std::string>> cuts{{"diamond", "Natural for the shape"}};
+  for (auto& c : cutStyles()) cuts.push_back({c.key, c.label});
+  return {pick("cut", "Cut style", cuts),
           pick("shape", "Shape", opts(gemShapes())),
-          num("L", "Length", 0.5, 40, 0.05, "mm"),
-          num("W", "Width", 0.5, 40, 0.05, "mm", "Fancy shapes only (round/square shapes use Length)"),
-          when(num("depth", "Depth %", 15, 100, 0.5, "%", "Total depth as % of width"), "cut!=pearl"),
-          when(pick("stone", "Stone", opts(stones())), "cut!=pearl")};
+          num("L", "Length (Y)", 0.3, 40, 0.01, "mm"),
+          num("W", "Width (X)", 0.3, 40, 0.01, "mm", "Fancy shapes only (round/square shapes use Length)"),
+          when(num("depth", "Depth % (Z)", 15, 120, 0.5, "%", "Total depth as % of width"), "cut!=pearl"),
+          when(pick("stone", "Stone", opts(stones())), "cut!=pearl"),
+          flag("detail", "Detailed proportions", "Table, crown, girdle, facet rows, culet"),
+          when(num("table", "Table %", 0, 95, 0.5, "%", "0 = style default"), "detail=1"),
+          when(num("crown", "Crown height %", 0, 60, 0.5, "%", "0 = style default"), "detail=1"),
+          when(num("girdle", "Girdle %", 0, 15, 0.1, "%", "0 = style default"), "detail=1"),
+          when(num("rows", "Facet rows / symmetry", 0, 32, 1, "", "Brilliant: 8, 12, 16-fold · Step: rows · Rose/Briolette: facets. 0 = default"), "detail=1"),
+          when(num("culet", "Culet %", 0, 20, 0.5, "%", "Open culet size (old cuts)"), "detail=1")};
 }
 std::map<std::string, Value> gemDefaults() {
-  return {{"cut", std::string("diamond")}, {"shape", std::string("round")}, {"L", 6.5}, {"W", 6.5}, {"depth", 61.5}, {"stone", std::string("diamond")}};
+  return {{"cut", std::string("diamond")}, {"shape", std::string("round")}, {"L", 6.5}, {"W", 6.5}, {"depth", 61.5}, {"stone", std::string("diamond")},
+          {"detail", false}, {"table", 0.0}, {"crown", 0.0}, {"girdle", 0.0}, {"rows", 0.0}, {"culet", 0.0}};
 }
 GemSpec specFrom(const Node& n) {
   GemSpec s;
-  s.cut = n.str("cut").empty() ? "diamond" : n.str("cut");
   s.shape = n.str("shape").empty() ? "round" : n.str("shape");
+  s.cut = resolveCut(n.str("cut"), s.shape);
   s.L = n.num("L");
   bool square = gemShape(s.shape).ratio == 1 && s.shape != "heart" && s.shape != "trillion" && s.shape != "triangle";
   s.W = square || s.cut == "pearl" ? s.L : n.num("W");
-  s.depth = s.cut == "pearl" ? 100 : (s.cut == "cabochon" && n.num("depth") > 70 ? 45 : n.num("depth"));
+  s.depth = s.cut == "pearl" ? 100 : n.num("depth");
   s.stone = s.cut == "pearl" ? "pearl" : n.str("stone");
+  if (n.flag("detail")) { s.table = n.num("table"); s.crown = n.num("crown"); s.girdle = n.num("girdle"); s.rows = n.num("rows"); s.culet = n.num("culet"); }
   return s;
 }
 
@@ -268,3 +281,31 @@ Output transformOutput(const Output& in, const Frame& f, double s, bool mirror) 
 }
 
 }  // namespace facet::bu
+
+namespace facet {
+Frame nodeXform(const Node& n, double& scale, bool& identity) {
+  Frame f;
+  scale = n.p.count("_s") ? n.num("_s") : 1;
+  if (scale <= 0) scale = 1;
+  identity = std::fabs(scale - 1) < 1e-12;
+  const std::string& s = n.str("_xf");
+  if (s.empty()) return f;
+  double m[12];
+  int k = 0;
+  std::stringstream ss(s);
+  while (k < 12 && ss >> m[k]) k++;
+  if (k < 12) return f;
+  f.x = {m[0], m[3], m[6]};
+  f.y = {m[1], m[4], m[7]};
+  f.z = {m[2], m[5], m[8]};
+  f.o = {m[9], m[10], m[11]};
+  identity = identity && std::fabs(m[0] - 1) + std::fabs(m[4] - 1) + std::fabs(m[8] - 1) + std::fabs(m[1]) + std::fabs(m[2]) + std::fabs(m[3]) + std::fabs(m[5]) + std::fabs(m[6]) +
+                             std::fabs(m[7]) + std::fabs(m[9]) + std::fabs(m[10]) + std::fabs(m[11]) < 1e-12;
+  return f;
+}
+std::string xformString(const Frame& f) {
+  char b[400];
+  std::snprintf(b, sizeof b, "%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g", f.x.x, f.y.x, f.z.x, f.x.y, f.y.y, f.z.y, f.x.z, f.y.z, f.z.z, f.o.x, f.o.y, f.o.z);
+  return b;
+}
+}  // namespace facet

@@ -24,7 +24,8 @@ add_library(facet_core STATIC
   src/core/builders_settings.cpp
   src/core/builders_findings.cpp
   src/core/builders_solids.cpp
-  src/core/builders_transform.cpp)
+  src/core/builders_transform.cpp
+  src/core/builders_model.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold)
 

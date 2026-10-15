@@ -1,5 +1,6 @@
 // Gem geometry. Local frame: girdle centre at origin, table → +Z, length L along +Y, width W along +X.
 #pragma once
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -7,11 +8,21 @@
 
 namespace facet {
 
+/** Cut styles, like a gem cutter's catalogue. Proportions in % of width; 0 = style default. */
+struct CutStyle_ { std::string key, label; double depth, table, crown, girdle, rows, culet; bool faceted; };
+const std::vector<CutStyle_>& cutStyles();
+const CutStyle_& cutStyle(const std::string& key);
+/** "diamond" (legacy) → the shape's natural style. */
+std::string resolveCut(const std::string& cut, const std::string& shape);
+
 struct GemSpec {
-  std::string cut = "diamond";  // diamond (faceted) | cabochon | pearl
+  std::string cut = "brilliant";  // see cutStyles(); "diamond" = natural style for the shape
   std::string shape = "round";
   double L = 6.5, W = 6.5, depth = 61.5;  // mm, mm, % of W
   std::string stone = "diamond";
+  double table = 0, crown = 0, girdle = 0, rows = 0, culet = 0;  // detailed proportions (0 = style default)
+  std::shared_ptr<const std::vector<V2>> custom;                  // custom girdle outline (mm), from a curve
+  std::string customKey;
   std::string key() const;
 };
 

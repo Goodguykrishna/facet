@@ -96,7 +96,8 @@ Mesh loft(const std::vector<std::vector<V3>>& rings, bool loop) {
       out.pos.insert(out.pos.end(), {float(c.x), float(c.y), float(c.z)});
       for (size_t j = 0; j < m; j++) {
         uint32_t a = ri * m + j, b = ri * m + (j + 1) % m;
-        if (end) out.tri.insert(out.tri.end(), {ci, a, b}); else out.tri.insert(out.tri.end(), {ci, b, a});
+        // wound to match the side quads (both caps face the same way as the walls; the final volume check flips all together)
+        if (end) out.tri.insert(out.tri.end(), {ci, b, a}); else out.tri.insert(out.tri.end(), {ci, a, b});
       }
     }
   }

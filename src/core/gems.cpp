@@ -11,9 +11,40 @@ namespace facet {
 using manifold::Manifold;
 
 std::string GemSpec::key() const {
-  char b[160];
-  std::snprintf(b, sizeof b, "%s|%s|%.3f|%.3f|%.2f|%s", cut.c_str(), shape.c_str(), L, W, depth, stone.c_str());
+  char b[256];
+  std::snprintf(b, sizeof b, "%s|%s|%.3f|%.3f|%.2f|%s|%.2f|%.2f|%.2f|%.0f|%.2f|%s", cut.c_str(), shape.c_str(), L, W, depth, stone.c_str(), table, crown, girdle, rows,
+                culet, customKey.c_str());
   return b;
+}
+
+const std::vector<CutStyle_>& cutStyles() {
+  static const std::vector<CutStyle_> v = {
+      //  key           label                depth table crown girdle rows culet faceted
+      {"brilliant", "Brilliant (57)", 61.5, 57, 14.5, 2, 8, 0, true},
+      {"single", "Single cut (17)", 58, 55, 13, 3, 8, 0, true},
+      {"oldeuro", "Old European", 64, 42, 18, 3, 8, 6, true},
+      {"portuguese", "Portuguese (16-fold)", 63, 50, 17, 3, 16, 0, true},
+      {"twelve", "12-fold brilliant", 62, 54, 15, 3, 12, 0, true},
+      {"step", "Step / emerald", 64, 64, 13, 2, 3, 0, true},
+      {"step5", "Step, 5 rows", 66, 60, 14, 2, 5, 0, true},
+      {"rose", "Rose cut", 35, 0, 0, 2, 2, 0, true},
+      {"checker", "Checkerboard", 45, 0, 0, 2, 4, 0, true},
+      {"bufftop", "Buff-top", 62, 0, 30, 3, 8, 0, true},
+      {"briolette", "Briolette", 100, 0, 0, 0, 12, 0, true},
+      {"cabochon", "Cabochon", 45, 0, 0, 0, 0, 0, false},
+      {"cabflat", "Cabochon, flat top", 40, 55, 0, 0, 0, 0, false},
+      {"doublecab", "Double cabochon", 60, 0, 0, 0, 0, 0, false},
+      {"pearl", "Pearl / bead", 100, 0, 0, 0, 0, 0, false},
+  };
+  return v;
+}
+const CutStyle_& cutStyle(const std::string& k) {
+  for (auto& c : cutStyles()) if (c.key == k) return c;
+  return cutStyles().front();
+}
+std::string resolveCut(const std::string& cut, const std::string& shape) {
+  if (cut.empty() || cut == "diamond") return gemShape(shape).step ? "step" : "brilliant";
+  return cut;
 }
 
 // ---------- outlines ----------
@@ -60,6 +91,10 @@ std::vector<V2> gemOutline(const std::string& shape, double L, double Wd, int n)
   else if (shape == "coffin") p = {{0.5, -1}, {1, 0.5}, {0.55, 1}, {-0.55, 1}, {-1, 0.5}, {-0.5, -1}};
   else if (shape == "lozenge") p = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
   else if (shape == "trapezoid") p = {{1, -1}, {0.6, 1}, {-0.6, 1}, {-1, -1}};
+  else if (shape == "pentagon") { for (int k = 0; k < 5; k++) { double t = (90 + 72 * k) * DEG; p.push_back({std::cos(t), std::sin(t)}); } p = fitBox(p); }
+  else if (shape == "star") { for (int k = 0; k < 10; k++) { double t = (90 + 36 * k) * DEG, r = k % 2 ? 0.45 : 1; p.push_back({r * std::cos(t), r * std::sin(t)}); } p = fitBox(p); }
+  else if (shape == "flower") { for (int i = 0; i < n; i++) { double t = 2 * PI * i / n, r = 0.78 + 0.22 * std::cos(6 * t); p.push_back({r * std::cos(t), r * std::sin(t)}); } p = fitBox(p); }
+  else if (shape == "epaulette") p = {{1, -1}, {1, 0.2}, {0.25, 1}, {-1, 1}, {-1, -1}};
   else if (shape == "cushion") {
     for (int i = 0; i < n; i++) { double t = 2 * PI * i / n, c = std::cos(t), s = std::sin(t); p.push_back({std::copysign(std::sqrt(std::fabs(c)), c), std::copysign(std::sqrt(std::fabs(s)), s)}); }
   } else if (shape == "heart") {
@@ -100,111 +135,172 @@ static double rayRadius(const std::vector<V2>& o, double phi) {
   return best;
 }
 
-// ---------- round brilliant from facet planes (unit girdle radius) ----------
-// Ideal-cut angles: crown 34.5°, pavilion 40.75°, star 22°, upper girdle 40.5°, lower girdle 41.8°,
-// table ≈ 56%, girdle 3% of diameter. Built the way a cutter defines it: intersect half-spaces.
-struct Brilliant { Mesh mesh; double top, bottom, g; };
-static const Brilliant& unitBrilliant() {
-  static const Brilliant b = [] {
-    const double g = 0.06, rc = 0.575, crown = 34.5, pav = 40.75;
-    const double top = g / 2 + (1 - rc) * std::tan(crown * DEG), apo = rc * std::cos(22.5 * DEG);
-    Manifold m = Manifold::Cylinder(4, 1.0005, 1.0005, 128, true);
-    auto cut = [&](V3 n, V3 through) { m = m.TrimByPlane(mv(-n), -dot(n, through)); };  // keep n·x ≤ n·through
-    auto facet = [&](double az, double ang, bool up, V3 through) {
-      double s = std::sin(ang * DEG), c = std::cos(ang * DEG);
-      cut({s * std::cos(az * DEG), s * std::sin(az * DEG), up ? c : -c}, through);
-    };
-    auto rim = [](double az, double z) { return V3{std::cos(az * DEG), std::sin(az * DEG), z}; };
+// ---------- faceted crowns/pavilions from facet planes (unit girdle radius) ----------
+// The way a cutter defines a stone: every facet is a plane (angle + index), the stone is their intersection.
+// Defaults are ideal-cut: crown ≈ 34.5°, pavilion ≈ 40.75°, table 56 %, girdle 3 %.
+struct Faceted { Mesh mesh; double top, bottom, g; };
+static Faceted makeFaceted(int fold, double tablePct, double crownPct, double girdlePct, double depthPct, double culetPct, bool single, bool domeTop) {
+  const double g = girdlePct / 50, hc = crownPct / 50, hp = std::max(0.2, depthPct / 50 - hc - g);
+  const double apo = std::clamp(tablePct / 100, 0.2, 0.9), rc = apo / std::cos(PI / fold);
+  const double top = g / 2 + hc, crownA = std::atan2(hc, std::max(0.05, 1 - rc)) / DEG, pavA = std::atan2(hp, 1) / DEG;
+  Manifold m = Manifold::Cylinder(4, 1.0005, 1.0005, 128, true);
+  auto cut = [&](V3 n, V3 through) { m = m.TrimByPlane(mv(-n), -dot(n, through)); };
+  auto facet = [&](double az, double ang, bool up, V3 through) {
+    double s = std::sin(ang * DEG), c = std::cos(ang * DEG);
+    cut({s * std::cos(az * DEG), s * std::sin(az * DEG), up ? c : -c}, through);
+  };
+  auto rim = [](double az, double z) { return V3{std::cos(az * DEG), std::sin(az * DEG), z}; };
+  const double step = 360.0 / fold;
+  if (domeTop) {  // buff-top: smooth dome crown
+    std::vector<V3> pts;
+    for (int k = 0; k <= 8; k++) {
+      double a = PI / 2 * k / 8, r = std::cos(a), z = g / 2 + hc * std::sin(a);
+      for (int i = 0; i < 64; i++) pts.push_back({r * std::cos(2 * PI * i / 64), r * std::sin(2 * PI * i / 64), z});
+    }
+    for (int i = 0; i < 64; i++) pts.push_back({std::cos(2 * PI * i / 64), std::sin(2 * PI * i / 64), -10});
+    m = m ^ hull(pts);
+  } else {
     cut({0, 0, 1}, {0, 0, top});
-    for (int k = 0; k < 8; k++) {
-      double az = k * 45;
-      facet(az, crown, true, rim(az, g / 2));                                                               // bezel
-      facet(az + 22.5, 22, true, {apo * std::cos((az + 22.5) * DEG), apo * std::sin((az + 22.5) * DEG), top});  // star
-      facet(az, pav, false, rim(az, -g / 2));                                                               // pavilion main
+    for (int k = 0; k < fold; k++) {
+      double az = k * step;
+      facet(az, crownA, true, rim(az, g / 2));  // bezel / kite
+      if (!single) facet(az + step / 2, crownA * 0.64, true, {apo * std::cos((az + step / 2) * DEG), apo * std::sin((az + step / 2) * DEG), top});  // star
     }
-    for (int k = 0; k < 16; k++) {
-      double az = k * 22.5 + 11.25;
-      facet(az, 40.5, true, rim(az, g / 2));    // upper girdle
-      facet(az, 41.8, false, rim(az, -g / 2));  // lower girdle
-    }
-    return Brilliant{fromManifold(m), top, -g / 2 - std::tan(pav * DEG), g};
-  }();
-  return b;
+    if (!single)
+      for (int k = 0; k < fold * 2; k++) facet(k * step / 2 + step / 4, crownA + 6, true, rim(k * step / 2 + step / 4, g / 2));  // upper girdle
+  }
+  for (int k = 0; k < fold; k++) facet(k * step, pavA, false, rim(k * step, -g / 2));  // pavilion mains
+  if (!single)
+    for (int k = 0; k < fold * 2; k++) facet(k * step / 2 + step / 4, pavA + 1.05, false, rim(k * step / 2 + step / 4, -g / 2));  // lower girdle
+  double bottom = -g / 2 - hp;
+  if (culetPct > 0) { bottom += culetPct / 100 * std::tan(pavA * DEG); cut({0, 0, -1}, {0, 0, bottom}); }
+  return {fromManifold(m), top, bottom, g};
 }
+
+static double rd(double v, double def) { return v > 0 ? v : def; }
 
 static std::mutex cacheMu;
 
 const GemTemplate& gemTemplate(const GemSpec& s) {
   static std::map<std::string, GemTemplate> cache;
-  std::lock_guard<std::mutex> lock(cacheMu);
-  auto key = s.key();
-  if (auto it = cache.find(key); it != cache.end()) return it->second;
-
+  {
+    std::lock_guard<std::mutex> lock(cacheMu);
+    if (auto it = cache.find(s.key()); it != cache.end()) return it->second;
+  }
+  const std::string cut = resolveCut(s.cut, s.shape);
+  const CutStyle_& cs = cutStyle(cut);
   GemTemplate t;
-  t.outline = gemOutline(s.shape, s.L, s.W);
-  const double D = s.depth / 100 * s.W;
+  t.outline = s.custom ? *s.custom : gemOutline(s.shape, s.L, s.W);
+  double Wd = s.W, Ld = s.L;
+  if (s.custom) {
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (auto& q : t.outline) { x0 = std::min(x0, q.x); x1 = std::max(x1, q.x); y0 = std::min(y0, q.y); y1 = std::max(y1, q.y); }
+    Wd = x1 - x0; Ld = y1 - y0;
+  }
+  const double depth = rd(s.depth, cs.depth), D = depth / 100 * Wd;  // Matrix convention: depth % of width
+  const double table = rd(s.table, cs.table), crown = rd(s.crown, cs.crown), girdle = rd(s.girdle, cs.girdle), rows = rd(s.rows, cs.rows), culet = s.culet > 0 ? s.culet : cs.culet;
   auto ring = [&](double kx, double ky, double z) {
     std::vector<V3> r;
     for (auto& q : t.outline) r.push_back({q.x * kx, q.y * ky, z});
     return r;
   };
-  if (s.cut == "pearl") {
-    t.mesh = fromManifold(Manifold::Sphere(s.W / 2, 64));
-    t.crown = t.pav = s.W / 2;
-  } else if (s.cut == "cabochon") {
+  auto warp = [&](const Faceted& f) {  // unit-circle stone → this outline (radial warp keeps every facet)
+    const double zs = D / (f.top - f.bottom);
+    Mesh m = f.mesh;
+    for (size_t i = 0; i < m.pos.size(); i += 3) {
+      double x = f.mesh.pos[i], y = f.mesh.pos[i + 1];
+      double r = std::hypot(x, y) < 1e-9 ? 0 : rayRadius(t.outline, std::atan2(y, x));
+      m.pos[i] = float(x * r); m.pos[i + 1] = float(y * r); m.pos[i + 2] = float(f.mesh.pos[i + 2] * zs);
+    }
+    t.girdle = f.g * zs; t.crown = (f.top - f.g / 2) * zs; t.pav = (-f.bottom - f.g / 2) * zs;
+    return m;
+  };
+  static std::map<std::string, Faceted> facetCache;
+  auto faceted = [&](int fold, bool single, bool dome) -> const Faceted& {
+    char k[160];
+    std::snprintf(k, sizeof k, "%d|%.2f|%.2f|%.2f|%.2f|%.2f|%d|%d", fold, table, crown, girdle, depth, culet, single, dome);
+    std::lock_guard<std::mutex> lock(cacheMu);
+    auto it = facetCache.find(k);
+    if (it == facetCache.end()) it = facetCache.emplace(k, makeFaceted(fold, table, crown, girdle, depth, culet, single, dome)).first;
+    return it->second;
+  };
+
+  if (cut == "pearl") {
+    t.mesh = fromManifold(Manifold::Sphere(Wd / 2, 64));
+    t.crown = t.pav = Wd / 2;
+  } else if (cut == "cabochon" || cut == "cabflat" || cut == "doublecab") {
     std::vector<V3> pts;
-    for (int k = 0; k <= 10; k++) {
-      double a = PI / 2 * k / 10, sc = std::cos(a), z = k == 10 ? D : std::max(1e-3, D * std::sin(a));
+    const bool flat = cut == "cabflat", dbl = cut == "doublecab";
+    const double H = dbl ? D / 2 : D, cap = flat ? rd(s.table, cs.table) / 100 : 0;
+    for (int k = 0; k <= 12; k++) {
+      double a = PI / 2 * k / 12, sc = std::cos(a);
+      if (flat && sc < cap) sc = cap;
+      double z = std::max(1e-3, H * std::sin(std::acos(std::min(1.0, sc))));
       auto r = ring(sc, sc, z);
       pts.insert(pts.end(), r.begin(), r.end());
+      if (dbl) { auto b = ring(sc, sc, -z); pts.insert(pts.end(), b.begin(), b.end()); }
     }
-    auto base = ring(1, 1, 0);
-    pts.insert(pts.end(), base.begin(), base.end());
+    if (!dbl) { auto base = ring(1, 1, 0); pts.insert(pts.end(), base.begin(), base.end()); }
     t.mesh = fromManifold(hull(pts));
-    t.crown = D;
-  } else if (s.cut == "rose") {
-    // flat base, 2 rows of triangular facets meeting at a point (antique rose cut)
+    t.crown = H;
+    t.pav = dbl ? H : 0;
+  } else if (cut == "rose" || cut == "checker") {
+    // flat back, faceted dome: rows of facets offset by half a facet (rose: triangles to a point; checker: many rows)
     std::vector<V3> pts;
-    auto at = [&](int n, double k, double z, double rot) {
+    const int n = cut == "rose" ? 12 : 16, rws = std::max(1, int(rows));
+    for (int i = 0; i < n * 2; i++) { double a = PI * i / n, r = rayRadius(t.outline, a); pts.push_back({std::cos(a) * r, std::sin(a) * r, 0}); }
+    for (int k = 1; k <= rws; k++) {
+      double f = double(k) / (rws + 1), sc = std::cos(f * PI / 2), z = D * std::sin(f * PI / 2);
       for (int i = 0; i < n; i++) {
-        double a = 2 * PI * (i + rot) / n, r = rayRadius(t.outline, a);
-        pts.push_back({std::cos(a) * r * k, std::sin(a) * r * k, z});
+        double a = 2 * PI * (i + 0.5 * (k % 2)) / n, r = rayRadius(t.outline, a);
+        pts.push_back({std::cos(a) * r * sc, std::sin(a) * r * sc, z});
       }
-    };
-    at(24, 1, 0, 0);
-    at(24, 1, D * 0.08, 0);
-    at(12, 0.62, D * 0.62, 0.5);
+    }
     pts.push_back({0, 0, D});
     t.mesh = fromManifold(hull(pts));
     t.crown = D;
-  } else if (gemShape(s.shape).step) {
-    t.girdle = 0.02 * s.W;
-    t.crown = (D - t.girdle) * 0.3;
-    t.pav = D - t.girdle - t.crown;
-    const double gz = t.girdle / 2;
-    const bool longY = s.L >= s.W;
+  } else if (cut == "briolette") {
+    // all-round faceted drop, long axis along Y
     std::vector<V3> pts;
-    for (auto r : {ring(0.72, 0.72, gz + t.crown), ring(0.84, 0.84, gz + t.crown * 0.66), ring(0.93, 0.93, gz + t.crown * 0.33), ring(1, 1, gz),
-                   ring(1, 1, -gz), ring(0.82, 0.82, -gz - t.pav * 0.34), ring(0.58, 0.58, -gz - t.pav * 0.68),
-                   ring(longY ? 0.04 : 0.3, longY ? 0.3 : 0.04, -gz - t.pav)})
-      pts.insert(pts.end(), r.begin(), r.end());
-    t.mesh = fromManifold(hull(pts));
-  } else {
-    const Brilliant& b = unitBrilliant();
-    const double zs = D / (b.top - b.bottom);
-    t.mesh = b.mesh;
-    for (size_t i = 0; i < t.mesh.pos.size(); i += 3) {
-      double x = b.mesh.pos[i], y = b.mesh.pos[i + 1];
-      double r = std::hypot(x, y) < 1e-9 ? 0 : rayRadius(t.outline, std::atan2(y, x));
-      t.mesh.pos[i] = float(x * r); t.mesh.pos[i + 1] = float(y * r); t.mesh.pos[i + 2] = float(b.mesh.pos[i + 2] * zs);
+    const int n = std::max(6, int(rows)), seg = 9;
+    for (int k = 0; k <= seg; k++) {
+      double v = double(k) / seg, y = -Ld / 2 + Ld * v, r = Wd / 2 * std::sin(PI * std::pow(v, 0.75)) * (v < 0.999 ? 1 : 0);
+      for (int i = 0; i < n; i++) {
+        double a = 2 * PI * (i + 0.5 * (k % 2)) / n;
+        pts.push_back({r * std::cos(a), y, r * std::sin(a)});
+      }
     }
-    t.girdle = b.g * zs;
-    t.crown = (b.top - b.g / 2) * zs;
-    t.pav = (-b.bottom - b.g / 2) * zs;
+    t.mesh = fromManifold(hull(pts));
+    t.crown = t.pav = Wd / 2;
+  } else if (cut == "step" || cut == "step5") {
+    // step cut on any outline (concave shapes too): rows of parallel facets, lofted ring by ring
+    t.girdle = girdle / 100 * Wd;
+    t.crown = crown / 100 * Wd;
+    t.pav = std::max(0.2, D - t.girdle - t.crown);
+    const double gz = t.girdle / 2, kt = std::clamp(table / 100, 0.3, 0.92);
+    const int n = std::max(1, int(rows));
+    std::vector<std::vector<V3>> rings;
+    for (int i = n; i >= 0; i--) {  // table down to girdle
+      double f = double(i) / n, k = lerp(1, kt, std::pow(f, 0.85));
+      rings.push_back(ring(k, k, gz + t.crown * f));
+    }
+    rings.push_back(ring(1, 1, -gz));
+    const double keelX = Ld >= Wd ? 0.06 : 0.3, keelY = Ld >= Wd ? 0.3 : 0.06;
+    for (int i = 1; i <= n; i++) {
+      double f = double(i) / n;
+      rings.push_back(ring(lerp(1, keelX, std::pow(f, 0.8)), lerp(1, keelY, std::pow(f, 0.8)), -gz - t.pav * f));
+    }
+    t.mesh = fromManifold(toManifold(loft(rings, false)));
+  } else {
+    // brilliant family: brilliant, single, old European, Portuguese, 12-fold, buff-top
+    int fold = cut == "single" ? 8 : int(rd(s.rows, cs.rows));
+    if (fold < 6) fold = 8;
+    t.mesh = warp(faceted(fold, cut == "single", cut == "bufftop"));
   }
   t.volume = volume(t.mesh);
   t.carat = t.volume / 1000 * stone(s.stone).density / 0.2;
-  return cache.emplace(key, std::move(t)).first->second;
+  std::lock_guard<std::mutex> lock(cacheMu);
+  return cache.emplace(s.key(), std::move(t)).first->second;
 }
 
 const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, double clear) {
@@ -232,8 +328,7 @@ const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, 
       pts.push_back({t.mesh.pos[i] * clear, t.mesh.pos[i + 1] * clear, z > 0 ? z * 1.03 : z});
     }
   }
-  auto cone = ring(0.32, -gz - t.pav * 0.92);
-  pts.insert(pts.end(), cone.begin(), cone.end());
+  if (t.pav > 0) { auto cone = ring(0.32, -gz - t.pav * 0.92); pts.insert(pts.end(), cone.begin(), cone.end()); }
   Manifold body = hull(pts);
   if (hole > 0 && t.pav > 0) {
     auto a = ring(0.42, -gz - t.pav * 0.5), b = ring(0.42, -gz - t.pav - hole);
