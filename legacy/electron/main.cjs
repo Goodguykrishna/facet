@@ -11,6 +11,20 @@ protocol.registerSchemesAsPrivileged([
 const DIST = path.join(__dirname, '..', 'dist');
 const shotArg = process.argv.find((a) => a.startsWith('--shot'));
 
+// Only Facet's own pages may navigate the window or use the file bridge.
+function isOwnPage(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'app:' && u.host === 'facet') return true;
+    return !!process.env.FACET_DEV && u.origin === new URL(process.env.FACET_DEV).origin;
+  } catch {
+    return false;
+  }
+}
+function fromOwnPage(event) {
+  return !!event.senderFrame && isOwnPage(event.senderFrame.url);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1600, height: 1000, minWidth: 1000, minHeight: 640,
@@ -18,6 +32,10 @@ function createWindow() {
     show: !shotArg,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
+  // newer Electron puts the target on the event (details.url); older passes it as the second argument
+  win.webContents.on('will-navigate', (e, url) => { if (!isOwnPage(e.url || url)) e.preventDefault(); });
+  win.webContents.on('will-redirect', (e, url) => { if (!isOwnPage(e.url || url)) e.preventDefault(); });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (process.env.FACET_DEV) win.loadURL(process.env.FACET_DEV);
   else win.loadURL('app://facet/index.html');
 
@@ -40,19 +58,23 @@ function createWindow() {
 
 app.whenReady().then(() => {
   protocol.handle('app', (req) => {
-    const rel = decodeURIComponent(new URL(req.url).pathname);
+    let rel;
+    try { rel = decodeURIComponent(new URL(req.url).pathname); } catch { return new Response('bad request', { status: 400 }); }
     const file = path.normalize(path.join(DIST, rel));
-    if (!file.startsWith(DIST)) return new Response('forbidden', { status: 403 });
+    const inside = path.relative(DIST, file);  // "dist-other/…" shares the prefix but is outside dist/
+    if (!inside || inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside)) return new Response('forbidden', { status: 403 });
     return net.fetch(pathToFileURL(file).toString());
   });
 
-  ipcMain.handle('save-file', async (_e, { name, data, filters }) => {
+  ipcMain.handle('save-file', async (e, { name, data, filters }) => {
+    if (!fromOwnPage(e)) throw new Error('refused: not a Facet page');
     const { canceled, filePath } = await dialog.showSaveDialog({ defaultPath: name, filters });
     if (canceled || !filePath) return null;
     await fs.writeFile(filePath, Buffer.from(data));
     return filePath;
   });
-  ipcMain.handle('open-file', async (_e, { filters }) => {
+  ipcMain.handle('open-file', async (e, { filters }) => {
+    if (!fromOwnPage(e)) throw new Error('refused: not a Facet page');
     const { canceled, filePaths } = await dialog.showOpenDialog({ properties: ['openFile'], filters });
     if (canceled || !filePaths[0]) return null;
     return { path: filePaths[0], text: await fs.readFile(filePaths[0], 'utf8') };
