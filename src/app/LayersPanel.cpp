@@ -1,0 +1,96 @@
+#include "LayersPanel.h"
+
+#include <QColorDialog>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QPainter>
+#include <QPushButton>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include "Document.h"
+
+static QIcon swatch(QColor c) {
+  QPixmap pm(16, 16);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setBrush(c);
+  p.setPen(QColor(20, 20, 20));
+  p.drawRoundedRect(QRectF(1, 1, 14, 14), 3, 3);
+  return QIcon(pm);
+}
+
+LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_(doc) {
+  auto* v = new QVBoxLayout(this);
+  v->setContentsMargins(0, 0, 0, 0);
+  v->setSpacing(4);
+  tree_ = new QTreeWidget;
+  tree_->setColumnCount(4);
+  tree_->setHeaderLabels({"Layer", "", "", ""});
+  tree_->header()->setStretchLastSection(false);
+  tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+  for (int c = 1; c < 4; c++) tree_->setColumnWidth(c, 26);
+  tree_->setRootIsDecorated(false);
+  tree_->setEditTriggers(QAbstractItemView::DoubleClicked);
+  v->addWidget(tree_);
+  auto* row = new QHBoxLayout;
+  row->setContentsMargins(6, 0, 6, 6);
+  auto* add = new QPushButton("New");
+  auto* del = new QPushButton("Delete");
+  auto* assign = new QPushButton("Move selected here");
+  row->addWidget(add);
+  row->addWidget(del);
+  row->addWidget(assign, 1);
+  v->addLayout(row);
+
+  auto current = [this]() -> QString { auto* it = tree_->currentItem(); return it ? it->data(0, Qt::UserRole).toString() : QString(); };
+  connect(add, &QPushButton::clicked, this, [this] {
+    bool ok = false;
+    QString name = QInputDialog::getText(this, "New layer", "Name", QLineEdit::Normal, "Layer", &ok);
+    if (ok && !name.isEmpty()) doc_->addLayer(name, QColor::fromHsv(int(doc_->layers().size()) * 47 % 360, 150, 220));
+  });
+  connect(del, &QPushButton::clicked, this, [this, current] { if (!current().isEmpty()) doc_->removeLayer(current()); });
+  connect(assign, &QPushButton::clicked, this, [this, current] { if (!current().isEmpty() && !doc_->selected().isEmpty()) doc_->assignLayer(doc_->selected(), current()); });
+  connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it, int col) {
+    QString id = it->data(0, Qt::UserRole).toString();
+    for (auto l : doc_->layers()) {
+      if (l.id != id) continue;
+      if (col == 1) { l.visible = !l.visible; doc_->updateLayer(id, l); }
+      if (col == 2) { l.locked = !l.locked; doc_->updateLayer(id, l); }
+      if (col == 3) doc_->setCurrentLayer(doc_->currentLayer() == id ? QString() : id);
+      if (col == 0 && tree_->visualItemRect(it).left() + 22 > tree_->viewport()->mapFromGlobal(QCursor::pos()).x()) {
+        QColor c = QColorDialog::getColor(l.color, this, "Layer colour");
+        if (c.isValid()) { l.color = c; doc_->updateLayer(id, l); }
+      }
+      break;
+    }
+  });
+  connect(tree_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int col) {
+    if (col != 0) return;
+    QString id = it->data(0, Qt::UserRole).toString();
+    for (auto l : doc_->layers()) if (l.id == id && l.name != it->text(0)) { l.name = it->text(0); doc_->updateLayer(id, l); }
+  });
+  connect(doc_, &Document::layersChanged, this, &LayersPanel::refresh);
+  refresh();
+}
+
+void LayersPanel::refresh() {
+  QSignalBlocker b(tree_);
+  tree_->clear();
+  for (auto& l : doc_->layers()) {
+    auto* it = new QTreeWidgetItem(tree_);
+    it->setIcon(0, swatch(l.color));
+    it->setText(0, l.name);
+    it->setData(0, Qt::UserRole, l.id);
+    it->setFlags(it->flags() | Qt::ItemIsEditable);
+    it->setText(1, l.visible ? "●" : "○");
+    it->setToolTip(1, l.visible ? "Hide layer" : "Show layer");
+    it->setText(2, l.locked ? "🔒" : "·");
+    it->setToolTip(2, l.locked ? "Unlock" : "Lock (can't be picked)");
+    it->setText(3, doc_->currentLayer() == l.id ? "★" : "☆");
+    it->setToolTip(3, "Current layer: new objects go here");
+    for (int c = 1; c < 4; c++) it->setTextAlignment(c, Qt::AlignCenter);
+  }
+}

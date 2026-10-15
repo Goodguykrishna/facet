@@ -1,5 +1,6 @@
 #include "Document.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -27,6 +28,10 @@ void Document::rebuild() {
   if (busy_) { pending_ = true; return; }  // coalesce: only the latest state gets built next
   busy_ = true;
   auto snapshot = nodes_;
+  for (auto& n : snapshot) {  // hidden layers hide their objects (and leave the printed solid)
+    QString lid = layerOf(n);
+    for (auto& l : layers_) if (l.id == lid && !l.visible) n.visible = false;
+  }
   watcher_.setFuture(QtConcurrent::run([this, snapshot]() -> std::shared_ptr<const Result> {
     std::lock_guard<std::mutex> lock(graphMu_);
     return std::make_shared<const Result>(graph_.evaluate(snapshot));
@@ -37,6 +42,89 @@ void Document::setParam(const QString& id, const std::string& key, const Value& 
   Node* n = node(id);
   if (!n) return;
   n->p[key] = v;
+  dirty_ = true;
+  emit paramsChanged();
+  rebuild();
+  if (!live) commit();
+}
+
+void Document::defaultLayers() {
+  layers_ = {{"metal", "Metal", QColor(232, 192, 104)}, {"gems", "Gems", QColor(120, 190, 255)}, {"curves", "Curves", QColor(40, 40, 40)},
+             {"cutters", "Cutters", QColor(205, 60, 50)}, {"default", "Default", QColor(200, 200, 200)}};
+  currentLayer_.clear();
+}
+QString Document::layerOf(const Node& n) const {
+  auto it = n.p.find("_layer");
+  if (it != n.p.end() && std::holds_alternative<std::string>(it->second)) {
+    QString l = QString::fromStdString(std::get<std::string>(it->second));
+    for (auto& x : layers_) if (x.id == l) return l;
+  }
+  Kind k = kindOf(n);
+  if (n.p.count("metal") && n.str("metal") == "cutter") return "cutters";
+  return k == Kind::Gems ? "gems" : (k == Kind::Curve || k == Kind::Profiles) ? "curves" : k == Kind::Solid ? "metal" : "default";
+}
+bool Document::isLocked(const QString& nodeId) const {
+  for (auto& n : nodes_)
+    if (QString::fromStdString(n.id) == nodeId) {
+      QString lid = layerOf(n);
+      for (auto& l : layers_) if (l.id == lid) return l.locked;
+    }
+  return false;
+}
+QString Document::addLayer(const QString& name, QColor color) {
+  QString id = "L" + QString::number(QDateTime::currentMSecsSinceEpoch() % 1000000000);
+  layers_.push_back({id, name, color});
+  dirty_ = true;
+  emit layersChanged();
+  return id;
+}
+void Document::removeLayer(const QString& id) {
+  std::erase_if(layers_, [&](const Layer& l) { return l.id == id; });
+  for (auto& n : nodes_) if (n.str("_layer") == id.toStdString()) n.p.erase("_layer");
+  if (currentLayer_ == id) currentLayer_.clear();
+  dirty_ = true;
+  emit layersChanged();
+  rebuild();
+}
+void Document::updateLayer(const QString& id, const Layer& l) {
+  for (auto& x : layers_) if (x.id == id) { bool vis = x.visible != l.visible; x = l; x.id = id; dirty_ = true; emit layersChanged(); if (vis) rebuild(); emit structureChanged(); }
+}
+void Document::assignLayer(const QString& nodeId, const QString& layerId) {
+  if (Node* n = node(nodeId)) { n->p["_layer"] = layerId.toStdString(); dirty_ = true; commit(); emit layersChanged(); rebuild(); }
+}
+
+QString Document::addNodeWith(const std::string& type, const std::map<std::string, Value>& params, bool autoWire) {
+  const BuilderDef* def = builder(type);
+  if (!def) return {};
+  Node n{"n" + std::to_string(nextId_++), type, def->label, true, def->defaults};
+  for (auto& [k, v] : params) n.p[k] = v;
+  if (autoWire)
+    for (auto& pd : def->params) {
+      if (pd.kind != PKind::Ref && pd.kind != PKind::RefList) continue;
+      if (params.count(pd.key)) continue;
+      std::vector<std::string> matches;
+      for (auto& x : nodes_) {
+        Kind k = kindOf(x);
+        if (pd.accepts == Kind::None ? (k == Kind::Curve || k == Kind::Solid || k == Kind::Gems) : k == pd.accepts) matches.push_back(x.id);
+      }
+      if (matches.size() == 1) n.p[pd.key] = matches.front();  // only when there is no doubt
+    }
+  if (!currentLayer_.isEmpty()) n.p["_layer"] = currentLayer_.toStdString();
+  int same = 0;
+  for (auto& x : nodes_) same += x.type == type;
+  if (same) n.name += " " + std::to_string(same + 1);
+  nodes_.push_back(n);
+  selected_ = QString::fromStdString(n.id);
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  rebuild();
+  return selected_;
+}
+void Document::setParams(const QString& id, const std::map<std::string, Value>& params, bool live) {
+  Node* n = node(id);
+  if (!n) return;
+  for (auto& [k, v] : params) n->p[k] = v;
   dirty_ = true;
   emit paramsChanged();
   rebuild();
@@ -149,6 +237,7 @@ void Document::reset(std::vector<Node> n, QString path) {
   commit();
   selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.front().id);
   dirty_ = false;
+  if (layers_.empty()) defaultLayers();
   {
     std::lock_guard<std::mutex> lock(graphMu_);
     graph_.clearCache();
@@ -157,7 +246,7 @@ void Document::reset(std::vector<Node> n, QString path) {
   emit designLoaded();
   rebuild();
 }
-void Document::newDesign() { reset(quickStartScene(), {}); }
+void Document::newDesign() { reset({}, {}); }
 void Document::newFromTemplate(const std::string& key) {
   for (auto& t : templates()) if (t.key == key) { reset(t.make(), {}); return; }
 }
@@ -206,14 +295,27 @@ bool Document::open(const QString& file, QString* err) {
   if (!f.open(QIODevice::ReadOnly)) { *err = f.errorString(); return false; }
   QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
   if (o["app"].toString() != "facet") { *err = "Not a Facet design file."; return false; }
+  defaultLayers();
+  if (o.contains("layers")) {
+    layers_.clear();
+    for (auto v : o["layers"].toArray()) {
+      QJsonObject l = v.toObject();
+      layers_.push_back({l["id"].toString(), l["name"].toString(), QColor(l["color"].toString()), l["visible"].toBool(true), l["locked"].toBool(false)});
+    }
+  }
   reset(fromJson(o), file);
+  emit layersChanged();
   return true;
 }
 
 bool Document::save(const QString& file, QString* err) {
   QFile f(file + ".tmp");  // write-then-rename: a crash mid-save never destroys the old file
   if (!f.open(QIODevice::WriteOnly)) { *err = f.errorString(); return false; }
-  f.write(QJsonDocument(toJson(nodes_)).toJson());
+  QJsonObject doc = toJson(nodes_);
+  QJsonArray ls;
+  for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
+  doc["layers"] = ls;
+  f.write(QJsonDocument(doc).toJson());
   f.close();
   QFile::remove(file);
   if (!QFile::rename(file + ".tmp", file)) { *err = "Could not replace " + file; return false; }

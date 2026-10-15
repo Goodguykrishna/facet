@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Facet VERSION 0.3.0 LANGUAGES CXX)
+project(Facet VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,11 +53,15 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Viewport.cpp
   src/app/ScrubField.cpp
   src/app/MainWindow.cpp
+  src/app/Icons.cpp
+  src/app/GemLibrary.cpp
+  src/app/LayersPanel.cpp
   ${APP_ICON})
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent)
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/mesh.vert src/app/shaders/mesh.frag
-  src/app/shaders/line.vert src/app/shaders/line.frag)
+  src/app/shaders/line.vert src/app/shaders/line.frag
+  src/app/shaders/overlay.vert src/app/shaders/overlay.frag)
 set_target_properties(Facet PROPERTIES
   MACOSX_BUNDLE_GUI_IDENTIFIER in.facet.cad
   MACOSX_BUNDLE_BUNDLE_NAME Facet

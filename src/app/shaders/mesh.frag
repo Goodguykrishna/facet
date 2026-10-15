@@ -52,6 +52,9 @@ void main() {
     }
     vec3 body = color.rgb;
     col = F * refl + (1.0 - F) * tr * body * 1.15;
+  } else if (kind > 2.5) {                // cutter tool: matte red so it reads as "not metal"
+    float l = 0.35 + 0.65 * max(dot(N, normalize(vec3(0.4, -0.6, 0.8))), 0.0);
+    col = vec3(0.78, 0.16, 0.14) * l;
   } else {                                // clay: form check
     float l = 0.25 + 0.75 * max(dot(N, normalize(vec3(0.4, -0.6, 0.8))), 0.0);
     col = vec3(0.72, 0.70, 0.66) * l + 0.08 * studio(reflect(-V, N));

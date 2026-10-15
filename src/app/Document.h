@@ -1,6 +1,7 @@
 // The open design: nodes + undo history + files + background evaluation (latest edit wins).
 #pragma once
 #include <QFutureWatcher>
+#include <QColor>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -9,6 +10,13 @@
 #include <vector>
 
 #include "core/graph.h"
+
+/** Rhino/Matrix-style layer: organise, colour-code, hide, lock. */
+struct Layer {
+  QString id, name;
+  QColor color;
+  bool visible = true, locked = false;
+};
 
 class Document : public QObject {
   Q_OBJECT
@@ -26,6 +34,20 @@ class Document : public QObject {
   // edits: live=true while dragging (no undo step), commit() when the gesture ends
   void setParam(const QString& id, const std::string& key, const facet::Value& v, bool live = false);
   QString addNode(const std::string& type);
+  /** Add with explicit params (drawn curves, picked inputs). Unset refs are auto-wired only when unambiguous. */
+  QString addNodeWith(const std::string& type, const std::map<std::string, facet::Value>& params, bool autoWire = true);
+  void setParams(const QString& id, const std::map<std::string, facet::Value>& params, bool live = false);
+
+  // layers
+  const std::vector<Layer>& layers() const { return layers_; }
+  QString currentLayer() const { return currentLayer_; }
+  void setCurrentLayer(const QString& id) { currentLayer_ = id; emit layersChanged(); }
+  QString addLayer(const QString& name, QColor color);
+  void removeLayer(const QString& id);
+  void updateLayer(const QString& id, const Layer& l);
+  void assignLayer(const QString& nodeId, const QString& layerId);
+  QString layerOf(const facet::Node& n) const;
+  bool isLocked(const QString& nodeId) const;
   void removeNode(const QString& id);
   QString duplicateNode(const QString& id);
   void renameNode(const QString& id, const QString& name);
@@ -52,11 +74,15 @@ class Document : public QObject {
   void paramsChanged();     // a value changed (properties may need refresh, not rebuild)
   void evaluated();         // new result ready
   void designLoaded();      // a different design replaced the current one (frame it once built)
+  void layersChanged();
 
  private:
   void rebuild();
   void reset(std::vector<facet::Node> n, QString path);
   std::vector<facet::Node> nodes_;
+  std::vector<Layer> layers_;
+  QString currentLayer_;
+  void defaultLayers();
   QString selected_, path_;
   bool dirty_ = false;
   std::vector<QByteArray> history_;
