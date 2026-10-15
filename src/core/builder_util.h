@@ -30,9 +30,10 @@ inline ParamDef pick(std::string k, std::string l, std::vector<std::pair<std::st
   p.tip = std::move(tip);
   return p;
 }
-inline ParamDef ref(std::string k, std::string l, Kind accepts, bool many = false) {
+inline ParamDef ref(std::string k, std::string l, Kind accepts, bool many = false, bool closed = false) {
   ParamDef p{k, l, many ? PKind::RefList : PKind::Ref};
   p.accepts = accepts;
+  p.closed = closed;
   return p;
 }
 inline ParamDef flag(std::string k, std::string l, std::string tip = "") {

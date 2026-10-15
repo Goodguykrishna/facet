@@ -116,7 +116,7 @@ BuilderDef splineCurve() {
 
 BuilderDef offsetCurve() {
   BuilderDef b{"offsetCurve", "Offset Curve", "Curves", "Pick a closed curve; makes a parallel curve outside (+) or inside (−)"};
-  b.params = {ref("curve", "Curve", Kind::Curve), num("dist", "Distance", -50, 50, 0.05, "mm"),
+  b.params = {ref("curve", "Closed curve", Kind::Curve, false, true), num("dist", "Distance", -50, 50, 0.05, "mm"),
               pick("corners", "Corners", {{"round", "Round"}, {"sharp", "Sharp"}, {"bevel", "Bevel"}})};
   b.defaults = {{"curve", std::string()}, {"dist", 1.0}, {"corners", std::string("round")}};
   b.out = Kind::Curve;

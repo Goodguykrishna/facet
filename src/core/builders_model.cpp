@@ -189,7 +189,7 @@ BuilderDef revolve() {
 
 BuilderDef loftOp() {
   BuilderDef b{"loft", "Loft", "Surfaces", "Pick 2+ closed curves in order: a solid that flows through them (bails, cones, settings, organic forms)"};
-  b.params = {ref("curves", "Curves (in order)", Kind::Curve, true), metalParam()};
+  b.params = {ref("curves", "Closed curves (in order)", Kind::Curve, true, true), metalParam()};
   b.defaults = {{"curves", std::string()}, {"metal", std::string("au18y")}};
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx& c) {
@@ -224,7 +224,7 @@ BuilderDef loftOp() {
 
 BuilderDef ringFromCurve() {
   BuilderDef b{"ringFromCurve", "Ring from Curve", "Ring", "Pick any closed curve (circle, oval, freeform): a ring band with your profile, width and thickness"};
-  b.params = {ref("curve", "Curve", Kind::Curve), pick("profile", "Profile", opts(profiles())),
+  b.params = {ref("curve", "Closed curve", Kind::Curve, false, true), pick("profile", "Profile", opts(profiles())),
               num("topW", "Top width", 0.5, 40, 0.05, "mm"), num("botW", "Bottom width", 0.5, 40, 0.05, "mm"),
               num("topT", "Top thickness", 0.3, 15, 0.05, "mm"), num("botT", "Bottom thickness", 0.3, 15, 0.05, "mm"),
               num("topU", "Top position", -1, 1, 0.005, "", "Auto finds the curve's highest point; adjust to move the top"),
@@ -264,7 +264,7 @@ BuilderDef ringFromCurve() {
 
 BuilderDef customGem() {
   BuilderDef b{"customGem", "Custom Gem", "Gems", "Pick any closed curve: a gem with exactly that girdle outline (any cut style)"};
-  b.params = {ref("curve", "Girdle curve", Kind::Curve)};
+  b.params = {ref("curve", "Closed girdle curve", Kind::Curve, false, true)};
   for (auto& p : gemParams()) if (p.key != "shape" && p.key != "L" && p.key != "W") b.params.push_back(p);
   b.params.push_back(num("lift", "Lift off curve", -20, 20, 0.05, "mm", "Move the girdle along the curve's plane normal"));
   b.params.push_back(flag("autoSeat", "Cut seat in metal"));
@@ -334,7 +334,7 @@ BuilderDef gemsOnSurface() {
 
 BuilderDef autoPave() {
   BuilderDef b{"autoPave", "Auto Pavé", "Pavé", "Pick the metal and a closed region curve drawn over it: fills the region with a packed pavé of stones"};
-  b.params = {ref("target", "Metal surface", Kind::Solid), ref("region", "Region curve", Kind::Curve)};
+  b.params = {ref("target", "Metal surface", Kind::Solid), ref("region", "Closed region curve", Kind::Curve, false, true)};
   for (auto& p : gemParams()) b.params.push_back(p);
   for (auto& p : std::vector<ParamDef>{pick("pattern", "Pattern", {{"hex", "Hexagonal (pavé)"}, {"grid", "Square grid"}}), num("gap", "Gap", 0, 2, 0.01, "mm"),
                                        num("margin", "Border margin", 0, 5, 0.05, "mm"), num("angle", "Pattern angle", -90, 90, 1, "°")})

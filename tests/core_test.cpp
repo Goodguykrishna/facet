@@ -4,6 +4,8 @@
 //   → gem to 8.5 × 6.5 oval: "the head will adjust automatically to properly fit"
 #include <cassert>
 #include <cstdio>
+#include <set>
+#include <string>
 
 #include "../src/core/data.h"
 #include "../src/core/graph.h"
@@ -31,7 +33,94 @@ static void report(const char* label, const Result& r) {
 }
 #define CHECK(c, msg) do { if (!(c)) { std::printf("FAIL: %s\n", msg); return 1; } } while (0)
 
-int main() {
+
+// --params: every builder with every option (numbers at min and max, every choice, every switch flipped).
+// Crashes, hangs and options that break a node that works with its defaults are reported.
+#include <chrono>
+static std::string show(const Value& v) {
+  if (auto* d = std::get_if<double>(&v)) { char b[32]; std::snprintf(b, 32, "%g", *d); return b; }
+  if (auto* b = std::get_if<bool>(&v)) return *b ? "on" : "off";
+  return "\"" + std::get<std::string>(v) + "\"";
+}
+static int paramSweep() {
+  using S = std::string;
+  auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+    Node n{id, type, id, true, builder(type)->defaults};
+    for (auto& [k, v] : over) n.p[k] = v;
+    return n;
+  };
+  std::vector<Node> base = {
+      mk("rr", "ringRail", {}), mk("pf", "profilePlacer", {{"rail", S("rr")}, {"profile", S("flat")}, {"width", 3.0}, {"height", 1.8}}),
+      mk("bd", "sweep1", {{"rail", S("rr")}, {"profiles", S("pf")}}), mk("gem", "gemOnRail", {{"rail", S("rr")}}),
+      mk("c_top", "circle", {{"d", 12.0}, {"plane", S("top")}}), mk("c_big", "circle", {{"d", 16.0}, {"plane", S("top")}}),
+      mk("c_front", "circle", {{"d", 3.0}, {"plane", S("front")}, {"cx", 6.0}}), mk("ln", "line", {}),
+      mk("bx", "box", {{"z", 9.0}, {"sx", 4.0}, {"sy", 4.0}, {"sz", 3.0}}), mk("goc", "gemsOnCurve", {{"curve", S("c_top")}})};
+  Graph g;
+  Result br = g.evaluate(base);
+  for (auto& e : br.stats.errors) std::printf("base error: %s\n", e.c_str());
+  std::map<Kind, std::vector<std::string>> prefer = {{Kind::Curve, {"c_top", "c_big", "c_front", "rr", "ln"}}, {Kind::Solid, {"bd", "bx"}},
+                                                     {Kind::Gems, {"goc", "gem"}}, {Kind::Profiles, {"pf"}}, {Kind::None, {"bd", "bx", "goc"}}};
+  int problems = 0, runs = 0;
+  double slowest = 0;
+  std::string slowName;
+  for (auto& B : builders()) {
+    Node n = mk("t", B.type, {});
+    std::set<std::string> used;
+    for (auto& pd : B.params) {
+      if (pd.kind != PKind::Ref && pd.kind != PKind::RefList) continue;
+      auto list = prefer[pd.accepts];
+      if (B.type == "revolve") list.insert(list.begin(), "c_front");
+      std::vector<std::string> pick;
+      for (auto& id : list) {
+        if (used.count(id) || (pd.closed && br.openCurves.count(id))) continue;
+        pick.push_back(id);
+        used.insert(id);
+        if (pd.kind == PKind::Ref || pick.size() == 2) break;
+      }
+      std::string joined;
+      for (auto& id : pick) joined += (joined.empty() ? "" : ",") + id;
+      n.p[pd.key] = joined;
+    }
+    auto run = [&](const Node& t, std::string& err) {
+      auto sc = base;
+      sc.push_back(t);
+      auto t0 = std::chrono::steady_clock::now();
+      Result r = g.evaluate(sc);
+      double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      if (ms > slowest) { slowest = ms; slowName = B.type; }
+      runs++;
+      err.clear();
+      for (auto& e : r.stats.errors) if (e.rfind("t: ", 0) == 0) err = e.substr(3);
+      return ms;
+    };
+    std::string err0;
+    std::fprintf(stderr, "params: %s\n", B.type.c_str());
+    double ms0 = run(n, err0);
+    if (!err0.empty()) { std::printf("DEFAULTS FAIL  %-18s %s\n", B.type.c_str(), err0.c_str()); problems++; continue; }
+    if (ms0 > 4000) std::printf("SLOW  %-18s defaults %.0f ms\n", B.type.c_str(), ms0);
+    for (auto& pd : B.params) {
+      std::vector<Value> vals;
+      if (pd.kind == PKind::Number) vals = {pd.min, pd.max};
+      else if (pd.kind == PKind::Enum) for (auto& [k, l] : pd.options) vals.push_back(k);
+      else if (pd.kind == PKind::Bool) vals = {!n.flag(pd.key)};
+      else if (pd.kind == PKind::Text) vals = {S()};
+      for (auto& v : vals) {
+        Node t = n;
+        t.p[pd.key] = v;
+        std::string err;
+        std::fprintf(stderr, "params: %s.%s=%s\n", B.type.c_str(), pd.key.c_str(), show(v).c_str());
+        double ms = run(t, err);
+        if (!err.empty()) { std::printf("OPTION BREAKS  %-18s %s = %-14s → %s\n", B.type.c_str(), pd.key.c_str(), show(v).c_str(), err.c_str()); problems++; }
+        if (ms > 4000) std::printf("SLOW  %-18s %s = %s  %.0f ms\n", B.type.c_str(), pd.key.c_str(), show(v).c_str(), ms);
+      }
+    }
+  }
+  std::printf("params: %zu builders, %d evaluations, %d problem(s); slowest %.0f ms (%s)\n", builders().size(), runs, problems, slowest, slowName.c_str());
+  return problems ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "--params") return paramSweep();
   // sizes: published anchors
   CHECK(std::fabs(sizeSystem("us").toCirc(7) / PI - 17.32) < 0.02, "US 7 = 17.32 mm");
   CHECK(std::fabs(sizeSystem("uk").toCirc(2) - 40.0) < 1e-9, "UK C = 40 mm (BS 6820)");

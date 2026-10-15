@@ -2,9 +2,11 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "Ribbon.h"
 #include "Viewport.h"
 #include "core/graph.h"
 
@@ -14,33 +16,42 @@ class LayersPanel;
 class QTreeWidget;
 class QScrollArea;
 class QLabel;
-class QTabBar;
-class QToolBar;
 class QTextBrowser;
 class QDockWidget;
 class QComboBox;
+class QTableWidget;
+class QHBoxLayout;
+class QToolButton;
+class QGridLayout;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
   MainWindow();
-  Viewport* viewport() const { return view_; }
+  Viewport* viewport() const { return view_; }  // the active viewport
   Document* document() const { return doc_; }
-  /** Every open design window (several designs at once, like Rhino/Matrix). */
   static QList<QPointer<MainWindow>>& windows();
   static MainWindow* newWindow();
-  // commands: run a builder the Matrix way (pre-selection, or prompts to pick each input)
+  /** Run a builder the Matrix way: pre-selected input, or prompts to pick each input. */
   void runBuilder(const std::string& type, std::map<std::string, facet::Value> preset = {});
+  /** Every ribbon/toolbar/menu command (the UI audit runs them all). */
+  const std::vector<Command>& commands() const { return cmds_; }
+  void runCommand(const QString& id);
+  void cancelCommand();
+  void maximizeView(int index);  // -1 = four views
 
  protected:
+  friend int runAudit(MainWindow& w, const QString& dir);  // main.cpp: presses every command
   void closeEvent(QCloseEvent* e) override;
   void keyPressEvent(QKeyEvent* e) override;
+  bool eventFilter(QObject* o, QEvent* e) override;
 
  private:
+  void buildCommands();
   void buildMenus();
-  void buildRibbon();
   void buildToolbar();
-  void showCategory(int i);
+  void buildStatusBar();
+  QWidget* buildViewports();
   void refreshHistory();
   void refreshProperties();
   void refreshProduction();
@@ -51,42 +62,54 @@ class MainWindow : public QMainWindow {
   void openFile();
   bool saveFile(bool as);
   void exportStl(bool withGems);
+  void exportObj();
+  void importMesh();
   void saveImage();
+  void techReport();
+  void clashCheck();
+  void exportGemCsv();
 
+  void setToolAll(Viewport::Tool t);
   void startDraw(Viewport::Tool tool, const std::string& builderType, const QString& prompt);
   void promptNext();
   void onPicked(const QString& id);
   void onDrawn(Viewport::Tool tool, const std::vector<facet::V3>& pts, const QString& plane);
   void onSurfacePoint(const facet::V3& p, const facet::V3& n);
   void finishCommand();
-  void cancelCommand();
-  void setPrompt(const QString& text);
+  void setPrompt(const QString& text, const std::vector<std::pair<QString, QString>>& suggestions = {});
   bool fits(const facet::Node& n, const facet::ParamDef& pd) const;
 
   Document* doc_;
-  Viewport* view_;
+  Viewport* view_ = nullptr;
+  std::vector<Viewport*> views_;
+  std::vector<QWidget*> panes_;
+  QGridLayout* paneGrid_ = nullptr;
+  int maximized_ = -1;
+  Ribbon* ribbon_;
+  std::vector<Command> cmds_;
   GemLibrary* library_;
   LayersPanel* layers_;
   QDockWidget* libDock_;
-  QTabBar* ribbonTabs_;
-  QToolBar* ribbonBar_;
   QTreeWidget* history_;
   QScrollArea* props_;
-  QTextBrowser* production_;
   QTextBrowser* info_;
-  QLabel *status_, *coords_, *prompt_;
-  QComboBox *cplane_, *snap_;
-  QStringList categories_;
+  QTableWidget *metalTable_, *gemTable_;
+  QLabel *status_, *coords_, *promptLabel_;
+  QWidget* promptBar_;
+  QHBoxLayout* promptButtons_;
+  QComboBox* layerBox_;
+  QToolButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
   bool frameNext_ = true;
+  bool dwt_ = false;
 
   struct Pending {
     std::string type;
     std::map<std::string, facet::Value> params;
     std::vector<facet::ParamDef> todo;
     size_t idx = 0;
-    QStringList list;  // RefList picks so far
+    QStringList list;
   };
   std::optional<Pending> pending_;
-  QString placingNode_;  // gemsOnSurface node receiving clicks
+  QString placingNode_;
   std::string drawType_;
 };

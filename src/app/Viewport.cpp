@@ -225,6 +225,16 @@ void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
   }
 }
 
+void Viewport::setViewKind(ViewKind k) {
+  kind_ = k;
+  parallel_ = k != ViewKind::Perspective;
+  if (k == ViewKind::Top) { yaw_ = -90; pitch_ = 89.99f; }
+  else if (k == ViewKind::Front) { yaw_ = -90; pitch_ = 0; }
+  else if (k == ViewKind::Right) { yaw_ = 0; pitch_ = 0; }
+  else { yaw_ = -60; pitch_ = 22; }
+  update();
+}
+
 QVector3D Viewport::eye() const {
   float y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
   return target_ + QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)) * dist_;
@@ -232,7 +242,13 @@ QVector3D Viewport::eye() const {
 QMatrix4x4 Viewport::viewProj() const {
   QMatrix4x4 proj = rhi_ ? rhi_->clipSpaceCorrMatrix() : QMatrix4x4();
   QSize s = size();
-  proj.perspective(30.f, s.width() / float(std::max(1, s.height())), dist_ * 0.01f, dist_ * 20.f);
+  const float aspect = s.width() / float(std::max(1, s.height()));
+  if (parallel_) {  // Top / Front / Right are true parallel (orthographic) views, like Rhino
+    float h = dist_ * std::tan(qDegreesToRadians(15.f));
+    proj.ortho(-h * aspect, h * aspect, -h, h, -dist_ * 20.f, dist_ * 20.f);
+  } else {
+    proj.perspective(30.f, aspect, dist_ * 0.01f, dist_ * 20.f);
+  }
   QMatrix4x4 view;
   QVector3D up(0, 0, 1);
   if (std::fabs(pitch_) > 89.5f) up = QVector3D(-std::cos(qDegreesToRadians(yaw_)), -std::sin(qDegreesToRadians(yaw_)), 0);
@@ -246,6 +262,7 @@ void Viewport::rayAt(QPointF p, V3& o, V3& d) const {
   if (rhi_ && !rhi_->isYUpInNDC()) y = -y;
   float z0 = rhi_ && rhi_->isClipDepthZeroToOne() ? 0.f : -1.f;
   QVector3D a = inv.map(QVector3D(x, y, z0)), b = inv.map(QVector3D(x, y, 1.f));
+  if (parallel_) { QVector3D dir = (b - a).normalized(); a = a + dir * 0.0f; }
   o = {a.x(), a.y(), a.z()};
   d = norm(V3{b.x() - a.x(), b.y() - a.y(), b.z() - a.z()});
 }
@@ -348,6 +365,82 @@ bool Viewport::planePoint(QPointF p, V3& out, bool snapIt) const {
   return true;
 }
 
+void Viewport::rebuildSnaps() {
+  snaps_.clear();
+  snapSegs_.clear();
+  const Result& r = doc_->result();
+  snapFor_ = &r;
+  for (auto& p : r.parts) {
+    if (p.role == Part::Gem) { for (auto& f : p.frames) snaps_.push_back({f.o, GemPt}); continue; }
+    if (p.role != Part::Line || p.lines.size() < 6) continue;
+    // one node's curve(s): ends = points used by a single segment; mid by length; centre/quads when closed
+    std::map<std::tuple<long, long, long>, int> deg;
+    auto key = [](V3 q) { return std::make_tuple(std::lround(q.x * 1e4), std::lround(q.y * 1e4), std::lround(q.z * 1e4)); };
+    double total = 0;
+    std::vector<std::pair<V3, V3>> segs;
+    for (size_t i = 0; i + 5 < p.lines.size(); i += 6) {
+      V3 a{p.lines[i], p.lines[i + 1], p.lines[i + 2]}, b{p.lines[i + 3], p.lines[i + 4], p.lines[i + 5]};
+      if (len(b - a) < 1e-9) continue;
+      segs.push_back({a, b});
+      deg[key(a)]++; deg[key(b)]++;
+      total += len(b - a);
+    }
+    if (segs.size() < 2) continue;
+    bool closed = true;
+    for (auto& s2 : segs) {
+      if (deg[key(s2.first)] == 1) { snaps_.push_back({s2.first, End}); closed = false; }
+      if (deg[key(s2.second)] == 1) { snaps_.push_back({s2.second, End}); closed = false; }
+    }
+    double acc = 0;
+    for (auto& s2 : segs) {
+      double l = len(s2.second - s2.first);
+      if (acc + l >= total / 2) { snaps_.push_back({s2.first + (s2.second - s2.first) * ((total / 2 - acc) / l), Mid}); break; }
+      acc += l;
+    }
+    if (closed) {
+      V3 c{};
+      for (auto& s2 : segs) c = c + s2.first * (1.0 / segs.size());
+      snaps_.push_back({c, Cen});
+      for (int ax = 0; ax < 3; ax++) {
+        V3 lo = segs[0].first, hi = segs[0].first;
+        auto comp = [ax](V3 v) { return ax == 0 ? v.x : ax == 1 ? v.y : v.z; };
+        for (auto& s2 : segs) { if (comp(s2.first) < comp(lo)) lo = s2.first; if (comp(s2.first) > comp(hi)) hi = s2.first; }
+        if (comp(hi) - comp(lo) > 1e-3) { snaps_.push_back({lo, Quad}); snaps_.push_back({hi, Quad}); }
+      }
+    }
+    snapSegs_.insert(snapSegs_.end(), segs.begin(), segs.end());
+  }
+}
+
+bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
+  if (!osnap_) return false;
+  if (snapFor_ != &doc_->result()) rebuildSnaps();
+  double best = 12;
+  const SnapPt* hit = nullptr;
+  for (auto& sp : snaps_) {
+    if (!(osnap_ & sp.kind)) continue;
+    QPointF q = project(sp.p);
+    if (double d = std::hypot(q.x() - m.x(), q.y() - m.y()); d < best) { best = d; hit = &sp; }
+  }
+  if (hit) {
+    out = hit->p;
+    label = hit->kind == End ? "End" : hit->kind == Mid ? "Mid" : hit->kind == Cen ? "Cen" : hit->kind == Quad ? "Quad" : "Gem";
+    return true;
+  }
+  if (osnap_ & Near) {
+    double bd = 9;
+    bool found = false;
+    for (auto& sg : snapSegs_) {
+      QPointF a = project(sg.first), b = project(sg.second), ab = b - a, am = m - a;
+      double t = std::clamp(QPointF::dotProduct(am, ab) / std::max(1e-9, QPointF::dotProduct(ab, ab)), 0.0, 1.0);
+      QPointF q = a + ab * t;
+      if (double d = std::hypot(q.x() - m.x(), q.y() - m.y()); d < bd) { bd = d; out = sg.first + (sg.second - sg.first) * t; found = true; }
+    }
+    if (found) { label = "Near"; return true; }
+  }
+  return false;
+}
+
 bool Viewport::selectionBounds(V3& lo, V3& hi) const {
   const QString sel = doc_->selected();
   if (sel.isEmpty()) return false;
@@ -414,6 +507,23 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       }
     }
     for (auto& q : pts_) { seg(q - pf.x * (k * 0.6), q + pf.x * (k * 0.6), white); seg(q - pf.y * (k * 0.6), q + pf.y * (k * 0.6), white); }
+  }
+  if (snapped_ && hoverOk_ && tool_ != Tool::Select) {  // object snap marker
+    double b = k * 0.9;
+    QVector4D sc(1.0f, 0.9f, 0.2f, 1);
+    seg(hover_ + pf.x * b + pf.y * b, hover_ - pf.x * b + pf.y * b, sc); seg(hover_ - pf.x * b + pf.y * b, hover_ - pf.x * b - pf.y * b, sc);
+    seg(hover_ - pf.x * b - pf.y * b, hover_ + pf.x * b - pf.y * b, sc); seg(hover_ + pf.x * b - pf.y * b, hover_ + pf.x * b + pf.y * b, sc);
+  }
+  if (hasMeasure_ && (tool_ == Tool::Measure || tool_ == Tool::Thickness)) {
+    QVector4D mc(0.3f, 0.95f, 0.7f, 1);
+    seg(measureA_, measureB_, mc);
+    seg(measureA_ - pf.x * k, measureA_ + pf.x * k, mc); seg(measureB_ - pf.x * k, measureB_ + pf.x * k, mc);
+  }
+  if (tool_ == Tool::Measure && pts_.size() == 1 && hoverOk_) seg(pts_[0], hover_, QVector4D(0.3f, 0.95f, 0.7f, 0.8f));
+  if ((tool_ == Tool::PlaceProngs || tool_ == Tool::Thickness) && hoverOk_) {
+    V3 x = norm(std::fabs(hoverN_.z) < 0.95 ? facet::cross({0, 0, 1}, hoverN_) : facet::cross({0, 1, 0}, hoverN_)), y = facet::cross(hoverN_, x);
+    loop(hover_ + hoverN_ * 0.02, x, y, tool_ == Tool::Thickness ? k * 0.6 : 0.35, tool_ == Tool::Thickness ? k * 0.6 : 0.35, accent, 32);
+    seg(hover_, hover_ + hoverN_ * (k * 2), accent);
   }
   if (tool_ == Tool::PlaceGems && hoverOk_) {  // ghost girdle where the stone will land
     V3 x = norm(std::fabs(hoverN_.z) < 0.95 ? facet::cross({0, 0, 1}, hoverN_) : facet::cross({0, 1, 0}, hoverN_)), y = facet::cross(hoverN_, x);
@@ -500,6 +610,8 @@ void Viewport::frameAll() {
 }
 void Viewport::viewFrom(QVector3D d) {
   d.normalize();
+  parallel_ = false;
+  kind_ = ViewKind::Perspective;
   yaw_ = qRadiansToDegrees(std::atan2(d.y(), d.x()));
   pitch_ = qRadiansToDegrees(std::asin(std::clamp(d.z(), -1.f, 1.f)));
   if (std::fabs(d.z()) > 0.999f) yaw_ = -90;  // top view: X right, Y up (Rhino)
@@ -572,6 +684,7 @@ void Viewport::finishDrawing() {
 }
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
+  emit activated(this);
   last_ = press_ = e->position();
   button_ = e->button();
   dragged_ = false;
@@ -599,15 +712,29 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     hoverOk_ = pickHit(mouse_, true, nullptr, &h, &n);
     if (hoverOk_) { hover_ = h; hoverN_ = n; }
     update();
+  } else if (tool_ == Tool::PlaceProngs || tool_ == Tool::Thickness) {
+    V3 h, n;
+    hoverOk_ = pickHit(mouse_, true, nullptr, &h, &n);
+    if (hoverOk_) { hover_ = h; hoverN_ = n; }
+    update();
   } else if (tool_ != Tool::Select && tool_ != Tool::Pick) {
     hoverOk_ = planePoint(mouse_, hover_, !(e->modifiers() & Qt::AltModifier));
-    if (hoverOk_) emit cursorMoved(hover_, cplane());
+    snapped_ = false;
+    V3 sp;
+    QString lab;
+    if (!(e->modifiers() & Qt::AltModifier) && snapPoint(mouse_, sp, lab)) { hover_ = sp; hoverOk_ = true; snapped_ = true; snapLabel_ = lab; }
+    if (hoverOk_ && ortho_ && !snapped_ && !pts_.empty()) {  // Ortho: lock to the construction-plane axes from the last point
+      Frame pf = planeFrame(cplane().toStdString(), {0, 0, 0});
+      V3 d = hover_ - pts_.back();
+      hover_ = std::fabs(dot(d, pf.x)) >= std::fabs(dot(d, pf.y)) ? pts_.back() + pf.x * dot(d, pf.x) : pts_.back() + pf.y * dot(d, pf.y);
+    }
+    if (hoverOk_) emit cursorMoved(hover_, cplane(), snapped_ ? snapLabel_ : QString());
     update();
   } else if (button_ == Qt::NoButton) {
     Handle h = handleAt(mouse_);
     if (h != hot_) { hot_ = h; update(); }
     V3 q;
-    if (planePoint(mouse_, q, false)) emit cursorMoved(q, cplane());
+    if (planePoint(mouse_, q, false)) emit cursorMoved(q, cplane(), QString());
   }
   if (button_ == Qt::NoButton) return;
   if ((e->position() - press_).manhattanLength() > 3) dragged_ = true;
@@ -647,7 +774,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     update();
     return;
   }
-  bool pan = e->modifiers() & Qt::ShiftModifier || button_ == Qt::MiddleButton;
+  bool pan = e->modifiers() & Qt::ShiftModifier || button_ == Qt::MiddleButton || parallel_;  // planar views pan, perspective orbits
   if (pan) {
     float k = dist_ * 0.0018f;
     float y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
@@ -690,9 +817,58 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
       if (pickHit(e->position(), true, nullptr, &h, &n)) emit surfacePoint(h, n);
       break;
     }
+    case Tool::PlaceProngs: {
+      V3 h, n;
+      if (pickHit(e->position(), true, nullptr, &h, &n)) emit surfacePoint(h, n);
+      break;
+    }
+    case Tool::Thickness: {
+      V3 h, n;
+      QString id;
+      if (!pickHit(e->position(), true, &id, &h, &n)) break;
+      // shoot inward and find the far side of the metal
+      double best = -1;
+      for (auto& d : draws_) {
+        if (!d.part || d.nodeId != id) continue;
+        const Mesh& m = d.part->mesh;
+        V3 o = h - n * 0.001, dir = -n;
+        for (size_t t = 0; t < m.tri.size(); t += 3) {
+          auto P = [&](uint32_t i) { return V3{m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]}; };
+          V3 v0 = P(m.tri[t]), e1 = P(m.tri[t + 1]) - v0, e2 = P(m.tri[t + 2]) - v0, pv = facet::cross(dir, e2);
+          double det = dot(e1, pv);
+          if (std::fabs(det) < 1e-14) continue;
+          V3 tv = o - v0;
+          double uu = dot(tv, pv) / det;
+          if (uu < 0 || uu > 1) continue;
+          V3 qv = facet::cross(tv, e1);
+          double vv = dot(dir, qv) / det;
+          if (vv < 0 || uu + vv > 1) continue;
+          double tt = dot(e2, qv) / det;
+          if (tt > 1e-4 && (best < 0 || tt < best)) best = tt;
+        }
+      }
+      measureA_ = h;
+      measureB_ = best > 0 ? h - n * best : h;
+      hasMeasure_ = best > 0;
+      emit measured(best > 0 ? QString("Thickness here: <b>%1 mm</b>%2").arg(best, 0, 'f', 3).arg(best < 0.6 ? "  <span style='color:#ff8a7a'>⚠ thinner than 0.6 mm: risky to cast</span>" : "")
+                             : QString("Couldn't find the other side of the metal here"));
+      update();
+      break;
+    }
     default: {
-      V3 q;
-      if (!planePoint(e->position(), q, !(e->modifiers() & Qt::AltModifier))) break;
+      V3 q = hover_;
+      if (!hoverOk_ && !planePoint(e->position(), q, !(e->modifiers() & Qt::AltModifier))) break;
+      if (tool_ == Tool::Measure) {
+        pts_.push_back(q);
+        if (pts_.size() == 2) {
+          measureA_ = pts_[0]; measureB_ = pts_[1]; hasMeasure_ = true;
+          V3 d = measureB_ - measureA_;
+          emit measured(QString("Distance <b>%1 mm</b>   ·   ΔX %2   ΔY %3   ΔZ %4").arg(len(d), 0, 'f', 3).arg(d.x, 0, 'f', 3).arg(d.y, 0, 'f', 3).arg(d.z, 0, 'f', 3));
+          pts_.clear();
+        }
+        update();
+        break;
+      }
       // clicking the first point again closes a curve (Rhino behaviour)
       if ((tool_ == Tool::Curve || tool_ == Tool::Polyline) && pts_.size() >= 3) {
         QPointF f0 = project(pts_.front());
@@ -729,9 +905,11 @@ void Viewport::keyPressEvent(QKeyEvent* e) {
 void Viewport::wheelEvent(QWheelEvent* e) {
   if (!e->pixelDelta().isNull() && e->source() == Qt::MouseEventSynthesizedBySystem) {
     QPoint d = e->pixelDelta();  // MacBook trackpad: two-finger swipe orbits, Shift pans
-    if (e->modifiers() & Qt::ShiftModifier) {
-      float k = dist_ * 0.0018f, y = qDegreesToRadians(yaw_);
-      target_ += QVector3D(std::sin(y), -std::cos(y), 0) * float(d.x()) * k + QVector3D(0, 0, float(d.y())) * k;
+    if (e->modifiers() & Qt::ShiftModifier || parallel_) {
+      float k = dist_ * 0.0018f, y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
+      QVector3D right(-std::sin(y), std::cos(y), 0);
+      QVector3D up = QVector3D::crossProduct(QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)), right);
+      target_ += (-right * float(-d.x()) + up * float(-d.y())) * k;
     } else {
       yaw_ -= d.x() * 0.3f;
       pitch_ = std::clamp(pitch_ + d.y() * 0.3f, -89.9f, 89.9f);

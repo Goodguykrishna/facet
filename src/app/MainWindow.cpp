@@ -5,10 +5,13 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDockWidget>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -18,13 +21,16 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPageSize>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPdfWriter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStatusBar>
-#include <QTabBar>
+#include <QTableWidget>
 #include <QTextBrowser>
+#include <QTextStream>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -62,6 +68,7 @@ static bool showIf(const Node& n, const std::string& cond) {
 }
 
 
+
 // ---------------------------------------------------------------- window
 
 QList<QPointer<MainWindow>>& MainWindow::windows() {
@@ -76,76 +83,108 @@ MainWindow* MainWindow::newWindow() {
   return w;
 }
 
+QWidget* MainWindow::buildViewports() {
+  // four views like Rhino / Matrix: Top, Front, Right (parallel) + Perspective. Double-click a title to maximise.
+  auto* host = new QWidget;
+  host->setObjectName("viewHost");
+  paneGrid_ = new QGridLayout(host);
+  paneGrid_->setContentsMargins(2, 2, 2, 2);
+  paneGrid_->setSpacing(3);
+  const char* names[4] = {"Top", "Perspective", "Front", "Right"};
+  const Viewport::ViewKind kinds[4] = {Viewport::ViewKind::Top, Viewport::ViewKind::Perspective, Viewport::ViewKind::Front, Viewport::ViewKind::Right};
+  for (int i = 0; i < 4; i++) {
+    auto* pane = new QFrame;
+    pane->setObjectName("viewPane");
+    auto* pv = new QVBoxLayout(pane);
+    pv->setContentsMargins(1, 1, 1, 1);
+    pv->setSpacing(0);
+    auto* title = new QToolButton;
+    title->setObjectName("viewTitle");
+    title->setText(names[i]);
+    title->setPopupMode(QToolButton::InstantPopup);
+    title->setToolTip("Double-click the view to maximise or restore it");
+    auto* v = new Viewport(doc_);
+    v->setViewKind(kinds[i]);
+    auto* menu = new QMenu(title);
+    for (int k = 0; k < 4; k++) {
+      static const char* kn[4] = {"Top", "Front", "Right", "Perspective"};
+      static const Viewport::ViewKind kk[4] = {Viewport::ViewKind::Top, Viewport::ViewKind::Front, Viewport::ViewKind::Right, Viewport::ViewKind::Perspective};
+      menu->addAction(kn[k], this, [v, title, k] { v->setViewKind(kk[k]); v->frameAll(); title->setText(kn[k]); });
+    }
+    menu->addSeparator();
+    menu->addAction("Maximise / restore", this, [this, i] { maximizeView(maximized_ == i ? -1 : i); });
+    menu->addAction("Frame all", this, [v] { v->frameAll(); });
+    title->setMenu(menu);
+    auto* head = new QWidget;
+    head->setObjectName("viewHead");
+    auto* hl = new QHBoxLayout(head);
+    hl->setContentsMargins(4, 0, 4, 0);
+    hl->addWidget(title);
+    hl->addStretch();
+    pv->addWidget(head);
+    pv->addWidget(v, 1);
+    paneGrid_->addWidget(pane, i / 2, i % 2);
+    panes_.push_back(pane);
+    views_.push_back(v);
+    head->installEventFilter(this);
+    connect(v, &Viewport::activated, this, [this](Viewport* av) {
+      view_ = av;
+      for (size_t k = 0; k < views_.size(); k++) panes_[k]->setProperty("active", views_[k] == av), panes_[k]->style()->unpolish(panes_[k]), panes_[k]->style()->polish(panes_[k]);
+    });
+    connect(v, &Viewport::picked, this, &MainWindow::onPicked);
+    connect(v, &Viewport::drawn, this, &MainWindow::onDrawn);
+    connect(v, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
+    connect(v, &Viewport::finishTool, this, &MainWindow::finishCommand);
+    connect(v, &Viewport::cancelTool, this, &MainWindow::cancelCommand);
+    connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
+    connect(v, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane, const QString& snap) {
+      coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
+                           .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
+    });
+    connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
+      doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
+      if (!live) refreshProperties();
+    });
+  }
+  view_ = views_[1];  // perspective
+  return host;
+}
+
+void MainWindow::maximizeView(int index) {
+  maximized_ = index;
+  for (int i = 0; i < int(panes_.size()); i++) panes_[i]->setVisible(index < 0 || i == index);
+  if (index >= 0) view_ = views_[index];
+}
+
 MainWindow::MainWindow() : doc_(new Document(this)) {
   windows().append(this);
   setWindowTitle("Facet");
-  resize(1720, 1060);
+  resize(1760, 1080);
   setDockNestingEnabled(true);
 
+  // centre: prompt bar (Matrix command line) over the four viewports
   auto* centre = new QWidget;
   auto* cl = new QVBoxLayout(centre);
   cl->setContentsMargins(0, 0, 0, 0);
   cl->setSpacing(0);
-  view_ = new Viewport(doc_);
-  auto* header = new QWidget;
-  header->setObjectName("vpHeader");
-  auto* hl = new QHBoxLayout(header);
-  hl->setContentsMargins(8, 4, 8, 4);
-  auto addSeg = [&](QStringList names, std::function<void(int)> on, int checked) {
-    auto* box = new QWidget;
-    box->setObjectName("seg");
-    auto* l = new QHBoxLayout(box);
-    l->setContentsMargins(0, 0, 0, 0);
-    l->setSpacing(0);
-    QList<QPushButton*> btns;
-    for (int i = 0; i < names.size(); i++) {
-      auto* b = new QPushButton(names[i]);
-      b->setCheckable(checked >= 0);
-      b->setChecked(i == checked);
-      l->addWidget(b);
-      btns << b;
-      connect(b, &QPushButton::clicked, this, [=] {
-        if (checked >= 0) for (auto* o : btns) o->setChecked(o == b);
-        on(i);
-      });
-    }
-    hl->addWidget(box);
-  };
-  addSeg({"Material", "Studio", "Clay"}, [this](int i) { view_->setShading(Viewport::Shading(i)); }, 0);
-  addSeg({"Top", "Front", "Right", "Persp", "Frame"}, [this](int i) {
-    const QVector3D d[] = {{0, 0, 1}, {0, -1, 0}, {1, 0, 0}, {0.55f, -0.75f, 0.35f}};
-    if (i < 4) view_->viewFrom(d[i]); else view_->frameAll();
-  }, -1);
-  hl->addSpacing(10);
-  hl->addWidget(new QLabel("CPlane"));
-  cplane_ = new QComboBox;
-  cplane_->addItems({"Auto", "Top", "Front", "Right"});
-  cplane_->setToolTip("Construction plane for drawing. Auto follows the view (Top / Front / Right), like Rhino.");
-  hl->addWidget(cplane_);
-  hl->addWidget(new QLabel("Snap"));
-  snap_ = new QComboBox;
-  snap_->addItems({"Off", "0.05", "0.1", "0.25", "0.5", "1"});
-  snap_->setCurrentText("0.25");
-  snap_->setToolTip("Grid snap for drawing and moving (hold Alt to ignore)");
-  hl->addWidget(snap_);
-  auto* gum = new QPushButton("Gumball");
-  gum->setCheckable(true);
-  gum->setChecked(true);
-  gum->setObjectName("toggle");
-  gum->setToolTip("Drag the arrows to move, rings to rotate (5° steps, Shift = free), boxes to scale");
-  hl->addWidget(gum);
-  hl->addStretch();
-  prompt_ = new QLabel;
-  prompt_->setObjectName("prompt");
-  connect(cplane_, &QComboBox::currentTextChanged, this, [this](const QString& t) { view_->setCPlaneMode(t.toLower()); });
-  connect(snap_, &QComboBox::currentTextChanged, this, [this](const QString& t) { view_->setSnap(t == "Off" ? 0 : t.toDouble()); });
-  connect(gum, &QPushButton::toggled, view_, &Viewport::setGumball);
-  cl->addWidget(header);
-  cl->addWidget(prompt_);
-  cl->addWidget(view_, 1);
+  promptBar_ = new QWidget;
+  promptBar_->setObjectName("promptBar");
+  auto* pb = new QHBoxLayout(promptBar_);
+  pb->setContentsMargins(10, 4, 10, 4);
+  promptLabel_ = new QLabel;
+  promptLabel_->setObjectName("prompt");
+  pb->addWidget(promptLabel_, 1);
+  promptButtons_ = new QHBoxLayout;
+  pb->addLayout(promptButtons_);
+  auto* esc = new QPushButton("Cancel  Esc");
+  esc->setObjectName("promptBtn");
+  connect(esc, &QPushButton::clicked, this, &MainWindow::cancelCommand);
+  pb->addWidget(esc);
+  cl->addWidget(promptBar_);
+  cl->addWidget(buildViewports(), 1);
   setCentralWidget(centre);
-  setPrompt({});
 
+  // right column: [History | Layers] / Properties / [Info | Metal Weights | Gem Report]
   history_ = new QTreeWidget;
   history_->setHeaderHidden(true);
   history_->setColumnCount(2);
@@ -154,44 +193,63 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   history_->setColumnWidth(1, 28);
   history_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
   history_->setContextMenuPolicy(Qt::CustomContextMenu);
-  auto* histDock = new QDockWidget("History", this);
-  histDock->setObjectName("history");
-  histDock->setWidget(history_);
+  auto dock = [this](const char* title, const char* id, QWidget* w) {
+    auto* d = new QDockWidget(title, this);
+    d->setObjectName(id);
+    d->setWidget(w);
+    return d;
+  };
+  auto* histDock = dock("History", "history", history_);
   layers_ = new LayersPanel(doc_);
-  auto* layerDock = new QDockWidget("Layers", this);
-  layerDock->setObjectName("layers");
-  layerDock->setWidget(layers_);
+  auto* layerDock = dock("Layers", "layers", layers_);
   props_ = new QScrollArea;
   props_->setWidgetResizable(true);
-  auto* propDock = new QDockWidget("Properties", this);
-  propDock->setObjectName("properties");
-  propDock->setWidget(props_);
+  auto* propDock = dock("Properties", "properties", props_);
   info_ = new QTextBrowser;
-  auto* infoDock = new QDockWidget("Info", this);
-  infoDock->setObjectName("info");
-  infoDock->setWidget(info_);
-  production_ = new QTextBrowser;
-  auto* prodDock = new QDockWidget("Production", this);
-  prodDock->setObjectName("production");
-  prodDock->setWidget(production_);
-  // right column: [History | Layers] over Properties over [Info | Production]: split first, tab after
+  auto* infoDock = dock("Info", "info", info_);
+  metalTable_ = new QTableWidget;
+  gemTable_ = new QTableWidget;
+  for (auto* t : {metalTable_, gemTable_}) {
+    t->verticalHeader()->hide();
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    t->setSelectionBehavior(QAbstractItemView::SelectRows);
+    t->horizontalHeader()->setStretchLastSection(true);
+    t->setShowGrid(false);
+    t->setAlternatingRowColors(true);
+  }
+  auto* metalBox = new QWidget;
+  auto* mv = new QVBoxLayout(metalBox);
+  mv->setContentsMargins(0, 0, 0, 0);
+  auto* unitBtn = new QPushButton("Show pennyweight (dwt)");
+  unitBtn->setCheckable(true);
+  connect(unitBtn, &QPushButton::toggled, this, [this](bool on) { dwt_ = on; refreshProduction(); });
+  mv->addWidget(metalTable_);
+  mv->addWidget(unitBtn);
+  auto* gemBox = new QWidget;
+  auto* gvb = new QVBoxLayout(gemBox);
+  gvb->setContentsMargins(0, 0, 0, 0);
+  auto* csv = new QPushButton("Export gem report (CSV)…");
+  connect(csv, &QPushButton::clicked, this, &MainWindow::exportGemCsv);
+  gvb->addWidget(gemTable_);
+  gvb->addWidget(csv);
+  auto* metalDock = dock("Metal Weights", "metalweights", metalBox);
+  auto* gemDock = dock("Gem Report", "gemreport", gemBox);
   addDockWidget(Qt::RightDockWidgetArea, histDock);
   splitDockWidget(histDock, propDock, Qt::Vertical);
   splitDockWidget(propDock, infoDock, Qt::Vertical);
   tabifyDockWidget(histDock, layerDock);
-  tabifyDockWidget(infoDock, prodDock);
+  tabifyDockWidget(infoDock, metalDock);
+  tabifyDockWidget(metalDock, gemDock);
   histDock->raise();
   infoDock->raise();
-  resizeDocks({histDock, propDock, infoDock}, {240, 540, 250}, Qt::Vertical);
-  resizeDocks({propDock}, {380}, Qt::Horizontal);
+  resizeDocks({histDock, propDock, infoDock}, {230, 520, 270}, Qt::Vertical);
+  resizeDocks({propDock}, {390}, Qt::Horizontal);
 
   library_ = new GemLibrary;
   auto* libScroll = new QScrollArea;
   libScroll->setWidgetResizable(true);
   libScroll->setWidget(library_);
-  libDock_ = new QDockWidget("Gem Library", this);
-  libDock_->setObjectName("gemlibrary");
-  libDock_->setWidget(libScroll);
+  libDock_ = dock("Gem Library", "gemlibrary", libScroll);
   addDockWidget(Qt::LeftDockWidgetArea, libDock_);
   resizeDocks({libDock_}, {300}, Qt::Horizontal);
   connect(library_, &GemLibrary::createAtOrigin, this, [this] { doc_->addNodeWith("gem", library_->params(), false); });
@@ -199,22 +257,24 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(library_, &GemLibrary::placeOnCurve, this, [this] { runBuilder("gemsOnCurve", library_->params()); });
   connect(library_, &GemLibrary::applyToSelected, this, [this] {
     Node* n = doc_->node(doc_->selected());
-    if (!n || !n->p.count("cut")) { statusBar()->showMessage("Select a gem object first (Gem, Gems on Curve, Gems on Surface, Custom Gem…)", 5000); return; }
+    if (!n || !n->p.count("cut")) { setPrompt("Select a gem object first (Gem, Gems on Curve, Gems on Surface, Custom Gem…)"); return; }
     auto p = library_->params();
     if (n->type == "customGem") { p.erase("shape"); p.erase("L"); p.erase("W"); }
     doc_->setParams(doc_->selected(), p);
     refreshProperties();
   });
 
-  coords_ = new QLabel;
-  coords_->setObjectName("coords");
-  status_ = new QLabel;
-  statusBar()->addWidget(coords_);
-  statusBar()->addWidget(status_, 1);
-
+  buildCommands();
+  ribbon_ = new Ribbon;
+  std::vector<Command> quick;
+  for (const char* id : {"new", "open", "save", "undo", "redo"}) for (auto& c : cmds_) if (c.id == id) quick.push_back(c);
+  ribbon_->build(cmds_, quick);
+  connect(ribbon_, &Ribbon::run, this, &MainWindow::runCommand);
+  setMenuWidget(ribbon_);
   buildMenus();
   buildToolbar();
-  buildRibbon();
+  buildStatusBar();
+  setPrompt({});
 
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
     auto items = history_->selectedItems();
@@ -234,69 +294,276 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     if (!it) return;
     QString id = it->data(0, Qt::UserRole).toString();
     QMenu m;
-    m.addAction("Edit (F5)", [=] { doc_->select(id); });
+    m.addAction(svgIcon("adjustments"), "Edit (F5)", [=] { doc_->select(id); });
     m.addAction("Rename", [=] { history_->editItem(it, 0); });
-    m.addAction("Duplicate", [=] { doc_->duplicateNode(id); });
-    m.addAction(doc_->node(id) && doc_->node(id)->visible ? "Hide" : "Show", [=] { doc_->setVisible(id, !doc_->node(id)->visible); });
-    auto* lm = m.addMenu("Move to layer");
+    m.addAction(svgIcon("copy"), "Duplicate", [=] { doc_->duplicateNode(id); });
+    m.addAction(svgIcon("eye"), doc_->node(id) && doc_->node(id)->visible ? "Hide" : "Show", [=] { doc_->setVisible(id, !doc_->node(id)->visible); });
+    auto* lm = m.addMenu(svgIcon("stack-2"), "Move to layer");
     for (auto& l : doc_->layers()) lm->addAction(l.name, [=] { doc_->assignLayer(id, l.id); });
     if (Node* n = doc_->node(id); n && n->p.count("metal") && n->str("metal") != "cutter") {
-      auto* mm = m.addMenu("Metal");
+      auto* mm = m.addMenu(svgIcon("palette"), "Metal");
       for (auto& [k, mt] : metals()) mm->addAction(qs(mt.label), [=, key = k] { doc_->setParam(id, "metal", key); refreshProperties(); });
     }
     m.addSeparator();
-    m.addAction("Delete", [=] { doc_->removeNode(id); });
+    m.addAction(svgIcon("trash"), "Delete", [=] { doc_->removeNode(id); });
     m.exec(history_->viewport()->mapToGlobal(pt));
-  });
-  connect(view_, &Viewport::picked, this, &MainWindow::onPicked);
-  connect(view_, &Viewport::drawn, this, &MainWindow::onDrawn);
-  connect(view_, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
-  connect(view_, &Viewport::finishTool, this, &MainWindow::finishCommand);
-  connect(view_, &Viewport::cancelTool, this, &MainWindow::cancelCommand);
-  connect(view_, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane) {
-    coords_->setText(QString("X %1   Y %2   Z %3   ·   CPlane %4").arg(p.x, 0, 'f', 2).arg(p.y, 0, 'f', 2).arg(p.z, 0, 'f', 2).arg(plane[0].toUpper() + plane.mid(1)));
-  });
-  connect(view_, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
-    doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
-    if (!live) refreshProperties();
   });
   connect(doc_, &Document::structureChanged, this, [this] { refreshHistory(); refreshProperties(); refreshTitle(); refreshInfo(); });
   connect(doc_, &Document::paramsChanged, this, &MainWindow::refreshTitle);
   connect(doc_, &Document::designLoaded, this, [this] { frameNext_ = true; });
+  connect(doc_, &Document::layersChanged, this, [this] {
+    QSignalBlocker b(layerBox_);
+    layerBox_->clear();
+    layerBox_->addItem("Layer: auto by type", QString());
+    for (auto& l : doc_->layers()) layerBox_->addItem("Layer: " + l.name, l.id);
+    layerBox_->setCurrentIndex(std::max(0, layerBox_->findData(doc_->currentLayer())));
+  });
   connect(doc_, &Document::evaluated, this, [this] {
     refreshProduction();
     refreshStatus();
     refreshInfo();
-    if (frameNext_ && doc_->resultMatchesNodes()) { frameNext_ = false; view_->frameAll(); }
+    if (frameNext_ && doc_->resultMatchesNodes()) { frameNext_ = false; for (auto* v : views_) v->frameAll(); }
   });
+  emit doc_->layersChanged();
   refreshHistory();
   refreshProperties();
   refreshTitle();
 }
 
+void MainWindow::buildStatusBar() {
+  // Rhino/Matrix-style modelling aids
+  coords_ = new QLabel("x 0.000   y 0.000   z 0.000");
+  coords_->setObjectName("coords");
+  coords_->setTextFormat(Qt::RichText);
+  coords_->setMinimumWidth(330);
+  statusBar()->addWidget(coords_);
+  auto* units = new QLabel("Millimetres");
+  units->setObjectName("units");
+  statusBar()->addWidget(units);
+  layerBox_ = new QComboBox;
+  layerBox_->setObjectName("statusCombo");
+  connect(layerBox_, &QComboBox::activated, this, [this](int) { doc_->setCurrentLayer(layerBox_->currentData().toString()); });
+  statusBar()->addWidget(layerBox_);
+  auto toggle = [this](const QString& text, bool on, const QString& tip) {
+    auto* b = new QToolButton;
+    b->setText(text);
+    b->setCheckable(true);
+    b->setChecked(on);
+    b->setObjectName("statusToggle");
+    b->setToolTip(tip);
+    statusBar()->addWidget(b);
+    return b;
+  };
+  snapBtn_ = toggle("Grid Snap", true, "Snap drawing and moving to the grid (Alt = ignore)");
+  orthoBtn_ = toggle("Ortho", false, "Draw at 90° steps from the last point");
+  osnapBtn_ = toggle("Osnap", true, "Snap to curve ends, mid points, centres, quadrants, stones");
+  gumballBtn_ = toggle("Gumball", true, "Move / rotate / scale handles on the selection");
+  auto* snapSize = new QComboBox;
+  snapSize->setObjectName("statusCombo");
+  snapSize->addItems({"0.05 mm", "0.1 mm", "0.25 mm", "0.5 mm", "1 mm"});
+  snapSize->setCurrentIndex(2);
+  statusBar()->addWidget(snapSize);
+  auto applySnap = [this, snapSize] {
+    double v = snapBtn_->isChecked() ? snapSize->currentText().split(' ')[0].toDouble() : 0;
+    for (auto* w : views_) w->setSnap(v);
+  };
+  connect(snapBtn_, &QToolButton::toggled, this, applySnap);
+  connect(snapSize, &QComboBox::currentIndexChanged, this, applySnap);
+  connect(orthoBtn_, &QToolButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setOrtho(on); });
+  connect(gumballBtn_, &QToolButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setGumball(on); });
+  // osnap kinds
+  auto* osMenu = new QMenu(osnapBtn_);
+  int* mask = new int(Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt);
+  for (auto [name, bit] : std::vector<std::pair<const char*, int>>{{"End", Viewport::End}, {"Mid", Viewport::Mid}, {"Cen", Viewport::Cen}, {"Quad", Viewport::Quad}, {"Near", Viewport::Near}, {"Gem centre", Viewport::GemPt}}) {
+    auto* a = osMenu->addAction(name);
+    a->setCheckable(true);
+    a->setChecked(*mask & bit);
+    connect(a, &QAction::toggled, this, [this, mask, bit](bool on) { *mask = on ? (*mask | bit) : (*mask & ~bit); if (osnapBtn_->isChecked()) for (auto* w : views_) w->setOsnap(*mask); });
+  }
+  osnapBtn_->setMenu(osMenu);
+  osnapBtn_->setPopupMode(QToolButton::MenuButtonPopup);
+  connect(osnapBtn_, &QToolButton::toggled, this, [this, mask](bool on) { for (auto* w : views_) w->setOsnap(on ? *mask : 0); });
+  status_ = new QLabel;
+  status_->setObjectName("stats");
+  statusBar()->addPermanentWidget(status_);
+}
+
 // ---------------------------------------------------------------- commands
 
-void MainWindow::setPrompt(const QString& text) {
-  prompt_->setText(text.isEmpty() ? QString() : "▶  " + text + "     <span style='color:#9a9a9a'>Enter = finish · Esc = cancel</span>");
-  prompt_->setVisible(!text.isEmpty());
+void MainWindow::buildCommands() {
+  auto add = [this](QString id, QString label, QString icon, QString tab, QString group, bool big, QString tip, std::function<void()> run, bool dialog = false) {
+    cmds_.push_back({id, label, tip, tab, group, commandIcon(icon.toStdString()), big, std::move(run), dialog});
+  };
+  auto b = [this](const char* type) { return [this, type] { runBuilder(type); }; };
+  auto withGem = [this](const char* type) { return [this, type] { runBuilder(type, library_->params()); }; };
+  // FILE
+  add("new", "New", "new", "File", "Design", true, "Start a blank design", [this] { if (confirmDiscard()) doc_->newDesign(); });
+  add("open", "Open", "open", "File", "Design", true, "Open a .facet design", [this] { openFile(); }, true);
+  add("save", "Save", "save", "File", "Design", true, "Save the design", [this] { saveFile(false); }, true);
+  add("saveas", "Save As", "save", "File", "Design", false, "Save under a new name", [this] { saveFile(true); }, true);
+  add("newwindow", "New Window", "oneView", "File", "Design", false, "Open another design window", [] { MainWindow::newWindow(); }, true);
+  for (auto& t : templates())
+    add(qs("tpl_" + t.key), qs(t.label), "templates", "File", "Templates", false, qs(t.description), [this, k = t.key] {
+      MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
+      w->doc_->newFromTemplate(k);
+    }, true);
+  add("import", "Import STL / OBJ", "import", "File", "Exchange", true, "Bring in a mesh from Blender, scans or other CAD", [this] { importMesh(); }, true);
+  add("exportstl", "STL for Printing", "export", "File", "Exchange", true, "One watertight solid of all the metal (mm)", [this] { exportStl(false); }, true);
+  add("exportstlgems", "STL with Stones", "export", "File", "Exchange", false, "Metal plus stones in one STL", [this] { exportStl(true); }, true);
+  add("exportobj", "OBJ for KeyShot / Blender", "export", "File", "Exchange", false, "Named objects per metal and stone so render materials auto-assign", [this] { exportObj(); }, true);
+  add("image", "Save Image", "image", "File", "Exchange", false, "Save the active viewport as PNG", [this] { saveImage(); }, true);
+  add("techreport", "Tech Report (PDF)", "techReport", "File", "Report", true, "Views, sizes, stones and weights in every alloy for the bench", [this] { techReport(); }, true);
+  add("gemcsv", "Gem Report (CSV)", "gemReport", "File", "Report", false, "Stone list for ordering and setting", [this] { exportGemCsv(); }, true);
+  add("undo", "Undo", "undo", "File", "Edit", false, "Undo (⌘Z)", [this] { doc_->undo(); });
+  add("redo", "Redo", "redo", "File", "Edit", false, "Redo (⇧⌘Z)", [this] { doc_->redo(); });
+  add("duplicate", "Duplicate", "duplicate", "File", "Edit", false, "Copy the selected object with all its settings (⌘D)", [this] { if (!doc_->selected().isEmpty()) doc_->duplicateNode(doc_->selected()); else setPrompt("Select an object to duplicate"); });
+  // GEMS
+  add("library", "Gem Library", "library", "Gems", "Library", true, "Choose cut style and shape visually, set sizes and proportions", [this] { libDock_->show(); libDock_->raise(); });
+  add("gem", "Gem", "gem", "Gems", "Library", true, "A stone at the origin using the Gem Library settings: move it with the gumball", [this] { doc_->addNodeWith("gem", library_->params(), false); });
+  add("customGem", "Custom Gem", "customGem", "Gems", "Library", false, "A gem with exactly the outline of any closed curve", b("customGem"));
+  add("gemsOnCurve", "Gems on Curve", "gemsOnCurve", "Gems", "Placement", true, "Stones along any curve: lines, eternity, taper", withGem("gemsOnCurve"));
+  add("gemsOnSurface", "Gems on Surface", "gemsOnSurface", "Gems", "Placement", true, "Click on metal to drop stones exactly where you want", withGem("gemsOnSurface"));
+  add("gemsBetweenCurves", "Between 2 Curves", "gemsBetweenCurves", "Gems", "Placement", false, "Stones sized to fill the gap between two curves", b("gemsBetweenCurves"));
+  add("gemOnRail", "Gem on Ring Rail", "gemOnRail", "Gems", "Placement", false, "A centre stone above 12 o'clock on a ring rail", b("gemOnRail"));
+  add("halo", "Halo", "halo", "Gems", "Arrange", true, "Small stones, metal and prongs around any centre shape", b("halo"));
+  add("autoPave", "Auto Pavé", "autoPave", "Gems", "Arrange", false, "Fill a region of any surface with packed stones", withGem("autoPave"));
+  add("gemOffsetCurve", "Gem Offset Curve", "gemOffsetCurve", "Gems", "Arrange", false, "A curve following a girdle at a distance", b("gemOffsetCurve"));
+  // SETTINGS
+  add("head", "Head", "head", "Settings", "Heads", true, "Prong head on any stone: prongs, basket, rails", b("head"));
+  add("prongPlacer", "Prong Placer", "prongPlacer", "Settings", "Prongs", true, "Shared or 2/4/6 prongs for lines and groups of stones", b("prongPlacer"));
+  add("prongsOnSurface", "Prongs on Surface", "prongsOnSurface", "Settings", "Prongs", false, "Click on metal to place individual prongs", [this] {
+    cancelCommand();
+    pending_ = Pending{"prongsOnSurface"};
+    setToolAll(Viewport::Tool::PlaceProngs);
+    setPrompt("Click on the metal wherever you want a prong. Each click adds one");
+  });
+  add("paveBeads", "Pavé Prongs", "paveBeads", "Settings", "Prongs", false, "A bead in every gap between pavé stones", b("paveBeads"));
+  add("bezel", "Bezel", "bezel", "Settings", "Bezels", true, "Bezel cup for any shape", b("bezel"));
+  add("pearlCup", "Pearl Cup", "pearlCup", "Settings", "Pearls", true, "Cup and peg for pearls (optional post)", b("pearlCup"));
+  // PAVÉ
+  add("pave_surface", "Gems on Surface", "gemsOnSurface", "Pavé", "Place", true, "Click on metal to drop stones", withGem("gemsOnSurface"));
+  add("pave_auto", "Auto Pavé", "autoPave", "Pavé", "Place", true, "Fill a region with packed stones", withGem("autoPave"));
+  add("pave_curve", "Gems on Curve", "gemsOnCurve", "Pavé", "Place", false, "Stones along a curve", withGem("gemsOnCurve"));
+  add("pave_beads", "Pavé Prongs", "paveBeads", "Pavé", "Prongs", true, "Beads between neighbouring stones", b("paveBeads"));
+  add("pave_prongs", "Prong Placer", "prongPlacer", "Pavé", "Prongs", false, "Shared prongs along lines of stones", b("prongPlacer"));
+  add("pave_cutter", "Gem Cutter", "gemCutter", "Pavé", "Seats", false, "Cutter solids for the stones (boolean them yourself)", b("gemCutter"));
+  add("pave_channel", "Channel Cutter", "channelCutter", "Pavé", "Seats", false, "One channel cutter along a line of stones", b("channelCutter"));
+  // RING
+  add("ringRail", "Ring Rail", "ringRail", "Ring", "Size", true, "Finger size in 12 regional systems", b("ringRail"));
+  add("outsideRingRail", "Outside Rail", "outsideRail", "Ring", "Size", false, "Outer rail with top/side/bottom thickness", b("outsideRingRail"));
+  add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Ring", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
+  add("profilePlacer", "Profile Placer", "profilePlacer", "Ring", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
+  add("sweep1", "Sweep 1", "sweep1", "Ring", "Shank", false, "Sweep profiles along a curve", b("sweep1"));
+  add("signet", "Signet Ring", "ringRail", "Ring", "Shank", false, "Flat-top signet / award ring", b("signet"));
+  add("ring_gem", "Gem on Ring Rail", "gemOnRail", "Ring", "Stones", false, "Centre stone above 12 o'clock", b("gemOnRail"));
+  add("scoop", "Scoop", "scoop", "Ring", "Weight", true, "Hollow out the inside to save metal", b("scoop"));
+  // CURVES
+  add("drawnCurve", "Curve", "drawnCurve", "Curves", "Draw", true, "Click points for a smooth curve", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve: click the first point again to close"); });
+  add("polyline", "Polyline", "polyline", "Curves", "Draw", false, "Click points for straight segments", [this] { startDraw(Viewport::Tool::Polyline, "drawnCurve", "Click points for a polyline: click the first point again to close"); });
+  add("line", "Line", "line", "Curves", "Draw", false, "Two clicks", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end"); });
+  add("circle", "Circle", "circle", "Curves", "Draw", true, "Centre, then radius", b("circle"));
+  add("arc", "Arc", "arc", "Curves", "Draw", false, "Centre, start, end", b("arc"));
+  add("ellipse", "Ellipse", "ellipse", "Curves", "Draw", false, "Centre, then a corner", b("ellipse"));
+  add("rectangle", "Rectangle", "rectangle", "Curves", "Draw", false, "Corner to corner", b("rectangle"));
+  add("polygon", "Polygon", "polygon", "Curves", "Draw", false, "Centre, then a corner", b("polygon"));
+  add("offsetCurve", "Offset", "offsetCurve", "Curves", "Edit", true, "Parallel copy of a closed curve", b("offsetCurve"));
+  add("curveOnObject", "Curve on Object", "curveOnObject", "Curves", "Edit", false, "Project a curve onto a surface", b("curveOnObject"));
+  add("curves_gemoffset", "Gem Offset Curve", "gemOffsetCurve", "Curves", "Edit", false, "Curve around a girdle", b("gemOffsetCurve"));
+  // SOLIDS
+  add("extrude", "Extrude", "extrude", "Solids", "From Curves", true, "Closed curve → plate; open → wall", b("extrude"));
+  add("revolve", "Revolve", "revolve", "Solids", "From Curves", false, "Spin a profile around an axis", b("revolve"));
+  add("loft", "Loft", "loft", "Solids", "From Curves", false, "Solid through several closed curves", b("loft"));
+  add("pipe", "Pipe", "pipe", "Solids", "From Curves", false, "Round wire along a curve", b("pipe"));
+  add("solids_sweep", "Sweep 1", "sweep1", "Solids", "From Curves", false, "Profiles along a curve", b("sweep1"));
+  add("sphere", "Sphere", "sphere", "Solids", "Primitives", false, "Beads and balls", b("sphere"));
+  add("box", "Box", "box", "Solids", "Primitives", false, "Bars and plates", b("box"));
+  add("cylinder", "Cylinder", "cylinder", "Solids", "Primitives", false, "Posts, tubes, cones", b("cylinder"));
+  add("torus", "Torus", "torus", "Solids", "Primitives", false, "Round-wire rings", b("torus"));
+  add("text", "Text", "text", "Solids", "Primitives", true, "Solid letters in any installed font", b("text"));
+  add("milgrain", "Milgrain", "milgrain", "Solids", "Details", false, "Tiny beads along a curve", b("milgrain"));
+  add("rope", "Rope", "rope", "Solids", "Details", false, "Twisted strands along a curve", b("rope"));
+  add("objectsOnCurve", "Objects on Curve", "objectsOnCurve", "Solids", "Details", false, "Copies of an object along a curve", b("objectsOnCurve"));
+  add("union", "Union", "union", "Solids", "Boolean", true, "Join solids", [this] { runBuilder("boolean", {{"op", std::string("union")}}); });
+  add("difference", "Difference", "difference", "Solids", "Boolean", false, "Cut solids away", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
+  add("intersection", "Intersection", "intersection", "Solids", "Boolean", false, "Keep the overlap", [this] { runBuilder("boolean", {{"op", std::string("intersection")}}); });
+  // TRANSFORM
+  add("transform", "Move / Rotate / Scale", "transform", "Transform", "Position", true, "Exact numeric move/rotate/scale as its own history step", b("transform"));
+  add("resetxf", "Reset Gumball", "rotate", "Transform", "Position", false, "Clear the selected object's move/rotate/scale", [this] { if (!doc_->selected().isEmpty()) { doc_->setParams(doc_->selected(), {{"_xf", std::string()}, {"_s", 1.0}}); refreshProperties(); } });
+  add("mirror", "Mirror", "mirror", "Transform", "Copies", true, "Mirror image (earring pairs)", b("mirror"));
+  add("polarArray", "Polar Array", "polarArray", "Transform", "Copies", false, "Copies around an axis", b("polarArray"));
+  add("linearArray", "Linear Array", "linearArray", "Transform", "Copies", false, "Copies in a line", b("linearArray"));
+  add("xf_objects", "Objects on Curve", "objectsOnCurve", "Transform", "Copies", false, "Copies along a curve", b("objectsOnCurve"));
+  add("bend", "Bend", "bend", "Transform", "Deform", true, "Bend a flat piece into an arc", b("bend"));
+  add("twist", "Twist", "twist", "Transform", "Deform", false, "Twist around Z", b("twist"));
+  add("taper", "Taper", "taper", "Transform", "Deform", false, "Scale from bottom to top", b("taper"));
+  add("flowCurve", "Flow along Curve", "flowCurve", "Transform", "Deform", false, "Bend a piece to follow a curve", b("flowCurve"));
+  // FINDINGS
+  add("bail", "Bail", "bail", "Findings", "Hang", true, "Bail on top of a pendant", b("bail"));
+  add("jumpRing", "Jump Ring", "jumpRing", "Findings", "Hang", false, "Round or oval jump ring", b("jumpRing"));
+  add("earringPost", "Earring Post", "earringPost", "Findings", "Earrings", true, "Post behind a stone or part", b("earringPost"));
+  add("chain", "Chain", "chain", "Findings", "Chains", true, "Cable, rolo or box chain along a curve", b("chain"));
+  // CUTTERS
+  add("gemCutter", "Gem Cutter", "gemCutter", "Cutters", "Seats", true, "Seat cutters for stones (red tools)", b("gemCutter"));
+  add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
+  add("cut_difference", "Boolean Cut", "difference", "Cutters", "Apply", true, "Cut tools out of metal", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
+  add("cut_scoop", "Scoop", "scoop", "Cutters", "Apply", false, "Hollow the inside", b("scoop"));
+  // ANALYZE
+  add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
+  add("thickness", "Thickness", "thickness", "Analyze", "Measure", true, "Click any metal to read its wall thickness", [this] { cancelCommand(); setToolAll(Viewport::Tool::Thickness); setPrompt("Click on the metal to read its thickness"); });
+  add("clash", "Clash Check", "clash", "Analyze", "Check", true, "Stones touching metal or each other", [this] { clashCheck(); }, true);
+  add("an_report", "Tech Report", "techReport", "Analyze", "Reports", true, "PDF for the bench and the client", [this] { techReport(); }, true);
+  add("an_gems", "Gem Report", "gemReport", "Analyze", "Reports", false, "Show the stone list", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "gemreport") { d->show(); d->raise(); } });
+  add("an_metal", "Metal Weights", "metalWeights", "Analyze", "Reports", false, "Weight in every alloy", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "metalweights") { d->show(); d->raise(); } });
+  // VIEW
+  add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
+  add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
+  add("v_clay", "Clay", "clay", "View", "Display", false, "Matte form check", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
+  add("v_four", "4 Views", "fourViews", "View", "Viewports", true, "Top, Front, Right and Perspective", [this] { maximizeView(-1); });
+  add("v_top", "Top", "oneView", "View", "Viewports", false, "Maximise the Top view", [this] { maximizeView(0); });
+  add("v_front", "Front", "oneView", "View", "Viewports", false, "Maximise the Front view", [this] { maximizeView(2); });
+  add("v_right", "Right", "oneView", "View", "Viewports", false, "Maximise the Right view", [this] { maximizeView(3); });
+  add("v_persp", "Perspective", "oneView", "View", "Viewports", false, "Maximise the Perspective view", [this] { maximizeView(1); });
+  add("v_frame", "Frame All", "frame", "View", "Viewports", true, "Fit the design in every view", [this] { for (auto* v : views_) v->frameAll(); });
+  add("v_library", "Gem Library", "library", "View", "Panels", false, "Show / hide", [this] { libDock_->setVisible(!libDock_->isVisible()); });
+  add("v_layers", "Layers", "layers", "View", "Panels", false, "Show the layers", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "layers") { d->show(); d->raise(); } });
+}
+
+void MainWindow::runCommand(const QString& id) {
+  for (auto& c : cmds_) if (c.id == id) { c.run(); return; }
+}
+
+void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QString, QString>>& suggestions) {
+  while (auto* item = promptButtons_->takeAt(0)) { delete item->widget(); delete item; }
+  promptLabel_->setText(text.isEmpty() ? QString() : "▶  " + text);
+  for (auto& [label, cmd] : suggestions) {
+    auto* b = new QPushButton(label);
+    b->setObjectName("promptBtn");
+    connect(b, &QPushButton::clicked, this, [this, c = cmd] { runCommand(c); });
+    promptButtons_->addWidget(b);
+  }
+  promptBar_->setVisible(!text.isEmpty());
 }
 
 bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
   Kind k = doc_->kindOf(n);
+  if (pd.closed && doc_->result().openCurves.count(n.id)) return false;
   if (pd.accepts == Kind::None) return k == Kind::Curve || k == Kind::Solid || k == Kind::Gems;
   return k == pd.accepts || (pd.accepts == Kind::Curve && k == Kind::Profiles);
+}
+
+void MainWindow::setToolAll(Viewport::Tool t) {
+  for (auto* v : views_) v->setTool(t);
+  if (view_) view_->setFocus();
 }
 
 void MainWindow::startDraw(Viewport::Tool tool, const std::string& type, const QString& prompt) {
   cancelCommand();
   drawType_ = type;
-  view_->setTool(tool);
-  view_->setFocus();
-  setPrompt(prompt + QString("  ·  drawing on the %1 plane").arg(view_->cplane()));
+  setToolAll(tool);
+  setPrompt(prompt + "   ·   draw in any view (Top / Front / Right planes)");
 }
 
 void MainWindow::runBuilder(const std::string& type, std::map<std::string, Value> preset) {
-  // drawing tools: the designer clicks the shape in the viewport
   static const std::map<std::string, std::pair<Viewport::Tool, QString>> draw = {
       {"drawnCurve", {Viewport::Tool::Curve, "Click points for a smooth curve: click the first point again to close"}},
       {"circle", {Viewport::Tool::Circle, "Click the centre, then the radius"}},
@@ -309,12 +576,14 @@ void MainWindow::runBuilder(const std::string& type, std::map<std::string, Value
   if (auto it = draw.find(type); it != draw.end() && preset.empty()) { startDraw(it->second.first, type, it->second.second); return; }
   if (type == "gemsOnSurface") {
     cancelCommand();
+    bool hasMetal = false;
+    for (auto& p : doc_->result().parts) hasMetal |= p.role == Part::Metal;
+    if (!hasMetal) { setPrompt("Gems on Surface needs metal to click on: make some first", {{"Ring from Curve", "ringFromCurve"}, {"Box", "box"}, {"Sphere", "sphere"}, {"Template…", "tpl_solitaire"}}); return; }
     pending_ = Pending{type, preset};
     double L = preset.count("L") ? std::get<double>(preset["L"]) : 1.5;
-    view_->setPlaceRadius(L / 2);
-    view_->setTool(Viewport::Tool::PlaceGems);
-    view_->setFocus();
-    setPrompt("Click on the metal wherever you want a stone. Each click adds one");
+    for (auto* v : views_) v->setPlaceRadius(L / 2);
+    setToolAll(Viewport::Tool::PlaceGems);
+    setPrompt("Click on the metal wherever you want a stone. Each click adds one. Enter when done");
     return;
   }
   const BuilderDef* def = builder(type);
@@ -326,8 +595,7 @@ void MainWindow::runBuilder(const std::string& type, std::map<std::string, Value
   for (auto& pd : def->params) {
     if (pd.kind != PKind::Ref && pd.kind != PKind::RefList) continue;
     if (preset.count(pd.key)) continue;
-    if (!usedSelection && s && fits(*s, pd)) { p.params[pd.key] = s->id; usedSelection = true; continue; }  // Matrix: pre-select, then run
-    if (type == "bail" && pd.key == "target") { p.todo.push_back(pd); continue; }
+    if (!usedSelection && s && fits(*s, pd)) { p.params[pd.key] = s->id; usedSelection = true; continue; }
     p.todo.push_back(pd);
   }
   pending_ = p;
@@ -341,7 +609,7 @@ void MainWindow::promptNext() {
     std::string type = p.type;
     auto params = p.params;
     pending_.reset();
-    view_->setTool(Viewport::Tool::Select);
+    setToolAll(Viewport::Tool::Select);
     setPrompt({});
     doc_->addNodeWith(type, params, false);
     return;
@@ -349,19 +617,28 @@ void MainWindow::promptNext() {
   const ParamDef& pd = p.todo[p.idx];
   int candidates = 0;
   for (auto& n : doc_->nodes()) candidates += fits(n, pd);
+  const QString label = qs(builder(p.type)->label);
   if (!candidates) {
-    QString what = pd.accepts == Kind::Curve ? "a curve" : pd.accepts == Kind::Gems ? "gems" : pd.accepts == Kind::Solid ? "a solid" : pd.accepts == Kind::Profiles ? "profiles" : "an object";
-    statusBar()->showMessage(QString("%1 needs %2: make one first (left toolbar or ribbon)").arg(qs(builder(p.type)->label), what), 6000);
+    std::vector<std::pair<QString, QString>> sugg;
+    QString what;
+    if (pd.accepts == Kind::Curve || pd.accepts == Kind::Profiles) {
+      what = pd.accepts == Kind::Profiles ? "profiles placed on a curve" : pd.closed ? "a closed curve" : "a curve";
+      sugg = pd.accepts == Kind::Profiles ? std::vector<std::pair<QString, QString>>{{"Profile Placer", "profilePlacer"}} : std::vector<std::pair<QString, QString>>{{"Circle", "circle"}, {"Ellipse", "ellipse"}, {"Curve", "drawnCurve"}, {"Ring Rail", "ringRail"}};
+    } else if (pd.accepts == Kind::Gems) {
+      what = "stones";
+      sugg = {{"Gem", "gem"}, {"Gem Library", "library"}, {"Gems on Curve", "gemsOnCurve"}};
+    } else {
+      what = pd.accepts == Kind::Solid ? "a solid" : "an object";
+      sugg = {{"Box", "box"}, {"Sphere", "sphere"}, {"Ring from Curve", "ringFromCurve"}, {"Extrude", "extrude"}};
+    }
     pending_.reset();
-    view_->setTool(Viewport::Tool::Select);
-    setPrompt({});
+    setToolAll(Viewport::Tool::Select);
+    setPrompt(QString("<b>%1</b> needs %2 to work on. Make one first:").arg(label, what), sugg);
     return;
   }
-  view_->setTool(Viewport::Tool::Pick);
-  view_->setFocus();
-  QString label = qs(pd.label).toLower();
-  setPrompt(pd.kind == PKind::RefList ? QString("%1: click %2 one by one").arg(qs(builder(p.type)->label), label)
-                                      : QString("%1: click the %2").arg(qs(builder(p.type)->label), label));
+  setToolAll(Viewport::Tool::Pick);
+  QString pl = qs(pd.label).toLower();
+  setPrompt(pd.kind == PKind::RefList ? QString("<b>%1</b>: click %2 one by one, then press Enter").arg(label, pl) : QString("<b>%1</b>: click the %2 in any view").arg(label, pl));
 }
 
 void MainWindow::onPicked(const QString& id) {
@@ -369,11 +646,20 @@ void MainWindow::onPicked(const QString& id) {
   Pending& p = *pending_;
   const ParamDef& pd = p.todo[p.idx];
   Node* n = doc_->node(id);
-  if (!n || !fits(*n, pd)) { statusBar()->showMessage("That object can't be used here: pick " + qs(pd.label).toLower(), 3000); return; }
+  if (!n || !fits(*n, pd)) {
+    const bool open = pd.closed && doc_->result().openCurves.count(n ? n->id : std::string());
+    setPrompt(open ? "That curve is open: click a closed curve (circle, ellipse, closed curve…)" : "That object can't be used here: click " + qs(pd.label).toLower());
+    return;
+  }
+  for (auto& [k, v] : p.params)  // e.g. the main solid of a boolean can't also be one of its tools
+    if (auto* used = std::get_if<std::string>(&v); used && *used == n->id && k != pd.key) {
+      setPrompt("That object is already used by this command: click " + qs(pd.label).toLower());
+      return;
+    }
   if (pd.kind == PKind::RefList) {
     if (p.list.contains(id)) p.list.removeAll(id); else p.list << id;
     doc_->select(id);
-    setPrompt(QString("%1: %2 picked. Click more, Enter when done").arg(qs(builder(p.type)->label)).arg(p.list.size()));
+    setPrompt(QString("<b>%1</b>: %2 picked. Click more, Enter when done").arg(qs(builder(p.type)->label)).arg(p.list.size()));
     return;
   }
   p.params[pd.key] = n->id;
@@ -395,7 +681,7 @@ void MainWindow::finishCommand() {
   }
   pending_.reset();
   placingNode_.clear();
-  view_->setTool(Viewport::Tool::Select);
+  setToolAll(Viewport::Tool::Select);
   setPrompt({});
 }
 
@@ -403,7 +689,7 @@ void MainWindow::cancelCommand() {
   pending_.reset();
   placingNode_.clear();
   drawType_.clear();
-  if (view_->tool() != Viewport::Tool::Select) view_->setTool(Viewport::Tool::Select);
+  for (auto* v : views_) if (v->tool() != Viewport::Tool::Select) v->setTool(Viewport::Tool::Select);
   setPrompt({});
 }
 
@@ -421,7 +707,7 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
       bool closed = q.size() > 3 && len(q.front() - q.back()) < 1e-6;
       if (closed) q.pop_back();
       QStringList s;
-      for (auto& v : q) s << QString("%1 %2 %3").arg(v.x, 0, 'g', 6).arg(v.y, 0, 'g', 6).arg(v.z, 0, 'g', 6);
+      for (auto& v : q) s << QString("%1 %2 %3").arg(v.x, 0, 'g', 7).arg(v.y, 0, 'g', 7).arg(v.z, 0, 'g', 7);
       type = "drawnCurve";
       p = {{"points", s.join("; ").toStdString()}, {"style", std::string(tool == Viewport::Tool::Curve ? "interp" : "poly")}, {"closed", closed}};
       break;
@@ -431,16 +717,16 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
       p = {{"plane", pl}, {"cx", pts[0].x}, {"cy", pts[0].y}, {"cz", pts[0].z}, {"d", std::max(0.2, 2 * len(pts[1] - pts[0]))}};
       break;
     case Viewport::Tool::Ellipse: {
-      V2 a = loc(pts[0]), b = loc(pts[1]);
+      V2 a = loc(pts[0]), c2 = loc(pts[1]);
       type = "ellipse";
-      p = {{"plane", pl}, {"cx", pts[0].x}, {"cy", pts[0].y}, {"cz", pts[0].z}, {"w", std::max(0.2, 2 * std::fabs(b.x - a.x))}, {"h", std::max(0.2, 2 * std::fabs(b.y - a.y))}};
+      p = {{"plane", pl}, {"cx", pts[0].x}, {"cy", pts[0].y}, {"cz", pts[0].z}, {"w", std::max(0.2, 2 * std::fabs(c2.x - a.x))}, {"h", std::max(0.2, 2 * std::fabs(c2.y - a.y))}};
       break;
     }
     case Viewport::Tool::Rectangle: {
-      V2 a = loc(pts[0]), b = loc(pts[1]);
+      V2 a = loc(pts[0]), c2 = loc(pts[1]);
       V3 c = (pts[0] + pts[1]) * 0.5;
       type = "rectangle";
-      p = {{"plane", pl}, {"cx", c.x}, {"cy", c.y}, {"cz", c.z}, {"w", std::max(0.2, std::fabs(b.x - a.x))}, {"h", std::max(0.2, std::fabs(b.y - a.y))}, {"r", 0.0}};
+      p = {{"plane", pl}, {"cx", c.x}, {"cy", c.y}, {"cz", c.z}, {"w", std::max(0.2, std::fabs(c2.x - a.x))}, {"h", std::max(0.2, std::fabs(c2.y - a.y))}, {"r", 0.0}};
       break;
     }
     case Viewport::Tool::Polygon: {
@@ -451,8 +737,8 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
       break;
     }
     case Viewport::Tool::Arc: {
-      V2 c = loc(pts[0]), a = loc(pts[1]), b = loc(pts[2]);
-      double a0 = std::atan2(a.y - c.y, a.x - c.x) / DEG, a1 = std::atan2(b.y - c.y, b.x - c.x) / DEG;
+      V2 c = loc(pts[0]), a = loc(pts[1]), e = loc(pts[2]);
+      double a0 = std::atan2(a.y - c.y, a.x - c.x) / DEG, a1 = std::atan2(e.y - c.y, e.x - c.x) / DEG;
       if (a1 <= a0) a1 += 360;
       type = "arc";
       p = {{"plane", pl}, {"cx", pts[0].x}, {"cy", pts[0].y}, {"cz", pts[0].z}, {"d", std::max(0.2, 2 * std::hypot(a.x - c.x, a.y - c.y))}, {"a0", a0}, {"a1", a1}};
@@ -461,181 +747,265 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
     default: return;
   }
   drawType_.clear();
-  view_->setTool(Viewport::Tool::Select);
+  setToolAll(Viewport::Tool::Select);
   setPrompt({});
   doc_->addNodeWith(type, p, false);
 }
 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
-  if (!pending_ || pending_->type != "gemsOnSurface") return;
+  if (!pending_) return;
+  const std::string type = pending_->type;
+  if (type != "gemsOnSurface" && type != "prongsOnSurface") return;
   QString pt = QString("%1 %2 %3 %4 %5 %6").arg(h.x, 0, 'g', 7).arg(h.y, 0, 'g', 7).arg(h.z, 0, 'g', 7).arg(n.x, 0, 'g', 6).arg(n.y, 0, 'g', 6).arg(n.z, 0, 'g', 6);
   if (placingNode_.isEmpty() || !doc_->node(placingNode_)) {
     auto params = pending_->params;
     params["points"] = pt.toStdString();
-    placingNode_ = doc_->addNodeWith("gemsOnSurface", params, false);
+    placingNode_ = doc_->addNodeWith(type, params, false);
   } else {
     std::string cur = doc_->node(placingNode_)->str("points");
     doc_->setParam(placingNode_, "points", (cur.empty() ? "" : cur + "; ") + pt.toStdString());
   }
   int count = int(QString::fromStdString(doc_->node(placingNode_)->str("points")).count(';')) + 1;
-  setPrompt(QString("%1 stone%2 placed. Keep clicking on the metal, Enter when done").arg(count).arg(count == 1 ? "" : "s"));
+  setPrompt(QString("%1 %2%3 placed. Keep clicking on the metal, Enter when done").arg(count).arg(type == "gemsOnSurface" ? "stone" : "prong").arg(count == 1 ? "" : "s"));
 }
 
 void MainWindow::buildToolbar() {
   auto* tb = new QToolBar("Tools", this);
   tb->setObjectName("leftTools");
   tb->setOrientation(Qt::Vertical);
-  tb->setIconSize(QSize(24, 24));
+  tb->setIconSize(QSize(20, 20));
   tb->setMovable(false);
   addToolBar(Qt::LeftToolBarArea, tb);
-  auto add = [&](QIcon icon, QString tip, std::function<void()> f) { auto* a = tb->addAction(icon, tip, this, f); a->setToolTip(tip); return a; };
-  add(toolIcon("select"), "Select (Esc)", [this] { cancelCommand(); });
-  tb->addSeparator();
-  add(builderIcon("drawnCurve"), "Curve: click points (smooth)", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve: click the first point again to close"); });
-  add(toolIcon("polyline"), "Polyline: click points (straight)", [this] { startDraw(Viewport::Tool::Polyline, "drawnCurve", "Click points for a polyline: click the first point again to close"); });
-  add(builderIcon("line"), "Line", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end"); });
-  add(builderIcon("circle"), "Circle", [this] { runBuilder("circle"); });
-  add(builderIcon("arc"), "Arc", [this] { runBuilder("arc"); });
-  add(builderIcon("ellipse"), "Ellipse", [this] { runBuilder("ellipse"); });
-  add(builderIcon("rectangle"), "Rectangle", [this] { runBuilder("rectangle"); });
-  add(builderIcon("polygon"), "Polygon", [this] { runBuilder("polygon"); });
-  add(builderIcon("offsetCurve"), "Offset curve", [this] { runBuilder("offsetCurve"); });
-  tb->addSeparator();
-  add(builderIcon("ringFromCurve"), "Ring from curve: turn any closed curve into a ring", [this] { runBuilder("ringFromCurve"); });
-  add(builderIcon("extrude"), "Extrude curve", [this] { runBuilder("extrude"); });
-  add(builderIcon("revolve"), "Revolve profile", [this] { runBuilder("revolve"); });
-  add(builderIcon("loft"), "Loft curves", [this] { runBuilder("loft"); });
-  add(builderIcon("pipe"), "Pipe along curve", [this] { runBuilder("pipe"); });
-  add(builderIcon("profilePlacer"), "Place profile on curve", [this] { runBuilder("profilePlacer"); });
-  add(builderIcon("sweep1"), "Sweep profiles along a curve", [this] { runBuilder("sweep1"); });
-  tb->addSeparator();
-  add(builderIcon("sphere"), "Sphere / bead", [this] { runBuilder("sphere"); });
-  add(builderIcon("box"), "Box", [this] { runBuilder("box"); });
-  add(builderIcon("cylinder"), "Cylinder / cone", [this] { runBuilder("cylinder"); });
-  add(builderIcon("torus"), "Torus", [this] { runBuilder("torus"); });
-  add(builderIcon("text"), "Text", [this] { runBuilder("text"); });
-  tb->addSeparator();
-  add(toolIcon("union"), "Boolean union", [this] { runBuilder("boolean", {{"op", std::string("union")}}); });
-  add(toolIcon("difference"), "Boolean difference", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
-  add(toolIcon("intersection"), "Boolean intersection", [this] { runBuilder("boolean", {{"op", std::string("intersection")}}); });
-  tb->addSeparator();
-  add(builderIcon("mirror"), "Mirror", [this] { runBuilder("mirror"); });
-  add(builderIcon("polarArray"), "Polar array", [this] { runBuilder("polarArray"); });
-  add(builderIcon("linearArray"), "Linear array", [this] { runBuilder("linearArray"); });
-  add(builderIcon("twist"), "Twist", [this] { runBuilder("twist"); });
-  add(builderIcon("taper"), "Taper", [this] { runBuilder("taper"); });
-  tb->addSeparator();
-  add(toolIcon("library"), "Gem library (⌘G)", [this] { libDock_->setVisible(!libDock_->isVisible()); });
-  add(toolIcon("place"), "Place gems on metal (click)", [this] { runBuilder("gemsOnSurface", library_->params()); });
+  for (const char* id : {"select", "|", "drawnCurve", "polyline", "line", "circle", "arc", "ellipse", "rectangle", "polygon", "offsetCurve", "|", "ringFromCurve", "extrude", "revolve",
+                         "loft", "pipe", "sweep1", "|", "sphere", "box", "cylinder", "torus", "text", "|", "union", "difference", "intersection", "|", "mirror", "polarArray", "bend", "|",
+                         "library", "gemsOnSurface", "|", "measure", "thickness"}) {
+    if (std::string(id) == "|") { tb->addSeparator(); continue; }
+    if (std::string(id) == "select") { tb->addAction(commandIcon("select"), "Select (Esc)", this, [this] { cancelCommand(); })->setToolTip("Select (Esc)"); continue; }
+    for (auto& c : cmds_)
+      if (c.id == id) { tb->addAction(c.icon, c.label, this, [this, cid = c.id] { runCommand(cid); })->setToolTip(QString("<b>%1</b><br>%2").arg(c.label, c.tip)); break; }
+  }
 }
 
 void MainWindow::buildMenus() {
-  auto* file = menuBar()->addMenu("&File");
-  file->addAction("New", QKeySequence::New, this, [this] { if (confirmDiscard()) doc_->newDesign(); });
-  file->addAction("New Window", QKeySequence("Ctrl+Shift+N"), this, [] { MainWindow::newWindow(); });
-  auto* tpl = file->addMenu("New from template");
-  for (auto& t : templates()) {
-    auto* a = tpl->addAction(qs(t.label), this, [this, k = t.key] {
-      MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
-      w->doc_->newFromTemplate(k);
-    });
-    a->setToolTip(qs(t.description));
+  // menuBar() would replace the ribbon (QMainWindow has one menu widget). On the Mac a QMenuBar owned by the
+  // window becomes that window's native menu bar; elsewhere it sits above the ribbon.
+  auto* mb = new QMenuBar(this);
+#ifndef Q_OS_MACOS
+  ribbon_->layout()->setMenuBar(mb);
+#endif
+  QMap<QString, QMenu*> menus;
+  for (const char* m : {"File", "Edit", "Gems", "Settings", "Pavé", "Ring", "Curves", "Solids", "Transform", "Findings", "Cutters", "Analyze", "View"}) menus[m] = mb->addMenu(m);
+  for (auto& c : cmds_) {
+    QString tab = c.tab;
+    if (c.id == "undo" || c.id == "redo" || c.id == "duplicate") tab = "Edit";
+    auto* a = menus[tab]->addAction(c.icon, c.label, this, [this, id = c.id] { runCommand(id); });
+    if (c.id == "new") a->setShortcut(QKeySequence::New);
+    if (c.id == "open") a->setShortcut(QKeySequence::Open);
+    if (c.id == "save") a->setShortcut(QKeySequence::Save);
+    if (c.id == "saveas") a->setShortcut(QKeySequence::SaveAs);
+    if (c.id == "undo") a->setShortcut(QKeySequence::Undo);
+    if (c.id == "redo") a->setShortcut(QKeySequence::Redo);
+    if (c.id == "duplicate") a->setShortcut(QKeySequence("Ctrl+D"));
+    if (c.id == "newwindow") a->setShortcut(QKeySequence("Ctrl+Shift+N"));
+    if (c.id == "exportstl") a->setShortcut(QKeySequence("Ctrl+E"));
+    if (c.id == "v_frame") a->setShortcut(QKeySequence(Qt::Key_F));
+    if (c.id == "library") a->setShortcut(QKeySequence("Ctrl+G"));
   }
-  file->addAction("Open…", QKeySequence::Open, this, [this] { openFile(); });
-  file->addAction("Save", QKeySequence::Save, this, [this] { saveFile(false); });
-  file->addAction("Save As…", QKeySequence::SaveAs, this, [this] { saveFile(true); });
-  file->addSeparator();
-  file->addAction("Export STL for printing (metal)…", QKeySequence("Ctrl+E"), this, [this] { exportStl(false); });
-  file->addAction("Export STL with stones…", this, [this] { exportStl(true); });
-  file->addAction("Save viewport image…", this, [this] { saveImage(); });
-  auto* edit = menuBar()->addMenu("&Edit");
-  edit->addAction("Undo", QKeySequence::Undo, doc_, &Document::undo);
-  edit->addAction("Redo", QKeySequence::Redo, doc_, &Document::redo);
-  edit->addSeparator();
-  edit->addAction("Duplicate", QKeySequence("Ctrl+D"), this, [this] { if (!doc_->selected().isEmpty()) doc_->duplicateNode(doc_->selected()); });
-  edit->addAction("Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); });
-  edit->addAction("Reset move/rotate/scale", this, [this] { if (!doc_->selected().isEmpty()) { doc_->setParams(doc_->selected(), {{"_xf", std::string()}, {"_s", 1.0}}); refreshProperties(); } });
-  auto* add = menuBar()->addMenu("&Add");
-  QMap<QString, QMenu*> sub;
-  for (auto& b : builders()) {
-    QString cat = qs(b.category);
-    if (!sub.contains(cat)) sub[cat] = add->addMenu(cat);
-    sub[cat]->addAction(builderIcon(b.type), qs(b.label), this, [this, t = b.type] { runBuilder(t); });
-  }
-  auto* view = menuBar()->addMenu("&View");
-  view->addAction("Top", QKeySequence(Qt::Key_7), this, [this] { view_->viewFrom({0, 0, 1}); });
-  view->addAction("Front", QKeySequence(Qt::Key_1), this, [this] { view_->viewFrom({0, -1, 0}); });
-  view->addAction("Right", QKeySequence(Qt::Key_3), this, [this] { view_->viewFrom({1, 0, 0}); });
-  view->addAction("Frame all", QKeySequence(Qt::Key_F), this, [this] { view_->frameAll(); });
-  view->addSeparator();
-  view->addAction("Gem library", QKeySequence("Ctrl+G"), this, [this] { libDock_->setVisible(!libDock_->isVisible()); });
-  auto* win = menuBar()->addMenu("&Window");
+  menus["Edit"]->addSeparator();
+  menus["Edit"]->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); });
+  menus["Edit"]->addAction(svgIcon("search"), "Find command…", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); });
+  auto* win = mb->addMenu("&Window");
   connect(win, &QMenu::aboutToShow, this, [win] {
     win->clear();
     win->addAction("New Window", QKeySequence("Ctrl+Shift+N"), [] { MainWindow::newWindow(); });
     win->addSeparator();
     for (auto& w : MainWindow::windows()) if (w) win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
   });
-  auto* help = menuBar()->addMenu("&Help");
+  auto* help = mb->addMenu("&Help");
   help->addAction("About Facet", this, [this] {
-    QMessageBox::about(this, "Facet", "<b>Facet</b> 0.4<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0). UI: Qt (LGPL-3.0).");
+    QMessageBox::about(this, "Facet", "<b>Facet</b> 0.5<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
   });
 }
 
-void MainWindow::buildRibbon() {
-  auto* ribbon = new QToolBar("Ribbon", this);
-  ribbon->setObjectName("ribbon");
-  ribbon->setMovable(false);
-  ribbon->setFloatable(false);
-  auto* box = new QWidget;
-  auto* v = new QVBoxLayout(box);
-  v->setContentsMargins(6, 2, 6, 2);
-  v->setSpacing(2);
-  auto* top = new QHBoxLayout;
-  ribbonTabs_ = new QTabBar;
-  ribbonTabs_->setObjectName("ribbonTabs");
-  ribbonTabs_->setDrawBase(false);
-  for (auto& b : builders()) if (!categories_.contains(qs(b.category))) categories_ << qs(b.category);
-  for (auto& c : categories_) ribbonTabs_->addTab(c.toUpper());
-  top->addWidget(ribbonTabs_);
-  top->addStretch();
-  auto* tplBtn = new QToolButton;
-  tplBtn->setText("Templates ▾");
-  tplBtn->setObjectName("tplBtn");
-  tplBtn->setPopupMode(QToolButton::InstantPopup);
-  auto* tplMenu = new QMenu(tplBtn);
-  for (auto& t : templates())
-    tplMenu->addAction(qs(t.label + "  —  " + t.description), this, [this, k = t.key] {
-      MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
-      w->doc_->newFromTemplate(k);
-    });
-  tplBtn->setMenu(tplMenu);
-  top->addWidget(tplBtn);
-  ribbonBar_ = new QToolBar;
-  ribbonBar_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-  ribbonBar_->setIconSize(QSize(30, 30));
-  v->addLayout(top);
-  v->addWidget(ribbonBar_);
-  ribbon->addWidget(box);
-  addToolBar(Qt::TopToolBarArea, ribbon);
-  connect(ribbonTabs_, &QTabBar::currentChanged, this, &MainWindow::showCategory);
-  showCategory(0);
+// ---------------------------------------------------------------- analysis, reports, exchange
+
+void MainWindow::clashCheck() {
+  const Result& r = doc_->result();
+  std::vector<manifold::Manifold> metal;
+  for (auto& p : r.parts) if (p.role == Part::Metal) metal.push_back(toManifold(p.mesh));
+  manifold::Manifold M = metal.empty() ? manifold::Manifold() : manifold::Manifold::BatchBoolean(metal, manifold::OpType::Add);
+  QStringList lines;
+  int stones = 0, metalHits = 0, gemHits = 0;
+  struct G { QString node; manifold::Manifold m; V3 o; };
+  std::vector<G> gs;
+  for (auto& p : r.parts)
+    if (p.role == Part::Gem)
+      for (auto& f : p.frames) { gs.push_back({qs(p.nodeId), toManifold(transform(p.mesh, f)), f.o}); stones++; }
+  auto nameOf = [this](const QString& id) { Node* n = doc_->node(id); return n ? qs(n->name) : id; };
+  for (auto& g : gs) {
+    double v = (g.m ^ M).Volume();
+    if (v > 0.01) { metalHits++; lines << QString("Stone in <b>%1</b> at (%2, %3, %4) cuts into metal by %5 mm³").arg(nameOf(g.node)).arg(g.o.x, 0, 'f', 2).arg(g.o.y, 0, 'f', 2).arg(g.o.z, 0, 'f', 2).arg(v, 0, 'f', 3); }
+  }
+  for (size_t i = 0; i < gs.size(); i++)
+    for (size_t j = i + 1; j < gs.size(); j++)
+      if (len(gs[i].o - gs[j].o) < 30 && (gs[i].m ^ gs[j].m).Volume() > 0.001) {
+        gemHits++;
+        if (gemHits <= 30) lines << QString("Stones in <b>%1</b> and <b>%2</b> overlap near (%3, %4)").arg(nameOf(gs[i].node), nameOf(gs[j].node)).arg(gs[i].o.x, 0, 'f', 2).arg(gs[i].o.y, 0, 'f', 2);
+      }
+  QString head = QString("Checked %1 stones against all metal and each other.<br><br>").arg(stones);
+  QMessageBox box(this);
+  box.setWindowTitle("Clash check");
+  box.setIcon(metalHits || gemHits ? QMessageBox::Warning : QMessageBox::Information);
+  box.setText(head + (lines.isEmpty() ? "<b>No clashes.</b> Every stone sits clear of the metal and of the other stones." : lines.join("<br>")));
+  box.exec();
 }
 
-void MainWindow::showCategory(int i) {
-  ribbonBar_->clear();
-  const QString cat = categories_.value(i);
-  if (cat == "Gems") ribbonBar_->addAction(toolIcon("library"), "Gem Library", this, [this] { libDock_->show(); libDock_->raise(); })->setToolTip("Choose cut style + shape visually, set sizes, then create / place / apply");
-  for (auto& b : builders()) {
-    if (qs(b.category) != cat && std::find(b.alsoIn.begin(), b.alsoIn.end(), cat.toStdString()) == b.alsoIn.end()) continue;
-    auto* a = ribbonBar_->addAction(builderIcon(b.type), qs(b.label), this, [this, t = b.type] {
-      std::map<std::string, Value> p;
-      if (t == "gemsOnSurface" || t == "gemsOnCurve" || t == "autoPave" || t == "gem") p = library_->params();  // stones come from the Gem Library
-      if (t == "gem") { doc_->addNodeWith("gem", p, false); return; }
-      runBuilder(t, p);
-    });
-    a->setToolTip(qs(b.label + "\n" + b.prompt));
+void MainWindow::exportGemCsv() {
+  QString f = QFileDialog::getSaveFileName(this, "Gem report", "gem-report.csv", "CSV (*.csv)");
+  if (f.isEmpty()) return;
+  QFile file(f);
+  if (!file.open(QIODevice::WriteOnly)) return;
+  QTextStream out(&file);
+  out << "Object,Stone,Shape,Cut,Length mm,Width mm,Depth mm,Count,Carat each,Carat total\n";
+  for (int r = 0; r < gemTable_->rowCount(); r++) {
+    QStringList cells;
+    for (int c = 0; c < gemTable_->columnCount(); c++) cells << "\"" + (gemTable_->item(r, c) ? gemTable_->item(r, c)->text() : QString()) + "\"";
+    out << cells.join(',') << "\n";
   }
+}
+
+void MainWindow::exportObj() {
+  QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
+  QString f = QFileDialog::getSaveFileName(this, "Export OBJ", base + ".obj", "Wavefront OBJ (*.obj)");
+  if (f.isEmpty()) return;
+  QFile file(f);
+  if (!file.open(QIODevice::WriteOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
+  QTextStream out(&file);
+  out << "# Facet export (millimetres). Object names carry the material for KeyShot / Blender.\n";
+  size_t base0 = 1;
+  int idx = 0;
+  for (auto& p : doc_->result().parts) {
+    if (p.role != Part::Metal && p.role != Part::Gem) continue;
+    QString mat = p.role == Part::Metal ? "Metal_" + qs(metal(p.material).label).replace(' ', '_') : "Gem_" + qs(stone(p.material).label).replace(' ', '_');
+    for (auto& fr : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}}) {
+      Mesh m = p.role == Part::Gem ? transform(p.mesh, fr) : p.mesh;
+      out << "o " << mat << "_" << (++idx) << "\nusemtl " << mat << "\n";
+      for (size_t i = 0; i < m.pos.size(); i += 3) out << "v " << m.pos[i] << ' ' << m.pos[i + 1] << ' ' << m.pos[i + 2] << "\n";
+      for (size_t t = 0; t < m.tri.size(); t += 3) out << "f " << m.tri[t] + base0 << ' ' << m.tri[t + 1] + base0 << ' ' << m.tri[t + 2] + base0 << "\n";
+      base0 += m.pos.size() / 3;
+    }
+  }
+  statusBar()->showMessage("Exported " + f, 5000);
+}
+
+void MainWindow::importMesh() {
+  QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj)");
+  if (f.isEmpty()) return;
+  QFile file(f);
+  if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
+  QByteArray data = file.readAll();
+  std::vector<float> pos;
+  std::vector<uint32_t> tri;
+  std::map<std::tuple<float, float, float>, uint32_t> index;
+  auto vert = [&](float x, float y, float z) {
+    auto key = std::make_tuple(x, y, z);
+    auto it = index.find(key);
+    if (it != index.end()) return it->second;
+    uint32_t i = uint32_t(pos.size() / 3);
+    pos.insert(pos.end(), {x, y, z});
+    index[key] = i;
+    return i;
+  };
+  if (f.endsWith(".obj", Qt::CaseInsensitive)) {
+    std::vector<uint32_t> map;
+    for (auto& line : data.split('\n')) {
+      auto parts = line.simplified().split(' ');
+      if (parts.size() >= 4 && parts[0] == "v") map.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()));
+      else if (parts.size() >= 4 && parts[0] == "f") {
+        std::vector<uint32_t> poly;
+        for (int k = 1; k < parts.size(); k++) { int vi = parts[k].split('/')[0].toInt(); if (vi < 0) vi = int(map.size()) + vi + 1; if (vi >= 1 && vi <= int(map.size())) poly.push_back(map[vi - 1]); }
+        for (size_t k = 1; k + 1 < poly.size(); k++) tri.insert(tri.end(), {poly[0], poly[k], poly[k + 1]});
+      }
+    }
+  } else if (data.size() > 84 && !data.startsWith("solid") ) {  // binary STL
+    uint32_t n;
+    memcpy(&n, data.constData() + 80, 4);
+    for (uint32_t t = 0; t < n && 84 + (t + 1) * 50 <= uint32_t(data.size()); t++) {
+      const float* v = reinterpret_cast<const float*>(data.constData() + 84 + t * 50 + 12);
+      tri.insert(tri.end(), {vert(v[0], v[1], v[2]), vert(v[3], v[4], v[5]), vert(v[6], v[7], v[8])});
+    }
+  } else {  // ASCII STL
+    std::vector<uint32_t> cur;
+    for (auto& line : data.split('\n')) {
+      auto parts = line.simplified().split(' ');
+      if (parts.size() == 4 && parts[0] == "vertex") { cur.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())); if (cur.size() == 3) { tri.insert(tri.end(), cur.begin(), cur.end()); cur.clear(); } }
+    }
+  }
+  if (tri.empty()) { QMessageBox::warning(this, "Facet", "No triangles found in " + f); return; }
+  std::string ps, ts;
+  ps.reserve(pos.size() * 10);
+  for (float v : pos) ps += std::to_string(v) + ' ';
+  for (uint32_t v : tri) ts += std::to_string(v) + ' ';
+  QString id = doc_->addNodeWith("importedMesh", {{"source", QFileInfo(f).fileName().toStdString()}, {"data", ps + "|" + ts}}, false);
+  doc_->renameNode(id, QFileInfo(f).completeBaseName());
+}
+
+void MainWindow::techReport() {
+  QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
+  QString f = QFileDialog::getSaveFileName(this, "Tech report", base + "-tech-report.pdf", "PDF (*.pdf)");
+  if (f.isEmpty()) return;
+  const Result& r = doc_->result();
+  QPdfWriter pdf(f);
+  pdf.setPageSize(QPageSize(QPageSize::A4));
+  pdf.setResolution(150);
+  pdf.setTitle(base + " tech report");
+  QPainter p(&pdf);
+  const int W = pdf.width();
+  int y = 0;
+  auto text = [&](const QString& s, int size, bool bold = false, QColor c = Qt::black) {
+    QFont fnt("Helvetica", size, bold ? QFont::Bold : QFont::Normal);
+    p.setFont(fnt);
+    p.setPen(c);
+    QRect br = p.boundingRect(QRect(0, y, W, 2000), Qt::TextWordWrap, s);
+    p.drawText(QRect(0, y, W, br.height()), Qt::TextWordWrap, s);
+    y += br.height() + 6;
+  };
+  text(base, 20, true);
+  text(QString("Facet tech report · %1").arg(QDateTime::currentDateTime().toString("d MMM yyyy, HH:mm")), 9, false, QColor(110, 110, 110));
+  y += 10;
+  // the four views
+  int vw = (W - 20) / 2, vh = vw * 3 / 4;
+  for (int i = 0; i < 4 && i < int(views_.size()); i++) {
+    QImage img = views_[i]->grabFramebuffer();
+    QRect rect((i % 2) * (vw + 20), y + (i / 2) * (vh + 30), vw, vh);
+    if (!img.isNull()) p.drawImage(rect, img.scaled(rect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    p.setPen(QColor(60, 60, 60));
+    p.setFont(QFont("Helvetica", 8));
+    static const char* nm[4] = {"Top", "Perspective", "Front", "Right"};
+    p.drawText(rect.adjusted(6, rect.height() + 2, 0, 24), nm[i]);
+  }
+  y += 2 * (vh + 30) + 10;
+  text("Metal", 13, true);
+  for (auto& [k, g] : r.stats.gramsByMetal) text(QString("%1: %2 g (%3 dwt)").arg(qs(metal(k).label)).arg(g, 0, 'f', 3).arg(g / GRAMS_PER_DWT, 0, 'f', 2), 10);
+  text(QString("Volume %1 mm³ · same design in 14K yellow %2 g · Platinum %3 g · Silver %4 g").arg(r.stats.metalVolume, 0, 'f', 1).arg(r.stats.metalVolume / 1000 * metal("au14y").density, 0, 'f', 2)
+           .arg(r.stats.metalVolume / 1000 * metal("pt950").density, 0, 'f', 2).arg(r.stats.metalVolume / 1000 * metal("ag925").density, 0, 'f', 2), 10);
+  y += 6;
+  text("Stones", 13, true);
+  for (int row = 0; row < gemTable_->rowCount(); row++) {
+    QStringList cells;
+    for (int c = 0; c < gemTable_->columnCount(); c++) cells << (gemTable_->item(row, c) ? gemTable_->item(row, c)->text() : "");
+    text(cells.join("  ·  "), 9);
+  }
+  text(QString("Total %1 stones, %2 ct").arg(r.stats.stones).arg(r.stats.carats, 0, 'f', 3), 10, true);
+  for (auto& n : doc_->nodes())
+    if (n.type == "ringRail") {
+      const SizeSystem& s = sizeSystem(n.str("region"));
+      double c = s.toCirc(n.num("size"));
+      text(QString("Ring size: %1 %2 · inner Ø %3 mm · circumference %4 mm").arg(qs(s.label)).arg(s.fmt ? qs(s.fmt(n.num("size"))) : QString::number(n.num("size"))).arg(c / PI, 0, 'f', 2).arg(c, 0, 'f', 2), 10);
+    }
+  text(r.stats.watertight ? "Printable: one watertight solid." : "WARNING: metal is not a single watertight solid.", 10, true, r.stats.watertight ? QColor(30, 120, 60) : QColor(180, 40, 30));
+  p.end();
+  statusBar()->showMessage("Tech report saved: " + f, 6000);
 }
 
 void MainWindow::refreshHistory() {
@@ -777,7 +1147,6 @@ void MainWindow::refreshProperties() {
           std::string v = c->currentData().toString().toStdString();
           Node* nn = doc_->node(id);
           if (!nn) return;
-          if (type == "ringRail" && key == "region") doc_->setParam(id, "size", convertSize(nn->num("size"), nn->str("region"), v), true);
           if (key == "cut" && v == "cabochon") doc_->setParam(id, "depth", 45.0, true);
           if (key == "cut" && v == "rose") doc_->setParam(id, "depth", 35.0, true);
           if (key == "cut" && v == "diamond") doc_->setParam(id, "depth", gemShape(nn->str("shape")).depth, true);
@@ -940,22 +1309,61 @@ void MainWindow::refreshInfo() {
 
 void MainWindow::refreshProduction() {
   const Result& r = doc_->result();
-  QString h = "<style>td{padding:2px 8px} th{text-align:left;padding:6px 8px 2px;color:#9a9a9a;font-weight:600} .r{text-align:right}</style><table width='100%'>";
-  h += QString("<tr><th colspan=3>Metal (one solid, %1)</th></tr>").arg(r.stats.watertight ? "watertight ✓" : "<span style='color:#e05a4a'>NOT watertight</span>");
-  for (auto& [k, g] : r.stats.gramsByMetal) h += QString("<tr><td>%1</td><td class=r>%2 g</td><td class=r>%3 dwt</td></tr>").arg(qs(metal(k).label)).arg(g, 0, 'f', 3).arg(g / GRAMS_PER_DWT, 0, 'f', 2);
-  h += QString("<tr><td>Volume</td><td class=r>%1 mm³</td><td></td></tr>").arg(r.stats.metalVolume, 0, 'f', 1);
-  h += "<tr><th colspan=3>Same design in every alloy</th></tr>";
-  for (auto& [k, m] : metals()) h += QString("<tr><td>%1</td><td class=r>%2 g</td><td class=r>%3 dwt</td></tr>").arg(qs(m.label)).arg(r.stats.metalVolume / 1000 * m.density, 0, 'f', 3).arg(r.stats.metalVolume / 1000 * m.density / GRAMS_PER_DWT, 0, 'f', 2);
-  h += "<tr><th colspan=3>Stones (gem report)</th></tr>";
+  auto cell = [](QString t, bool bold = false, Qt::Alignment al = Qt::AlignLeft | Qt::AlignVCenter) {
+    auto* it = new QTableWidgetItem(t);
+    if (bold) { QFont f = it->font(); f.setBold(true); it->setFont(f); }
+    it->setTextAlignment(al);
+    return it;
+  };
+  const auto right = Qt::AlignRight | Qt::AlignVCenter;
+  // metal weights: what's in the design (bold), then the same volume in every alloy
+  metalTable_->clear();
+  metalTable_->setColumnCount(2);
+  metalTable_->setHorizontalHeaderLabels({"Alloy", dwt_ ? "Weight (dwt)" : "Weight (g)"});
+  std::vector<std::pair<QString, double>> rows;
+  for (auto& [k, g] : r.stats.gramsByMetal) rows.push_back({qs(metal(k).label) + "  (in design)", g});
+  rows.push_back({"Volume  " + QString::number(r.stats.metalVolume, 'f', 1) + " mm³", -1});
+  for (auto& [k, m] : metals()) rows.push_back({qs(m.label), r.stats.metalVolume / 1000 * m.density});
+  metalTable_->setRowCount(int(rows.size()));
+  for (int i = 0; i < int(rows.size()); i++) {
+    bool used = rows[i].first.contains("in design");
+    metalTable_->setItem(i, 0, cell(rows[i].first, used));
+    metalTable_->setItem(i, 1, cell(rows[i].second < 0 ? QString() : QString::number(dwt_ ? rows[i].second / GRAMS_PER_DWT : rows[i].second, 'f', 3), used, right));
+  }
+  metalTable_->resizeColumnToContents(0);
+  // gem report: one row per stone kind per object
+  gemTable_->clear();
+  gemTable_->setColumnCount(10);
+  gemTable_->setHorizontalHeaderLabels({"Object", "Stone", "Shape", "Cut", "L mm", "W mm", "D mm", "Qty", "ct each", "ct total"});
+  int row = 0;
+  gemTable_->setRowCount(0);
   for (auto& p : r.parts) {
     if (p.role != Part::Gem) continue;
-    QString name;
-    for (auto& nn : doc_->nodes()) if (nn.id == p.nodeId) name = qs(nn.name);
-    h += QString("<tr><td>%1 — %2 ×%3</td><td class=r>%4 ct</td><td></td></tr>").arg(name.toHtmlEscaped(), qs(stone(p.material).label)).arg(p.count).arg(p.weight, 0, 'f', 3);
+    QString name, shape, cut;
+    for (auto& nn : doc_->nodes())
+      if (nn.id == p.nodeId) {
+        name = qs(nn.name);
+        shape = qs(gemShape(nn.str("shape").empty() ? "round" : nn.str("shape")).label);
+        cut = qs(cutStyle(resolveCut(nn.str("cut"), nn.str("shape").empty() ? "round" : nn.str("shape"))).label);
+        if (nn.type == "customGem") shape = "Custom";
+        if (nn.type == "halo") { shape = "Round"; cut = "Brilliant (57)"; }
+      }
+    double L = 0, Wd = 0, z0 = 1e9, z1 = -1e9;
+    for (size_t i = 0; i < p.mesh.pos.size(); i += 3) {
+      L = std::max(L, 2.0 * std::fabs(double(p.mesh.pos[i + 1]))); Wd = std::max(Wd, 2.0 * std::fabs(double(p.mesh.pos[i])));
+      z0 = std::min(z0, double(p.mesh.pos[i + 2])); z1 = std::max(z1, double(p.mesh.pos[i + 2]));
+    }
+    gemTable_->insertRow(row);
+    QStringList c{name, qs(stone(p.material).label), shape, cut, QString::number(L, 'f', 2), QString::number(Wd, 'f', 2), QString::number(z1 - z0, 'f', 2), QString::number(p.count),
+                  QString::number(p.weight / std::max(1, p.count), 'f', 3), QString::number(p.weight, 'f', 3)};
+    for (int k = 0; k < 10; k++) gemTable_->setItem(row, k, cell(c[k], false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
+    row++;
   }
-  h += QString("<tr><td><b>Total</b></td><td class=r><b>%1 ct</b></td><td></td></tr>").arg(r.stats.carats, 0, 'f', 3);
-  for (auto& e : r.stats.errors) h += QString("<tr><td colspan=3 style='color:#e0a83a'>⚠ %1</td></tr>").arg(qs(e).toHtmlEscaped());
-  production_->setHtml(h + "</table>");
+  gemTable_->insertRow(row);
+  gemTable_->setItem(row, 0, cell("Total", true));
+  gemTable_->setItem(row, 7, cell(QString::number(r.stats.stones), true, right));
+  gemTable_->setItem(row, 9, cell(QString::number(r.stats.carats, 'f', 3), true, right));
+  gemTable_->resizeColumnsToContents();
 }
 
 void MainWindow::refreshStatus() {
@@ -1018,6 +1426,13 @@ void MainWindow::closeEvent(QCloseEvent* e) {
   windows().removeAll(this);
   e->accept();
 }
+bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+  if (e->type() == QEvent::MouseButtonDblClick)
+    for (int i = 0; i < int(panes_.size()); i++)
+      if (o->parent() == panes_[i]) { maximizeView(maximized_ == i ? -1 : i); return true; }
+  return QMainWindow::eventFilter(o, e);
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape) { cancelCommand(); doc_->select({}); return; }
   if (e->key() == Qt::Key_F5) { props_->setFocus(); return; }

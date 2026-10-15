@@ -87,6 +87,15 @@ std::shared_ptr<const Output> Ctx::eval(const Node& n) {
     Frame xf = nodeXform(n, sc, ident);
     if (!ident && o.error.empty()) o = bu::transformOutput(o, xf, sc, false);  // gumball move/rotate/scale
   } catch (const std::exception& e) { o = Output{}; o.error = e.what(); }
+  if (o.error.empty() && ((o.kind == Kind::Solid && o.solid.pos.empty()) || (o.kind == Kind::Gems && o.gems.empty()))) {
+    static const std::map<std::string, std::string> why = {
+        {"boolean", "nothing is left: the solids don't overlap"},
+        {"revolve", "the profile has no area around this axis: draw it in the Front or Right view, beside the axis"},
+        {"scoop", "the piece is too thin to hollow"},
+        {"cylinder", "the hole is as wide as the cylinder"}};
+    auto it = why.find(n.type);
+    o.error = it != why.end() ? it->second : (o.kind == Kind::Gems ? "no stones fit: check the sizes and the input" : "nothing was made: check the inputs");
+  }
   auto sp = std::make_shared<const Output>(std::move(o));
   entry = {h, sp};
   return outs[n.id] = sp;
@@ -105,7 +114,10 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   for (auto it = cache_.begin(); it != cache_.end();) it = byId.count(it->first) ? std::next(it) : cache_.erase(it);
 
   Result r;
-  for (auto& n : nodes) r.kinds[n.id] = outs[n.id]->kind;
+  for (auto& n : nodes) {
+    r.kinds[n.id] = outs[n.id]->kind;
+    if (outs[n.id]->kind == Kind::Curve && outs[n.id]->curve && !outs[n.id]->curve->closed) r.openCurves.insert(n.id);
+  }
   // auto-hide: inputs consumed by booleans / transforms (Matrix "Auto-Hide")
   std::set<std::string> hidden;
   for (auto& n : nodes) {

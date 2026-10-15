@@ -57,6 +57,7 @@ struct ParamDef {
   std::string unit;
   std::vector<std::pair<std::string, std::string>> options;  // Enum
   Kind accepts = Kind::None;                                 // Ref / RefList (None = any curve / solid / gems)
+  bool closed = false;                                       // Ref to a curve: only closed curves can be picked
   std::string tip;
   std::string showIf;  // "key=value": only shown when another param matches
 };
@@ -96,6 +97,7 @@ struct Result {
   Stats stats;
   Mesh metalUnion;  // what goes to the printer
   std::map<std::string, Kind> kinds;  // actual output kind per node (transforms take their input's kind)
+  std::set<std::string> openCurves;   // curve nodes whose curve is open (closed-only inputs reject them)
 };
 
 class Graph {

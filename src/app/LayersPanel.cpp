@@ -40,6 +40,8 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
   auto* add = new QPushButton("New");
   auto* del = new QPushButton("Delete");
   auto* assign = new QPushButton("Move selected here");
+  del->setToolTip("Delete the highlighted layer: its objects go back to their default layer");
+  assign->setToolTip("Put the selected object on the highlighted layer");
   row->addWidget(add);
   row->addWidget(del);
   row->addWidget(assign, 1);
@@ -78,9 +80,13 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
 
 void LayersPanel::refresh() {
   QSignalBlocker b(tree_);
+  // keep a row highlighted (the current layer by default) so Delete / Move always have a target
+  const QString keep = tree_->currentItem() ? tree_->currentItem()->data(0, Qt::UserRole).toString() : doc_->currentLayer();
   tree_->clear();
+  QTreeWidgetItem* highlight = nullptr;
   for (auto& l : doc_->layers()) {
     auto* it = new QTreeWidgetItem(tree_);
+    if (l.id == keep) highlight = it;
     it->setIcon(0, swatch(l.color));
     it->setText(0, l.name);
     it->setData(0, Qt::UserRole, l.id);
@@ -93,4 +99,5 @@ void LayersPanel::refresh() {
     it->setToolTip(3, "Current layer: new objects go here");
     for (int c = 1; c < 4; c++) it->setTextAlignment(c, Qt::AlignCenter);
   }
+  tree_->setCurrentItem(highlight ? highlight : tree_->topLevelItem(0));
 }

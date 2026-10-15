@@ -14,7 +14,9 @@ class Viewport : public QRhiWidget {
   Q_OBJECT
  public:
   enum class Shading { Material, Studio, Clay };
-  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems };
+  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness };
+  enum class ViewKind { Top, Front, Right, Perspective };
+  enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { shading_ = s; update(); }
   void frameAll();
@@ -30,8 +32,14 @@ class Viewport : public QRhiWidget {
   void setGumball(bool on) { gumball_ = on; update(); }
   bool gumball() const { return gumball_; }
   void setPlaceRadius(double r) { placeR_ = r; }
+  void setViewKind(ViewKind k);
+  ViewKind viewKind() const { return kind_; }
+  void setOrtho(bool on) { ortho_ = on; }
+  void setOsnap(int mask) { osnap_ = mask; update(); }
   /** For automated UI tests: screen position of a world point, and whether the GPU shows the latest result. */
   QPointF screenOf(const facet::V3& p) const { return project(p); }
+  /** Camera / tool / display state, for the UI audit's "did this button do anything" check. */
+  QString stateKey() const { return QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(int(kind_)).arg(yaw_).arg(pitch_).arg(dist_).arg(int(tool_)).arg(int(shading_)).arg(target_.x() + 3 * target_.y() + 7 * target_.z()).arg(gumball_).arg(ortho_) + QString(" snap%1 os%2").arg(snap_).arg(osnap_); }
   bool synced() const { return !dirty_ && shown_ == doc_->resultPtr(); }
   float gizmoLength() const { return dist_ * 0.1f; }
 
@@ -41,7 +49,9 @@ class Viewport : public QRhiWidget {
   void surfacePoint(const facet::V3& p, const facet::V3& n);                     // PlaceGems click on metal
   void finishTool();
   void cancelTool();
-  void cursorMoved(const facet::V3& p, const QString& plane);
+  void cursorMoved(const facet::V3& p, const QString& plane, const QString& snap);
+  void activated(Viewport* v);
+  void measured(const QString& text);
   void xformEdited(const QString& nodeId, const std::string& xf, double scale, bool live);
 
  protected:
@@ -80,6 +90,19 @@ class Viewport : public QRhiWidget {
   Handle handleAt(QPointF p) const;
   void buildOverlay(std::vector<float>& v);
   void finishDrawing();
+  bool snapPoint(QPointF mouse, facet::V3& out, QString& label);
+  void rebuildSnaps();
+  struct SnapPt { facet::V3 p; int kind; };
+  std::vector<SnapPt> snaps_;
+  std::vector<std::pair<facet::V3, facet::V3>> snapSegs_;
+  const facet::Result* snapFor_ = nullptr;
+  QString snapLabel_;
+  facet::V3 measureA_{}, measureB_{};
+  bool hasMeasure_ = false;
+  bool snapped_ = false;
+  ViewKind kind_ = ViewKind::Perspective;
+  bool parallel_ = false, ortho_ = false;
+  int osnap_ = End | Mid | Cen | Quad | GemPt;
 
   Document* doc_;
   QRhi* rhi_ = nullptr;

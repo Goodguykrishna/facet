@@ -175,7 +175,8 @@ QIcon commandIcon(const std::string& k) {
       {"image", "camera"}, {"layers", "stack-2"}, {"library", "diamonds"}, {"gem", "diamond"}, {"fourViews", "layout-grid"}, {"oneView", "app-window"},
       {"frame", "focus-centered"}, {"gumball", "arrows-move"}, {"duplicate", "copy"}, {"delete", "trash"}, {"milgrain", "grain"}, {"rope", "ripple"},
       {"objectsOnCurve", "playlist-add"}, {"scoop", "droplet"}, {"material", "palette"}, {"studio", "bulb"}, {"clay", "shape"}, {"templates", "artboard"},
-      {"outsideRail", "circles"}, {"gemOffsetCurve", "circle-dashed"},
+      {"outsideRail", "circles"}, {"gemOffsetCurve", "circle-dashed"}, {"gemsBetweenCurves", "ease-in-out"}, {"prongsOnSurface", "needle"},
+      {"pearlCup", "sphere-plus"}, {"rotate", "rotate"},
   };
   if (auto it = svg.find(k); it != svg.end()) return svgIcon(it->second);
   return builderIcon(k);

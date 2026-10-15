@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "core/data.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -41,6 +42,9 @@ void Document::rebuild() {
 void Document::setParam(const QString& id, const std::string& key, const Value& v, bool live) {
   Node* n = node(id);
   if (!n) return;
+  // switching the size system keeps the same finger: US 7 becomes EU 54.4, not EU 7
+  if (key == "region" && n->p.count("size") && std::holds_alternative<std::string>(v) && n->str("region") != std::get<std::string>(v))
+    n->p["size"] = facet::convertSize(n->num("size"), n->str("region"), std::get<std::string>(v));
   n->p[key] = v;
   dirty_ = true;
   emit paramsChanged();

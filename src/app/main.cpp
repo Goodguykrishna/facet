@@ -1,4 +1,16 @@
 #include <QApplication>
+#include <QDir>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QAbstractButton>
+#include <QMenu>
+#include <QPushButton>
+#include <QToolButton>
+#include <set>
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -10,63 +22,118 @@
 #include <QTimer>
 
 #include "Document.h"
+#include "GemLibrary.h"
 #include "MainWindow.h"
+#include "Ribbon.h"
 #include "Viewport.h"
 #include "core/builder_util.h"
 #include "core/graph.h"
 
-// Blender-like dark theme.
+// Graphite theme: one accent (jewellery gold) for primary actions, blue for selection.
 static const char* kStyle = R"(
-QWidget { font-size: 12px; }
-QMainWindow, QDockWidget, QScrollArea, QScrollArea > QWidget > QWidget { background: #2b2b2b; color: #e2e2e2; }
-QDockWidget::title { background: #3a3a3a; padding: 5px 8px; font-weight: 600; }
-QMenuBar { background: #3a3a3a; }
-QMenuBar::item:selected { background: #4a4a4a; }
-QMenu { background: #252525; border: 1px solid #111; padding: 4px; }
-QMenu::item { padding: 5px 22px; border-radius: 4px; }
-QMenu::item:selected { background: #4772b3; }
-QToolBar#ribbon { background: #303030; border: 0; border-bottom: 1px solid #161616; spacing: 0; }
+QWidget { font-size: 12px; color: #dcdcdf; }
+QMainWindow, QDockWidget, QScrollArea, QScrollArea > QWidget > QWidget { background: #26262a; }
+QMainWindow::separator { background: #18181b; width: 3px; height: 3px; }
+QMainWindow::separator:hover { background: #4772b3; }
+QDockWidget { titlebar-close-icon: none; }
+QDockWidget::title { background: #202024; padding: 6px 10px; font-size: 11px; font-weight: 600; color: #a9a9b0; border-bottom: 1px solid #18181b; }
+QMenuBar { background: #1d1d20; }
+QMenuBar::item:selected { background: #34343a; }
+QMenu { background: #232327; border: 1px solid #111; padding: 4px; }
+QMenu::item { padding: 5px 24px 5px 10px; border-radius: 4px; }
+QMenu::item:selected { background: #4772b3; color: #fff; }
+QMenu::separator { height: 1px; background: #38383e; margin: 4px 6px; }
+QToolTip { background: #1b1b1e; color: #e8e8ea; border: 1px solid #3a3a40; padding: 6px; border-radius: 4px; }
+
+/* ribbon */
+QWidget#ribbon { background: #1d1d20; }
+QWidget#ribbonTop { background: #1d1d20; }
+QLabel#logo { color: #d4b35a; font-size: 14px; padding: 0 4px; }
+QToolButton#quickBtn { padding: 4px; border-radius: 4px; min-width: 0; }
+QToolButton#quickBtn:hover { background: #34343a; }
+QTabBar#ribbonTabs::tab { background: transparent; color: #9b9ba3; padding: 6px 13px 5px 13px; margin-top: 3px; border: 0; font-size: 11px; font-weight: 600; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar#ribbonTabs::tab:hover { color: #e8e8ea; }
+QTabBar#ribbonTabs::tab:selected { color: #fff; background: #2c2c31; border-bottom: 2px solid #d4b35a; }
+QLineEdit#cmdSearch { background: #2a2a2f; border: 1px solid #36363c; border-radius: 13px; padding: 4px 10px; color: #e8e8ea; margin: 3px 0; }
+QLineEdit#cmdSearch:focus { border-color: #4772b3; }
+QStackedWidget#ribbonPages { background: #2c2c31; border-top: 1px solid #36363c; border-bottom: 1px solid #141416; }
+QFrame#ribbonGroup { border-right: 1px solid #3a3a40; }
+QLabel#groupCaption { color: #85858d; font-size: 10px; padding-bottom: 2px; }
+QToolButton#bigCmd { color: #e4e4e7; font-size: 11px; padding: 3px 4px; border-radius: 5px; min-width: 56px; }
+QToolButton#smallCmd { color: #dcdcdf; font-size: 11px; padding: 2px 6px; border-radius: 4px; text-align: left; }
+QToolButton#bigCmd:hover, QToolButton#smallCmd:hover { background: #3c3c43; }
+QToolButton#bigCmd:pressed, QToolButton#smallCmd:pressed { background: #4772b3; }
+
+/* left command bar */
 QToolBar { background: transparent; border: 0; spacing: 2px; }
-QToolButton { color: #e2e2e2; padding: 4px 8px; border-radius: 5px; min-width: 64px; }
-QToolButton:hover { background: #4a4a4a; }
-QTabBar#ribbonTabs::tab { background: transparent; color: #a8a8a8; padding: 4px 14px; border: 0; border-bottom: 2px solid transparent; }
-QTabBar#ribbonTabs::tab:selected { color: #fff; border-bottom: 2px solid #4772b3; }
-QTabBar::tab { background: #303030; color: #bbb; padding: 5px 12px; border: 1px solid #1d1d1d; }
-QTabBar::tab:selected { background: #3a3a3a; color: #fff; }
-QWidget#vpHeader { background: #303030; border-bottom: 1px solid #161616; }
-QWidget#seg QPushButton { background: #3d3d3d; color: #cfcfcf; border: 1px solid #1a1a1a; padding: 4px 11px; }
-QWidget#seg QPushButton:hover { background: #4a4a4a; }
-QWidget#seg QPushButton:checked { background: #4772b3; color: #fff; }
-QTreeWidget, QListWidget, QTextBrowser { background: #262626; color: #e2e2e2; border: 0; outline: 0; }
-QTreeWidget::item { padding: 4px 2px; }
-QTreeWidget::item:selected, QListWidget::item:selected { background: #33476b; color: #fff; }
-QComboBox { background: #2f2f2f; color: #e2e2e2; border: 1px solid #1a1a1a; border-radius: 4px; padding: 3px 8px; min-height: 16px; }
-QComboBox QAbstractItemView { background: #252525; selection-background-color: #4772b3; }
+QToolBar#leftTools { background: #222226; border-right: 1px solid #18181b; spacing: 1px; padding: 3px; }
+QToolBar#leftTools QToolButton { padding: 4px; border-radius: 5px; min-width: 0; }
+QToolButton { color: #dcdcdf; padding: 4px 8px; border-radius: 5px; }
+QToolButton:hover { background: #3c3c43; }
+QToolButton:checked { background: #4772b3; color: #fff; }
+
+/* viewports */
+QWidget#viewHost { background: #18181b; }
+QFrame#viewPane { border: 1px solid #18181b; background: #26262a; }
+QFrame#viewPane[active="true"] { border: 1px solid #d4b35a; }
+QWidget#viewHead { background: #222226; }
+QToolButton#viewTitle { color: #c4c4ca; font-size: 11px; font-weight: 600; padding: 3px 8px; min-width: 0; }
+QToolButton#viewTitle::menu-indicator { image: none; width: 0; }
+QToolButton#viewTitle:hover { color: #fff; background: #34343a; }
+QWidget#promptBar { background: #2d2a20; border-bottom: 1px solid #141416; }
+QLabel#prompt { color: #f0d690; padding: 6px 12px; font-size: 13px; }
+QPushButton#promptBtn { background: #3d3826; color: #f0d690; border: 1px solid #5b5236; border-radius: 11px; padding: 3px 12px; }
+QPushButton#promptBtn:hover { background: #4d4630; }
+
+/* panels */
+QTabBar::tab { background: #202024; color: #9b9ba3; padding: 5px 12px; border: 0; border-top: 2px solid transparent; }
+QTabBar::tab:selected { background: #26262a; color: #fff; border-top: 2px solid #4772b3; }
+QTabBar::tab:hover { color: #e8e8ea; }
+QTreeWidget, QListWidget, QTextBrowser, QTableWidget { background: #222226; color: #dcdcdf; border: 0; outline: 0; }
+QTreeWidget::item { padding: 4px 2px; border-radius: 3px; }
+QTreeWidget::item:hover { background: #2e2e33; }
+QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selected { background: #33476b; color: #fff; }
+QTableWidget { gridline-color: #2f2f35; alternate-background-color: #26262b; }
+QHeaderView::section { background: #2a2a2f; color: #a9a9b0; border: 0; border-right: 1px solid #1b1b1e; border-bottom: 1px solid #1b1b1e; padding: 4px 6px; font-size: 11px; font-weight: 600; }
+QTableCornerButton::section { background: #2a2a2f; border: 0; }
+QComboBox { background: #2f2f34; color: #e2e2e5; border: 1px solid #1b1b1e; border-radius: 4px; padding: 3px 8px; min-height: 16px; }
+QComboBox:hover { border-color: #4a4a52; }
+QComboBox QAbstractItemView { background: #232327; selection-background-color: #4772b3; border: 1px solid #111; }
 QCheckBox::indicator { width: 15px; height: 15px; }
-QLabel#propTitle { font-size: 14px; font-weight: 600; color: #fff; padding-top: 2px; }
-QLabel#hint { color: #9a9a9a; }
-QStatusBar { background: #3a3a3a; color: #cfcfcf; }
-QStatusBar QLabel { padding: 0 6px; }
-QListWidget#gemLib { background: #232323; border-radius: 4px; }
-QLabel#section { color: #9a9a9a; font-weight: 600; font-size: 11px; padding-top: 8px; letter-spacing: 0.5px; }
-QLabel#gemTitle { color: #fff; font-size: 13px; padding: 4px 2px; }
-QLabel#prompt { background: #3b3424; color: #ffd98a; padding: 6px 12px; border-bottom: 1px solid #161616; font-size: 13px; }
-QLabel#coords { color: #bdbdbd; padding: 0 10px; }
-QPushButton#bigBtn { background: #c9b458; color: #1d1d1d; font-weight: 700; padding: 8px; border-radius: 6px; font-size: 13px; }
-QPushButton#bigBtn:hover { background: #d8c46a; }
-QPushButton#toggle { background: #3d3d3d; padding: 4px 10px; }
-QPushButton#toggle:checked { background: #4772b3; color: #fff; }
-QToolBar#leftTools { background: #2b2b2b; border-right: 1px solid #161616; spacing: 1px; padding: 2px; }
-QToolBar#leftTools QToolButton { min-width: 0; padding: 4px; }
-QListWidget#gemLib::item { color: #cfcfcf; border-radius: 6px; padding: 2px; }
+QLabel#propTitle { font-size: 15px; font-weight: 600; color: #fff; padding-top: 2px; }
+QLabel#hint { color: #8f8f97; }
+QListWidget#gemLib { background: #1f1f23; border-radius: 6px; }
+QListWidget#gemLib::item { color: #cfcfd3; border-radius: 6px; padding: 2px; }
 QListWidget#gemLib::item:selected { background: #33476b; }
-QToolButton#tplBtn { background: #3d3d3d; border: 1px solid #1a1a1a; padding: 4px 12px; min-width: 0; }
+QLabel#section { color: #8f8f97; font-weight: 600; font-size: 11px; padding-top: 8px; letter-spacing: 0.5px; }
+QLabel#gemTitle { color: #fff; font-size: 13px; padding: 4px 2px; }
+QLineEdit { background: #1f1f23; color: #eee; border: 1px solid #18181b; border-radius: 4px; padding: 3px 6px; }
+QLineEdit:focus { border-color: #4772b3; }
+QPushButton { background: #3a3a40; color: #eee; border: 1px solid #1b1b1e; border-radius: 4px; padding: 4px 10px; }
+QPushButton:hover { background: #46464d; }
+QPushButton#bigBtn { background: #d4b35a; color: #1b1b1e; font-weight: 700; padding: 8px; border-radius: 6px; font-size: 13px; border: 0; }
+QPushButton#bigBtn:hover { background: #e2c46e; }
+QPushButton#toggle { background: #3a3a40; padding: 4px 10px; }
+QPushButton#toggle:checked { background: #4772b3; color: #fff; }
+QToolButton#tplBtn { background: #3a3a40; border: 1px solid #1b1b1e; padding: 4px 12px; min-width: 0; }
 QToolButton#tplBtn::menu-indicator { image: none; }
-QLineEdit { background: #1f1f1f; color: #eee; border: 1px solid #1a1a1a; border-radius: 4px; padding: 3px 6px; }
-QPushButton { background: #545454; color: #eee; border: 1px solid #222; border-radius: 4px; padding: 4px 10px; }
-QScrollBar:vertical { background: #262626; width: 10px; }
-QScrollBar::handle:vertical { background: #4a4a4a; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar:vertical { background: transparent; width: 9px; }
+QScrollBar::handle:vertical { background: #46464d; border-radius: 4px; min-height: 30px; }
+QScrollBar:horizontal { background: transparent; height: 9px; }
+QScrollBar::handle:horizontal { background: #46464d; border-radius: 4px; min-width: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+
+/* status bar */
+QStatusBar { background: #1d1d20; color: #b9b9bf; border-top: 1px solid #141416; }
+QStatusBar::item { border: 0; }
+QStatusBar QLabel { padding: 0 6px; }
+QLabel#coords { color: #b9b9bf; font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 0 10px; }
+QLabel#units { color: #85858d; }
+QLabel#stats { color: #c9c9ce; padding-right: 10px; }
+QToolButton#statusToggle { color: #85858d; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 4px; min-width: 0; }
+QToolButton#statusToggle:checked { color: #fff; background: #34405a; }
+QToolButton#statusToggle:hover { background: #3c3c43; }
+QComboBox#statusCombo { font-size: 11px; padding: 1px 6px; }
 )";
 
 // ---- --selftest: drive the real UI with synthetic mouse events and check the design after each step
@@ -181,11 +248,264 @@ static int selftest(MainWindow& w, const QString& shotDir) {
   return fails;
 }
 
+
+// ---- --audit: press every ribbon command on a real design, answer its prompts like a user, and report
+// anything that does nothing, leaves errors or produces no geometry. Dialogs are driven too (files land in <dir>).
+int runAudit(MainWindow& w, const QString& dir) {
+  using namespace facet;
+  QDir().mkpath(dir);
+  Document* d = w.doc_;
+  auto digest = [](MainWindow& w) {
+  QStringList g;
+  g << "nodes:" + QString::fromUtf8(QJsonDocument(Document::toJson(w.doc_->nodes())).toJson(QJsonDocument::Compact));
+  g << "selection:" + w.doc_->selected();
+  for (size_t i = 0; i < w.views_.size(); i++) g << QString("view%1:").arg(i) + w.views_[i]->stateKey() + (w.panes_[i]->isVisible() ? " shown" : " hidden");
+  g << "prompt:" + w.promptLabel_->text() + (w.promptBar_->isVisible() ? "1" : "0");
+  for (auto* dk : w.findChildren<QDockWidget*>()) g << "dock " + dk->objectName() + ":" + (dk->isVisible() ? "1" : "0");
+  g << QString("windows:%1").arg(MainWindow::windows().size());
+  g << QString("dwt:%1").arg(w.dwt_);
+  QString lib;
+  for (auto& [k, v] : w.library_->params()) lib += QString::fromStdString(k) + "=" + std::visit([](auto&& x) { if constexpr (std::is_same_v<std::decay_t<decltype(x)>, std::string>) return QString::fromStdString(x); else return QString::number(double(x)); }, v) + ";";
+  g << "library:" + lib;
+  QString lay = w.doc_->currentLayer() + "|";
+  for (auto& l : w.doc_->layers()) lay += l.id + l.name + QString::number(l.visible) + QString::number(l.locked) + l.color.name() + ";";
+  g << "layers:" + lay;
+  return g;
+};
+  auto pump = [](int ms) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) { QApplication::processEvents(QEventLoop::AllEvents, 20); QThread::msleep(5); } };
+  bool hideDocks = true;
+  auto scene = [&] {
+    for (auto& x : MainWindow::windows()) if (x && x != &w) x->close();
+    pump(50);
+    w.cancelCommand();
+    w.maximizeView(-1);
+    d->newFromTemplate("solitaire");
+    QString circ = d->addNodeWith("circle", {{"d", 12.0}, {"plane", std::string("top")}}, false);
+    d->addNodeWith("line", {}, false);
+    d->addNodeWith("box", {{"z", 9.0}, {"sx", 4.0}, {"sy", 4.0}, {"sz", 3.0}}, false);  // overlaps the top of the band
+    d->addNodeWith("gemsOnCurve", {{"curve", circ.toStdString()}}, false);
+    waitIdle(w);
+    for (auto& nn : d->nodes()) if (nn.type == "sweep1") d->select(QString::fromStdString(nn.id));  // the ring band
+    if (hideDocks) for (auto* dk : w.findChildren<QDockWidget*>()) if (dk->objectName() != "properties" && dk->objectName() != "history") dk->hide();
+    waitIdle(w);
+  };
+  // drive modal dialogs: save → a file named after the command, open → newest matching file, boxes → Discard/Yes/OK
+  QString curId, pendingFile;
+  QStringList boxes;
+  QTimer modal;
+  modal.setInterval(60);
+  QObject::connect(&modal, &QTimer::timeout, [&] {
+    static QWidget* seen = nullptr;
+    QWidget* m = QApplication::activeModalWidget();
+    if (m != seen) { seen = m; return; }
+    seen = nullptr;
+    static const QRegularExpression ext("\\*\\.(\\w+)");
+    if (auto* fd = qobject_cast<QFileDialog*>(m)) {
+      QStringList exts;
+      for (auto it = ext.globalMatch(fd->selectedNameFilter()); it.hasNext();) exts << it.next().captured(1);
+      if (fd->acceptMode() == QFileDialog::AcceptSave) pendingFile = dir + "/" + curId + "." + exts.value(0, "dat");
+      else {
+        pendingFile.clear();
+        for (auto& fi : QDir(dir).entryInfoList(QDir::Files, QDir::Time)) if (exts.contains(fi.suffix())) { pendingFile = fi.absoluteFilePath(); break; }
+      }
+      if (pendingFile.isEmpty()) fd->reject();
+      else { fd->setDirectory(dir); fd->selectFile(QFileInfo(pendingFile).fileName()); static_cast<QDialog*>(fd)->accept(); }
+    } else if (auto* mb = qobject_cast<QMessageBox*>(m)) {
+      boxes << mb->text().remove(QRegularExpression("<[^>]*>")).left(140).replace('\n', ' ');
+      QAbstractButton* b = mb->button(QMessageBox::Discard);
+      if (!b) b = mb->button(QMessageBox::Yes);
+      if (!b) b = mb->button(QMessageBox::Ok);
+      if (b) b->click(); else mb->accept();
+    } else if (auto* dlg = qobject_cast<QDialog*>(m)) dlg->accept();
+  });
+  modal.start();
+  QString measured;
+  for (auto* v : w.views_) QObject::connect(v, &Viewport::measured, &w, [&](const QString& t) { measured = t; });
+
+  scene();
+  d->save(dir + "/scene.facet", nullptr);
+  d->exportStl(dir + "/scene.stl", false, nullptr);
+  int bad = 0, n = 0;
+  std::vector<Command> cmds = w.commands();
+  if (qEnvironmentVariableIsSet("FACET_AUDIT_PANELS_ONLY")) cmds.clear();
+  for (const Command& c : cmds) {
+    QElapsedTimer reset;
+    reset.start();
+    scene();
+    if (reset.elapsed() > 3000) std::fprintf(stderr, "audit: slow scene reset %lld ms (ready %d, synced %d)\n", reset.elapsed(), int(d->resultMatchesNodes()), int(w.view_->synced()));
+    // put the window in a state where the command has something to do
+    if (c.id == "redo") d->undo();
+    if (c.id == "revolve") d->select(d->addNodeWith("circle", {{"d", 3.0}, {"plane", std::string("front")}, {"cx", 6.0}}, false));  // bead profile beside the axis
+    if (c.id == "v_material") for (auto* v : w.views_) v->setShading(Viewport::Shading::Clay);
+    if (c.id == "v_four") w.maximizeView(0);
+    if (c.id == "v_frame")
+      for (auto* v : w.views_) {
+        QWheelEvent we(QPointF(60, 60), v->mapToGlobal(QPointF(60, 60)), QPoint(), QPoint(0, 480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(v, &we);
+      }
+    waitIdle(w);
+    curId = c.id; pendingFile.clear(); boxes.clear(); measured.clear();
+    const auto nodes0 = d->nodes();
+    const size_t err0 = d->result().stats.errors.size();
+    const QStringList before = digest(w);
+    auto listing = [&] { QStringList l; for (auto& fi : QDir(dir).entryInfoList(QDir::Files)) l << fi.fileName() + "@" + QString::number(fi.lastModified().toMSecsSinceEpoch()) + "/" + QString::number(fi.size()); return l; };
+    const QStringList files0 = listing();
+    std::fprintf(stderr, "audit: %s\n", qPrintable(c.id));
+    QElapsedTimer took;
+    took.start();
+    c.run();
+    pump(150);
+    // answer the command the way a user would
+    std::set<std::string> used;
+    for (int guard = 0; guard < 8; guard++) {
+      pump(60);
+      Viewport* v = w.view_;
+      const auto tool = v->tool();
+      if (w.pending_ && tool == Viewport::Tool::Pick) {
+        const ParamDef pd = w.pending_->todo[w.pending_->idx];
+        const int want = pd.kind == PKind::RefList ? 2 : 1;
+        int got = 0;
+        const auto nodes = d->nodes();
+        for (auto it = nodes.rbegin(); it != nodes.rend() && got < want && w.pending_; ++it)
+          if (w.fits(*it, pd) && !used.count(it->id) && std::none_of(w.pending_->params.begin(), w.pending_->params.end(), [&](auto& kv) { auto* s = std::get_if<std::string>(&kv.second); return s && *s == it->id; })) { used.insert(it->id); emit v->picked(QString::fromStdString(it->id)); got++; }
+        if (!got) break;
+        if (w.pending_ && pd.kind == PKind::RefList) w.finishCommand();
+        continue;
+      }
+      V3 top{0, 0, -1e9};
+      for (auto& p : d->result().parts) if (p.role == Part::Metal) for (size_t i = 0; i < p.mesh.pos.size(); i += 3) if (p.mesh.pos[i + 2] > top.z && std::fabs(p.mesh.pos[i]) < 2) top = {p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]};
+      if (tool == Viewport::Tool::PlaceGems || tool == Viewport::Tool::PlaceProngs) {
+        emit v->surfacePoint(top, {0, 0, 1});
+        pump(60);
+        emit v->surfacePoint(top + V3{0, 1.6, 0}, {0, 0, 1});
+        pump(60);
+        w.finishCommand();
+        break;
+      }
+      if (tool == Viewport::Tool::Measure || tool == Viewport::Tool::Thickness) {
+        waitIdle(w);
+        click(v, v->screenOf(tool == Viewport::Tool::Measure ? V3{0, 0, 0} : top));
+        if (tool == Viewport::Tool::Measure) click(v, v->screenOf({5, 0, 0}));
+        pump(60);
+        break;
+      }
+      static const std::map<Viewport::Tool, std::vector<V3>> shapes = {
+          {Viewport::Tool::Circle, {{0, 0, 0}, {6, 0, 0}}}, {Viewport::Tool::Ellipse, {{0, 0, 0}, {5, 3, 0}}}, {Viewport::Tool::Rectangle, {{-4, -2, 0}, {4, 2, 0}}},
+          {Viewport::Tool::Polygon, {{0, 0, 0}, {4, 0, 0}}}, {Viewport::Tool::Arc, {{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}}, {Viewport::Tool::Line, {{0, 0, 0}, {6, 2, 0}}},
+          {Viewport::Tool::Curve, {{0, 0, 0}, {5, 0, 0}, {5, 5, 0}, {0, 6, 0}}}, {Viewport::Tool::Polyline, {{0, 0, 0}, {5, 0, 0}, {5, 5, 0}}}};
+      if (auto it = shapes.find(tool); it != shapes.end()) { emit v->drawn(tool, it->second, "top"); pump(60); }
+      break;
+    }
+    waitIdle(w);
+    pump(100);
+    // what happened?
+    QString out;
+    bool fail = false;
+    std::vector<std::string> added;
+    for (auto& nn : d->nodes()) if (std::none_of(nodes0.begin(), nodes0.end(), [&](const Node& o) { return o.id == nn.id; })) added.push_back(nn.id);
+    const auto& st = d->result().stats;
+    if (st.errors.size() > err0) { fail = true; for (size_t i = err0; i < st.errors.size(); i++) out += "ERROR " + QString::fromStdString(st.errors[i]) + "; "; }
+    if (!added.empty() && d->resultMatchesNodes()) {
+      for (auto& id : added) {
+        const Node* nn = d->node(QString::fromStdString(id));
+        bool geo = std::any_of(d->result().parts.begin(), d->result().parts.end(), [&](const Part& p) { return p.nodeId == id; });
+        // inputs get auto-hidden when consumed; a node with no geometry of its own is a failure
+        out += QString("+%1%2 ").arg(QString::fromStdString(nn->type), geo ? "" : " (NO GEOMETRY)");
+        if (!geo) fail = true;
+      }
+    } else if (!pendingFile.isEmpty()) {
+      QStringList fresh;
+      for (auto& f : listing()) if (!files0.contains(f) && !f.endsWith("/0")) fresh << f.section('@', 0, 0);
+      const bool opened = QFileInfo(pendingFile).exists() && !c.id.startsWith("save") && !c.id.startsWith("export") && c.id != "image" && !c.id.contains("report") && c.id != "gemcsv";
+      out += !fresh.isEmpty() ? "wrote " + fresh.join(",") : opened ? "read " + QFileInfo(pendingFile).fileName() : "NO FILE WRITTEN";
+      if (fresh.isEmpty() && !opened) fail = true;
+    } else {
+      const QStringList after = digest(w);
+      QStringList changed;
+      for (int i = 0; i < std::max(before.size(), after.size()); i++)
+        if (before.value(i) != after.value(i)) changed << after.value(i, before.value(i)).section(':', 0, 0);
+      if (changed.isEmpty() && boxes.isEmpty()) { out += "NOTHING HAPPENED"; fail = true; }
+      else if (changed.isEmpty()) out += "reported";
+      else out += "changed " + changed.join(",");
+    }
+    if (!measured.isEmpty()) out += " · measured " + measured.left(60);
+    if (!boxes.isEmpty()) out += " · box: " + boxes.join(" | ");
+    if (w.promptBar_->isVisible()) out += " · prompt: " + w.promptLabel_->text().remove(QRegularExpression("<[^>]*>")).left(90);
+    std::printf("%s %-16s %-26s %5lld ms  %s\n", fail ? "✗" : "✓", qPrintable(c.id), qPrintable(c.label), took.elapsed(), qPrintable(out));
+    std::fflush(stdout);
+    bad += fail;
+    n++;
+  }
+  // pass 2: every other button in the window: panels, gem library, layers, status bar, prompt chips
+  auto keyOf = [&](QAbstractButton* b) {
+    QString k = QString(b->metaObject()->className()) + "|" + b->text() + "|" + b->toolTip().left(40);
+    for (QObject* o = b->parent(); o && o != &w; o = o->parent()) if (!o->objectName().isEmpty()) { k += "|" + o->objectName(); break; }
+    return k;
+  };
+  auto panelButtons = [&] {
+    std::vector<std::pair<QString, QAbstractButton*>> out;
+    std::map<QString, int> seenKeys;
+    for (auto* b : w.findChildren<QAbstractButton*>()) {
+      QWidget* dk = nullptr;  // buttons on a dock tab behind another tab count too (raised before the click)
+      for (QWidget* o = b->parentWidget(); o && !dk; o = o->parentWidget()) if (qobject_cast<QDockWidget*>(o)) dk = o;
+      bool skip = !b->isVisibleTo(dk ? dk : static_cast<QWidget*>(&w)) || !b->isEnabled() || b->objectName().startsWith("qt_");
+      for (QObject* o = b; o && !skip; o = o->parent()) skip = o->objectName() == "ribbon";  // pass 1 covered the ribbon
+      if (skip) continue;
+      QString k = keyOf(b);
+      out.push_back({k + "#" + QString::number(seenKeys[k]++), b});
+    }
+    return out;
+  };
+  hideDocks = false;
+  scene();
+  std::vector<QString> keys;
+  for (auto& [k, b] : panelButtons()) keys.push_back(k);
+  int bad2 = 0;
+  for (auto& key : keys) {
+    scene();
+    QAbstractButton* b = nullptr;
+    for (auto& [k, bb] : panelButtons()) if (k == key) b = bb;
+    if (!b) { std::printf("? %s (not found after reset)\n", qPrintable(key)); continue; }
+    curId = "btn"; pendingFile.clear(); boxes.clear(); measured.clear();
+    for (QWidget* o = b->parentWidget(); o; o = o->parentWidget()) if (auto* dk = qobject_cast<QDockWidget*>(o)) { dk->show(); dk->raise(); }
+    auto* tb = qobject_cast<QToolButton*>(b);
+    auto* pb = qobject_cast<QPushButton*>(b);
+    if (QMenu* menu = tb ? tb->menu() : pb ? pb->menu() : nullptr) {  // menu buttons: the menu must offer something
+      int items = 0;
+      for (auto* a : menu->actions()) items += !a->isSeparator() && a->isEnabled();
+      std::printf("%s button %-60s menu with %d items\n", items ? "✓" : "✗", qPrintable(key.left(60)), items);
+      bad2 += !items;
+      if (!tb || tb->popupMode() == QToolButton::InstantPopup) continue;
+    }
+    if (b->text().startsWith("Select")) w.setToolAll(Viewport::Tool::Measure);  // Select must have something to end
+    pump(50);
+    const QStringList before = digest(w);
+    std::fprintf(stderr, "audit: button %s\n", qPrintable(key));
+    b->click();
+    pump(150);
+    waitIdle(w);
+    pump(100);
+    const QStringList after = digest(w);
+    QStringList changed;
+    for (int i = 0; i < std::max(before.size(), after.size()); i++)
+      if (before.value(i) != after.value(i)) changed << after.value(i, before.value(i)).section(':', 0, 0);
+    const bool fail = changed.isEmpty() && boxes.isEmpty() && pendingFile.isEmpty();
+    std::printf("%s button %-60s %s%s\n", fail ? "✗" : "✓", qPrintable(key.left(60)), fail ? "NOTHING HAPPENED" : qPrintable("changed " + changed.join(",")),
+                boxes.isEmpty() ? "" : qPrintable(" · box: " + boxes.join(" | ").left(80)));
+    std::fflush(stdout);
+    bad2 += fail;
+  }
+  bad += bad2;
+  modal.stop();
+  std::printf("audit: %d commands + %zu panel buttons, %d problem(s)\n", n, keys.size(), bad);
+  return bad;
+}
+
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");
-  QApplication::setApplicationVersion("0.4.0");
+  QApplication::setApplicationVersion("0.5.0");
   QApplication::setStyle(QStyleFactory::create("Fusion"));
   QPalette pal;
   pal.setColor(QPalette::Window, QColor(43, 43, 43));
@@ -221,12 +541,16 @@ int main(int argc, char** argv) {
   QCommandLineParser cli;
   QCommandLineOption selftestOpt("selftest", "Drive the UI with synthetic input, check results, save a screenshot into <dir>.", "dir");
   cli.addOption(selftestOpt);
+  QCommandLineOption auditOpt("audit", "Press every command on a test design and report dead buttons, errors or empty results; files go to <dir>.", "dir");
+  cli.addOption(auditOpt);
   QCommandLineOption tplOpt("template", "Start from a design template (screenshot checks).", "key");
   QCommandLineOption selOpt("select", "Select a node id after loading (screenshot checks).", "id");
   cli.addOption(tplOpt);
   cli.addOption(selOpt);
   QCommandLineOption shot("shot", "Render one frame of the default design to <png> and quit (for automated checks).", "png");
   cli.addOption(shot);
+  QCommandLineOption tabOpt("tab", "Open on this ribbon tab (screenshot checks).", "name");
+  cli.addOption(tabOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
 
@@ -237,8 +561,14 @@ int main(int argc, char** argv) {
   }
   if (cli.isSet(tplOpt)) w.document()->newFromTemplate(cli.value(tplOpt).toStdString());
   if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
+  if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
   if (cli.isSet(selftestOpt)) return selftest(w, cli.value(selftestOpt));
+  if (cli.isSet(auditOpt)) {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    waitIdle(w);
+    return runAudit(w, cli.value(auditOpt)) ? 1 : 0;
+  }
 
   if (cli.isSet(shot)) {
     const QString out = cli.value(shot);
