@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -53,7 +54,8 @@ QToolTip { background: #1b1b1e; color: #e8e8ea; border: 1px solid #3a3a40; paddi
 /* ribbon */
 QWidget#ribbon { background: #1d1d20; }
 QWidget#ribbonTop { background: #1d1d20; }
-QLabel#logo { color: #d4b35a; font-size: 14px; padding: 0 4px; }
+QLabel#logoMark { padding: 0; }
+QLabel#logo { color: #e4e4e7; font-size: 12px; padding: 0 2px; }
 QToolButton#quickBtn { padding: 4px; border-radius: 4px; min-width: 0; }
 QToolButton#quickBtn:hover { background: #34343a; }
 QTabBar#ribbonTabs::tab { background: transparent; color: #9b9ba3; padding: 6px 13px 5px 13px; margin-top: 3px; border: 0; font-size: 11px; font-weight: 600; border-top-left-radius: 5px; border-top-right-radius: 5px; }
@@ -690,6 +692,7 @@ int main(int argc, char** argv) {
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");
   QApplication::setApplicationVersion("0.6.0");
+  app.setWindowIcon(QIcon(":/icons/facet-mark.svg"));
   QApplication::setStyle(QStyleFactory::create("Fusion"));
   QPalette pal;
   pal.setColor(QPalette::Window, QColor(43, 43, 43));

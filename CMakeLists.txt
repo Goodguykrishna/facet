@@ -61,7 +61,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Ribbon.cpp
   ${APP_ICON})
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
-file(GLOB ICON_SVGS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
+file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/mesh.vert src/app/shaders/mesh.frag
