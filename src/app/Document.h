@@ -54,6 +54,12 @@ class Document : public QObject {
   void setVisible(const QString& id, bool v);
   void select(const QString& id);
   void commit();
+  /** Matrix Dynamic Command session: changes preview live, acceptEdit() makes them one undo step,
+      cancelEdit() puts everything back. created = the node was just made by the command. */
+  QString editing() const { return editing_; }
+  void beginEdit(const QString& id, bool created = false);
+  void acceptEdit();
+  void cancelEdit();
   void undo();
   void redo();
   bool canUndo() const { return pos_ > 0; }
@@ -75,6 +81,7 @@ class Document : public QObject {
   void evaluated();         // new result ready
   void designLoaded();      // a different design replaced the current one (frame it once built)
   void layersChanged();
+  void editChanged();
 
  private:
   void rebuild();
@@ -88,6 +95,8 @@ class Document : public QObject {
   std::vector<QByteArray> history_;
   int pos_ = -1;
   int nextId_ = 1;
+  QString editing_;
+  QByteArray editBase_;
 
   facet::Graph graph_;
   std::mutex graphMu_;

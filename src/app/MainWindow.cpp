@@ -26,6 +26,10 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QInputDialog>
+#include <QJsonDocument>
 #include <QScrollArea>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -135,13 +139,14 @@ QWidget* MainWindow::buildViewports() {
     connect(v, &Viewport::drawn, this, &MainWindow::onDrawn);
     connect(v, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
     connect(v, &Viewport::finishTool, this, &MainWindow::finishCommand);
-    connect(v, &Viewport::cancelTool, this, &MainWindow::cancelCommand);
+    connect(v, &Viewport::cancelTool, this, &MainWindow::escape);
     connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
     connect(v, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane, const QString& snap) {
       coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
                            .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
     });
     connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
+      if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // moving something else ends the open command
       doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
       if (!live) refreshProperties();
     });
@@ -176,10 +181,16 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   pb->addWidget(promptLabel_, 1);
   promptButtons_ = new QHBoxLayout;
   pb->addLayout(promptButtons_);
-  auto* esc = new QPushButton("Cancel  Esc");
-  esc->setObjectName("promptBtn");
-  connect(esc, &QPushButton::clicked, this, &MainWindow::cancelCommand);
-  pb->addWidget(esc);
+  cmdLine_ = new QLineEdit;
+  cmdLine_->setObjectName("cmdLine");
+  cmdLine_->setPlaceholderText("type a command, or  size 9  /  L 6.5  while editing · Enter");
+  cmdLine_->setFixedWidth(340);
+  connect(cmdLine_, &QLineEdit::returnPressed, this, [this] { const QString t = cmdLine_->text().trimmed(); cmdLine_->clear(); runCommandLine(t); });
+  pb->addWidget(cmdLine_);
+  escBtn_ = new QPushButton("Cancel  Esc");
+  escBtn_->setObjectName("promptBtn");
+  connect(escBtn_, &QPushButton::clicked, this, &MainWindow::escape);
+  pb->addWidget(escBtn_);
   cl->addWidget(promptBar_);
   cl->addWidget(buildViewports(), 1);
   setCentralWidget(centre);
@@ -191,7 +202,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   history_->header()->setStretchLastSection(false);
   history_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   history_->setColumnWidth(1, 28);
-  history_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+  history_->setEditTriggers(QAbstractItemView::NoEditTriggers);  // double-click = Edit (F5); rename from the ⋮ menu
   history_->setContextMenuPolicy(Qt::CustomContextMenu);
   auto dock = [this](const char* title, const char* id, QWidget* w) {
     auto* d = new QDockWidget(title, this);
@@ -294,7 +305,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     if (!it) return;
     QString id = it->data(0, Qt::UserRole).toString();
     QMenu m;
-    m.addAction(svgIcon("adjustments"), "Edit (F5)", [=] { doc_->select(id); });
+    m.addAction(svgIcon("adjustments"), "Edit (F5)", [=] { doc_->select(id); editSelected(); });
     m.addAction("Rename", [=] { history_->editItem(it, 0); });
     m.addAction(svgIcon("copy"), "Duplicate", [=] { doc_->duplicateNode(id); });
     m.addAction(svgIcon("eye"), doc_->node(id) && doc_->node(id)->visible ? "Hide" : "Show", [=] { doc_->setVisible(id, !doc_->node(id)->visible); });
@@ -308,6 +319,8 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     m.addAction(svgIcon("trash"), "Delete", [=] { doc_->removeNode(id); });
     m.exec(history_->viewport()->mapToGlobal(pt));
   });
+  connect(doc_, &Document::editChanged, this, [this] { if (!pending_ && view_ && view_->tool() == Viewport::Tool::Select) setPrompt({}); });
+  connect(history_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) { if (col == 0) { doc_->select(it->data(0, Qt::UserRole).toString()); editSelected(); } });
   connect(doc_, &Document::structureChanged, this, [this] { refreshHistory(); refreshProperties(); refreshTitle(); refreshInfo(); });
   connect(doc_, &Document::paramsChanged, this, &MainWindow::refreshTitle);
   connect(doc_, &Document::designLoaded, this, [this] { frameNext_ = true; });
@@ -534,14 +547,20 @@ void MainWindow::runCommand(const QString& id) {
 
 void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QString, QString>>& suggestions) {
   while (auto* item = promptButtons_->takeAt(0)) { delete item->widget(); delete item; }
-  promptLabel_->setText(text.isEmpty() ? QString() : "▶  " + text);
+  QString t = text;
+  if (t.isEmpty()) {
+    Node* e = doc_->node(doc_->editing());
+    t = e ? QString("<b>%1</b>  ·  adjust it in the panel or the view, then <b>Enter</b> to accept  ·  <b>Esc</b> to cancel").arg(qs(e->name))
+          : QString("Command:  pick a tool, or select an object and press <b>F5</b> to edit it");
+  }
+  promptLabel_->setText("▶  " + t);
   for (auto& [label, cmd] : suggestions) {
     auto* b = new QPushButton(label);
     b->setObjectName("promptBtn");
     connect(b, &QPushButton::clicked, this, [this, c = cmd] { runCommand(c); });
     promptButtons_->addWidget(b);
   }
-  promptBar_->setVisible(!text.isEmpty());
+  escBtn_->setVisible(!text.isEmpty() || !doc_->editing().isEmpty());
 }
 
 bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
@@ -679,18 +698,62 @@ void MainWindow::finishCommand() {
     }
     return;
   }
+  const bool idle = !pending_ && placingNode_.isEmpty() && (!view_ || view_->tool() == Viewport::Tool::Select);
   pending_.reset();
   placingNode_.clear();
   setToolAll(Viewport::Tool::Select);
+  if (idle) doc_->acceptEdit();
   setPrompt({});
 }
 
-void MainWindow::cancelCommand() {
+void MainWindow::resetTool() {
   pending_.reset();
   placingNode_.clear();
   drawType_.clear();
   for (auto* v : views_) if (v->tool() != Viewport::Tool::Select) v->setTool(Viewport::Tool::Select);
   setPrompt({});
+}
+
+void MainWindow::cancelCommand() {
+  doc_->acceptEdit();
+  resetTool();
+}
+
+void MainWindow::escape() {
+  const bool busy = pending_ || !drawType_.empty() || !placingNode_.isEmpty() || (view_ && view_->tool() != Viewport::Tool::Select);
+  resetTool();
+  if (!doc_->editing().isEmpty()) doc_->cancelEdit();
+  else if (!busy) doc_->select({});
+}
+
+void MainWindow::editSelected() {
+  if (doc_->selected().isEmpty()) { setPrompt("Select an object first, then F5 to edit it"); return; }
+  resetTool();
+  doc_->beginEdit(doc_->selected());
+}
+
+void MainWindow::runCommandLine(const QString& text) {
+  if (text.isEmpty()) { finishCommand(); return; }  // Enter on an empty command line = accept, like Rhino/Matrix
+  // while editing: "size 9", "L=6.5", "Finger size 9"
+  if (Node* n = doc_->node(doc_->editing())) {
+    static const QRegularExpression kv("^(.*?)[\\s=:]+(-?[0-9]*\\.?[0-9]+)\\s*$");
+    auto m = kv.match(text);
+    if (m.hasMatch())
+      if (const BuilderDef* def = builder(n->type)) {
+        const QString key = m.captured(1).trimmed();
+        for (auto& pd : def->params)
+          if (pd.kind == PKind::Number && (qs(pd.key).compare(key, Qt::CaseInsensitive) == 0 || qs(pd.label).startsWith(key, Qt::CaseInsensitive))) {
+            doc_->setParam(qs(n->id), pd.key, std::clamp(m.captured(2).toDouble(), pd.min, pd.max));
+            refreshProperties();
+            return;
+          }
+      }
+  }
+  for (auto& c : cmds_)
+    if (c.label.compare(text, Qt::CaseInsensitive) == 0 || c.id.compare(text, Qt::CaseInsensitive) == 0) { runCommand(c.id); return; }
+  for (auto& c : cmds_)
+    if (c.label.startsWith(text, Qt::CaseInsensitive)) { runCommand(c.id); return; }
+  setPrompt(QString("Unknown command or value: <b>%1</b>").arg(text.toHtmlEscaped()));
 }
 
 void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const QString& plane) {
@@ -1010,10 +1073,14 @@ void MainWindow::techReport() {
 
 void MainWindow::refreshHistory() {
   QSignalBlocker block(history_);
-  history_->clear();
   const auto& nodes = doc_->nodes();
+  // update rows in place; only add/remove the difference (wiping the tree each change flickers and
+  // makes macOS accessibility clients query rows that no longer exist)
+  while (history_->topLevelItemCount() > int(nodes.size())) delete history_->takeTopLevelItem(history_->topLevelItemCount() - 1);
+  while (history_->topLevelItemCount() < int(nodes.size())) new QTreeWidgetItem(history_);
+  int row = 0;
   for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {  // newest at top, like Matrix
-    auto* item = new QTreeWidgetItem(history_);
+    auto* item = history_->topLevelItem(row++);
     item->setText(0, qs(it->name));
     item->setIcon(0, builderIcon(it->type));
     item->setText(1, it->visible ? "●" : "○");
@@ -1021,7 +1088,10 @@ void MainWindow::refreshHistory() {
     item->setToolTip(1, it->visible ? "Hide" : "Show");
     item->setData(0, Qt::UserRole, qs(it->id));
     item->setFlags(item->flags() | Qt::ItemIsEditable);
-    if (qs(it->id) == doc_->selected()) item->setSelected(true);
+    item->setSelected(qs(it->id) == doc_->selected());
+    QFont f = item->font(0);
+    f.setBold(qs(it->id) == doc_->editing());
+    item->setFont(0, f);
   }
 }
 
@@ -1050,6 +1120,51 @@ void MainWindow::refreshProperties() {
   prompt->setObjectName("hint");
   prompt->setWordWrap(true);
   form->addRow(prompt);
+  // Dynamic Command bar: values change only while the command is open (Edit / F5), Enter accepts, Esc cancels
+  const bool editing = doc_->editing() == id;
+  auto* bar = new QWidget;
+  bar->setObjectName(editing ? "dcBarOn" : "dcBar");
+  auto* bl = new QHBoxLayout(bar);
+  bl->setContentsMargins(6, 4, 6, 4);
+  bl->setSpacing(4);
+  if (editing) {
+    auto* live = new QLabel("● EDITING");
+    live->setObjectName("dcLive");
+    bl->addWidget(live, 1);
+    auto* style = new QPushButton("Style ▾");
+    style->setObjectName("dcBtn");
+    auto* sm = new QMenu(style);
+    connect(sm, &QMenu::aboutToShow, this, [this, sm, id, type = n->type] {
+      sm->clear();
+      sm->addAction("Save current settings as style…", this, [this, id] { saveStyle(id); });
+      QSettings st;
+      st.beginGroup("styles/" + qs(type));
+      const auto names = st.childKeys();
+      if (!names.isEmpty()) sm->addSeparator();
+      for (auto& nm : names) sm->addAction(nm, this, [this, id, nm] { applyStyle(id, nm); });
+    });
+    style->setMenu(sm);
+    bl->addWidget(style);
+    auto* ok = new QPushButton("✓  Accept");
+    ok->setObjectName("dcAccept");
+    ok->setToolTip("Accept (Enter)");
+    connect(ok, &QPushButton::clicked, this, [this] { doc_->acceptEdit(); });
+    bl->addWidget(ok);
+    auto* no = new QPushButton("✕");
+    no->setObjectName("dcCancel");
+    no->setToolTip("Cancel (Esc): put everything back");
+    connect(no, &QPushButton::clicked, this, [this] { escape(); });
+    bl->addWidget(no);
+  } else {
+    auto* lbl = new QLabel("Parametric history kept");
+    lbl->setObjectName("hint");
+    bl->addWidget(lbl, 1);
+    auto* ed = new QPushButton("Edit   F5");
+    ed->setObjectName("dcEdit");
+    connect(ed, &QPushButton::clicked, this, &MainWindow::editSelected);
+    bl->addWidget(ed);
+  }
+  form->addRow(bar);
   auto later = [this] { QTimer::singleShot(0, this, &MainWindow::refreshProperties); };
 
   const bool hasGem = n->p.count("cut") && n->p.count("shape");
@@ -1202,6 +1317,9 @@ void MainWindow::refreshProperties() {
     if (!pd.tip.empty()) field->setToolTip(qs(pd.tip));
     form->addRow(qs(pd.label), field);
   }
+  if (!editing)  // Matrix: parameters are changed inside the open Dynamic Command (Edit / F5), not by accident
+    for (int r = 0; r < form->rowCount(); r++)
+      if (auto* it = form->itemAt(r, QFormLayout::FieldRole); it && it->widget() && it->widget() != bar) it->widget()->setEnabled(false);
   // ---- placement: the gumball's values, editable exactly + layer (every object, Rhino-style)
   {
     double sc;
@@ -1230,6 +1348,35 @@ void MainWindow::refreshProperties() {
     form->addRow("Layer", layer);
   }
   props_->setWidget(page);
+}
+
+// StyleSheets (Matrix): a command's settings saved by name and applied to any object of the same type
+void MainWindow::saveStyle(const QString& id) {
+  Node* n = doc_->node(id);
+  const BuilderDef* def = n ? builder(n->type) : nullptr;
+  if (!def) return;
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, "Save style", "Style name", QLineEdit::Normal, qs(def->label) + " style", &ok).trimmed();
+  if (!ok || name.isEmpty()) return;
+  std::map<std::string, Value> keep;
+  for (auto& pd : def->params)
+    if (pd.kind != PKind::Ref && pd.kind != PKind::RefList && n->p.count(pd.key)) keep[pd.key] = n->p.at(pd.key);
+  Node tmp;
+  tmp.id = "s";
+  tmp.type = n->type;
+  tmp.p = keep;
+  QSettings st;
+  st.setValue("styles/" + qs(n->type) + "/" + name, QJsonDocument(Document::toJson({tmp})).toJson(QJsonDocument::Compact));
+  setPrompt(QString("Style <b>%1</b> saved: use it from Style ▾ on any %2").arg(name.toHtmlEscaped(), qs(def->label)));
+}
+void MainWindow::applyStyle(const QString& id, const QString& name) {
+  Node* n = doc_->node(id);
+  if (!n) return;
+  QSettings st;
+  const auto nodes = Document::fromJson(QJsonDocument::fromJson(st.value("styles/" + qs(n->type) + "/" + name).toByteArray()).object());
+  if (nodes.empty()) return;
+  doc_->setParams(id, nodes.front().p, true);
+  refreshProperties();
 }
 
 // ---------------------------------------------------------------- info: the numbers a designer checks
@@ -1317,7 +1464,6 @@ void MainWindow::refreshProduction() {
   };
   const auto right = Qt::AlignRight | Qt::AlignVCenter;
   // metal weights: what's in the design (bold), then the same volume in every alloy
-  metalTable_->clear();
   metalTable_->setColumnCount(2);
   metalTable_->setHorizontalHeaderLabels({"Alloy", dwt_ ? "Weight (dwt)" : "Weight (g)"});
   std::vector<std::pair<QString, double>> rows;
@@ -1332,11 +1478,9 @@ void MainWindow::refreshProduction() {
   }
   metalTable_->resizeColumnToContents(0);
   // gem report: one row per stone kind per object
-  gemTable_->clear();
   gemTable_->setColumnCount(10);
   gemTable_->setHorizontalHeaderLabels({"Object", "Stone", "Shape", "Cut", "L mm", "W mm", "D mm", "Qty", "ct each", "ct total"});
-  int row = 0;
-  gemTable_->setRowCount(0);
+  std::vector<QStringList> gemRows;
   for (auto& p : r.parts) {
     if (p.role != Part::Gem) continue;
     QString name, shape, cut;
@@ -1353,13 +1497,14 @@ void MainWindow::refreshProduction() {
       L = std::max(L, 2.0 * std::fabs(double(p.mesh.pos[i + 1]))); Wd = std::max(Wd, 2.0 * std::fabs(double(p.mesh.pos[i])));
       z0 = std::min(z0, double(p.mesh.pos[i + 2])); z1 = std::max(z1, double(p.mesh.pos[i + 2]));
     }
-    gemTable_->insertRow(row);
-    QStringList c{name, qs(stone(p.material).label), shape, cut, QString::number(L, 'f', 2), QString::number(Wd, 'f', 2), QString::number(z1 - z0, 'f', 2), QString::number(p.count),
-                  QString::number(p.weight / std::max(1, p.count), 'f', 3), QString::number(p.weight, 'f', 3)};
-    for (int k = 0; k < 10; k++) gemTable_->setItem(row, k, cell(c[k], false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
-    row++;
+    gemRows.push_back(QStringList{name, qs(stone(p.material).label), shape, cut, QString::number(L, 'f', 2), QString::number(Wd, 'f', 2), QString::number(z1 - z0, 'f', 2), QString::number(p.count),
+                  QString::number(p.weight / std::max(1, p.count), 'f', 3), QString::number(p.weight, 'f', 3)});
   }
-  gemTable_->insertRow(row);
+  // size the table once, then fill: growing it row by row makes Qt's accessibility layer query missing rows
+  const int row = int(gemRows.size());
+  gemTable_->setRowCount(row + 1);
+  for (int i = 0; i < row; i++)
+    for (int k = 0; k < 10; k++) gemTable_->setItem(i, k, cell(gemRows[i][k], false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
   gemTable_->setItem(row, 0, cell("Total", true));
   gemTable_->setItem(row, 7, cell(QString::number(r.stats.stones), true, right));
   gemTable_->setItem(row, 9, cell(QString::number(r.stats.carats, 'f', 3), true, right));
@@ -1434,8 +1579,9 @@ bool MainWindow::eventFilter(QObject* o, QEvent* e) {
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* e) {
-  if (e->key() == Qt::Key_Escape) { cancelCommand(); doc_->select({}); return; }
-  if (e->key() == Qt::Key_F5) { props_->setFocus(); return; }
+  if (e->key() == Qt::Key_Escape) { escape(); return; }
+  if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { finishCommand(); return; }
+  if (e->key() == Qt::Key_F5) { editSelected(); return; }
   if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selected().isEmpty()) { doc_->removeNode(doc_->selected()); return; }
   QMainWindow::keyPressEvent(e);
 }

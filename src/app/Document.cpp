@@ -117,11 +117,12 @@ QString Document::addNodeWith(const std::string& type, const std::map<std::strin
   int same = 0;
   for (auto& x : nodes_) same += x.type == type;
   if (same) n.name += " " + std::to_string(same + 1);
+  if (!editing_.isEmpty()) acceptEdit();
   nodes_.push_back(n);
   selected_ = QString::fromStdString(n.id);
   dirty_ = true;
   commit();
-  emit structureChanged();
+  beginEdit(selected_, true);
   rebuild();
   return selected_;
 }
@@ -172,6 +173,7 @@ QString Document::addNode(const std::string& type) {
 }
 
 void Document::removeNode(const QString& id) {
+  if (editing_ == id) { editing_.clear(); emit editChanged(); }
   std::erase_if(nodes_, [&](const Node& n) { return QString::fromStdString(n.id) == id; });
   if (selected_ == id) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
   dirty_ = true;
@@ -181,6 +183,7 @@ void Document::removeNode(const QString& id) {
 }
 
 QString Document::duplicateNode(const QString& id) {
+  if (!editing_.isEmpty()) acceptEdit();
   Node* src = node(id);
   if (!src) return {};
   Node n = *src;
@@ -208,13 +211,42 @@ void Document::select(const QString& id) {
 }
 
 void Document::commit() {
+  if (!editing_.isEmpty()) return;  // a Dynamic Command session becomes one step when accepted
   QByteArray snap = QJsonDocument(toJson(nodes_)).toJson(QJsonDocument::Compact);
   if (pos_ >= 0 && history_[pos_] == snap) return;
   history_.resize(pos_ + 1);
   history_.push_back(snap);
   pos_ = int(history_.size()) - 1;
 }
+void Document::beginEdit(const QString& id, bool created) {
+  if (!editing_.isEmpty()) acceptEdit();
+  if (!node(id)) return;
+  if (created && pos_ > 0) history_.resize(pos_--);  // creating it is part of the session: Esc removes it
+  editBase_ = history_[pos_];
+  editing_ = id;
+  selected_ = id;
+  emit editChanged();
+  emit structureChanged();
+}
+void Document::acceptEdit() {
+  if (editing_.isEmpty()) return;
+  editing_.clear();
+  commit();
+  emit editChanged();
+  emit structureChanged();
+}
+void Document::cancelEdit() {
+  if (editing_.isEmpty()) return;
+  editing_.clear();
+  nodes_ = fromJson(QJsonDocument::fromJson(editBase_).object());
+  if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
+  emit editChanged();
+  emit structureChanged();
+  emit paramsChanged();
+  rebuild();
+}
 void Document::undo() {
+  if (!editing_.isEmpty()) { cancelEdit(); return; }
   if (!canUndo()) return;
   nodes_ = fromJson(QJsonDocument::fromJson(history_[--pos_]).object());
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
@@ -223,6 +255,7 @@ void Document::undo() {
   rebuild();
 }
 void Document::redo() {
+  if (!editing_.isEmpty()) acceptEdit();
   if (!canRedo()) return;
   nodes_ = fromJson(QJsonDocument::fromJson(history_[++pos_]).object());
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
@@ -232,6 +265,7 @@ void Document::redo() {
 }
 
 void Document::reset(std::vector<Node> n, QString path) {
+  if (!editing_.isEmpty()) { editing_.clear(); emit editChanged(); }
   nodes_ = std::move(n);
   path_ = std::move(path);
   nextId_ = 1;

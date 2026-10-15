@@ -4,6 +4,7 @@
 #include <QFileDialog>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QAbstractButton>
@@ -25,6 +26,7 @@
 #include "GemLibrary.h"
 #include "MainWindow.h"
 #include "Ribbon.h"
+#include "ScrubField.h"
 #include "Viewport.h"
 #include "core/builder_util.h"
 #include "core/graph.h"
@@ -84,6 +86,19 @@ QWidget#promptBar { background: #2d2a20; border-bottom: 1px solid #141416; }
 QLabel#prompt { color: #f0d690; padding: 6px 12px; font-size: 13px; }
 QPushButton#promptBtn { background: #3d3826; color: #f0d690; border: 1px solid #5b5236; border-radius: 11px; padding: 3px 12px; }
 QPushButton#promptBtn:hover { background: #4d4630; }
+
+/* Dynamic Command bar + command line */
+QWidget#dcBar { background: #2a2a2f; border-radius: 5px; }
+QWidget#dcBarOn { background: #3a3320; border: 1px solid #8a7330; border-radius: 5px; }
+QLabel#dcLive { color: #f0d690; font-weight: 700; font-size: 11px; letter-spacing: 0.5px; }
+QPushButton#dcAccept { background: #3d7a3a; color: #fff; font-weight: 700; border: 0; padding: 4px 12px; }
+QPushButton#dcAccept:hover { background: #4a9046; }
+QPushButton#dcCancel { background: #5a3030; color: #fff; border: 0; padding: 4px 10px; }
+QPushButton#dcEdit { background: #4772b3; color: #fff; font-weight: 700; border: 0; padding: 4px 14px; }
+QPushButton#dcBtn { padding: 4px 10px; }
+QLineEdit#cmdLine { background: #1b1b1e; border: 1px solid #3a3a40; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 12px; padding: 3px 8px; }
+QLineEdit#cmdLine:focus { border-color: #d4b35a; }
+QWidget:disabled { color: #77777d; }
 
 /* panels */
 QTabBar::tab { background: #202024; color: #9b9ba3; padding: 5px 12px; border: 0; border-top: 2px solid transparent; }
@@ -243,6 +258,47 @@ static int selftest(MainWindow& w, const QString& shotDir) {
   w.runBuilder("customGem");
   waitIdle(w);
   check(d->nodes().back().type == "customGem" && d->result().stats.stones == 3, "custom gem from the drawn curve");
+  // 6. Matrix Dynamic Command cycle: a new command opens for editing, Esc removes it, Enter keeps it,
+  //    fields are locked outside Edit, F5 reopens, the command line sets values, Esc puts values back
+  {
+    auto key = [&](int k) { QKeyEvent ev(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(&w, &ev); waitIdle(w); };
+    const size_t before = d->nodes().size();
+    w.runBuilder("ringRail");
+    waitIdle(w);
+    check(d->nodes().size() == before + 1 && d->editing() == QString::fromStdString(d->nodes().back().id), "new command opens in the Dynamic Command panel");
+    key(Qt::Key_Escape);
+    check(d->nodes().size() == before && d->editing().isEmpty(), "Esc cancels a new command: it disappears");
+    w.runBuilder("ringRail");
+    waitIdle(w);
+    const QString rr = QString::fromStdString(d->nodes().back().id);
+    key(Qt::Key_Return);
+    check(d->nodes().size() == before + 1 && d->editing().isEmpty(), "Enter accepts it");
+    d->select(rr);
+    waitIdle(w);
+    auto* cmd = w.findChild<QLineEdit*>("cmdLine");
+    bool locked = false;
+    for (auto* f : w.findChildren<ScrubField*>()) if (f->isVisible() && !f->isEnabled()) locked = true;
+    check(locked, "values are locked until Edit / F5");
+    key(Qt::Key_F5);
+    check(d->editing() == rr, "F5 reopens the selected object's command");
+    cmd->setText("size 9");
+    QMetaObject::invokeMethod(cmd, "returnPressed");
+    waitIdle(w);
+    check(std::fabs(d->node(rr)->num("size") - 9) < 1e-9, "command line: 'size 9' sets the finger size");
+    key(Qt::Key_Escape);
+    check(std::fabs(d->node(rr)->num("size") - 7) < 1e-9 && d->editing().isEmpty(), "Esc puts the old size back");
+    key(Qt::Key_F5);
+    cmd->setText("size 9");
+    QMetaObject::invokeMethod(cmd, "returnPressed");
+    waitIdle(w);
+    const int undoBefore = d->canUndo();
+    key(Qt::Key_Return);
+    d->undo();
+    waitIdle(w);
+    check(undoBefore && std::fabs(d->node(rr)->num("size") - 7) < 1e-9, "accepted edit is one undo step");
+    d->removeNode(rr);
+    waitIdle(w);
+  }
   w.grab().save(shotDir + "/selftest.png");
   std::printf("selftest: %d failure(s); metal %.3f g, %d stones, %s\n", fails, d->result().stats.metalGrams, d->result().stats.stones, d->result().stats.watertight ? "watertight" : "NOT watertight");
   return fails;

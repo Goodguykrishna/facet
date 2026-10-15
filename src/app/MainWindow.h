@@ -23,6 +23,8 @@ class QTableWidget;
 class QHBoxLayout;
 class QToolButton;
 class QGridLayout;
+class QLineEdit;
+class QPushButton;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -37,7 +39,9 @@ class MainWindow : public QMainWindow {
   /** Every ribbon/toolbar/menu command (the UI audit runs them all). */
   const std::vector<Command>& commands() const { return cmds_; }
   void runCommand(const QString& id);
-  void cancelCommand();
+  void cancelCommand();   // ends any running tool/prompt and accepts the open Dynamic Command (starting something new)
+  void escape();          // Esc: stop the tool, or cancel the open Dynamic Command, or clear the selection
+  void editSelected();    // F5 / Edit: reopen the selected object's Dynamic Command
   void maximizeView(int index);  // -1 = four views
 
  protected:
@@ -76,6 +80,10 @@ class MainWindow : public QMainWindow {
   void onDrawn(Viewport::Tool tool, const std::vector<facet::V3>& pts, const QString& plane);
   void onSurfacePoint(const facet::V3& p, const facet::V3& n);
   void finishCommand();
+  void resetTool();
+  void runCommandLine(const QString& text);
+  void saveStyle(const QString& id);
+  void applyStyle(const QString& id, const QString& name);
   void setPrompt(const QString& text, const std::vector<std::pair<QString, QString>>& suggestions = {});
   bool fits(const facet::Node& n, const facet::ParamDef& pd) const;
 
@@ -97,6 +105,8 @@ class MainWindow : public QMainWindow {
   QLabel *status_, *coords_, *promptLabel_;
   QWidget* promptBar_;
   QHBoxLayout* promptButtons_;
+  QLineEdit* cmdLine_;
+  QPushButton* escBtn_;
   QComboBox* layerBox_;
   QToolButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
   bool frameNext_ = true;
