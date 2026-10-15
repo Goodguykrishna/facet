@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Facet VERSION 0.5.0 LANGUAGES CXX)
+project(Facet VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,7 +26,8 @@ add_library(facet_core STATIC
   src/core/builders_solids.cpp
   src/core/builders_transform.cpp
   src/core/builders_model.cpp
-  src/core/builders_more.cpp)
+  src/core/builders_more.cpp
+  src/core/handles.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold)
 

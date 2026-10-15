@@ -36,6 +36,12 @@ class Viewport : public QRhiWidget {
   ViewKind viewKind() const { return kind_; }
   void setOrtho(bool on) { ortho_ = on; }
   void setOsnap(int mask) { osnap_ = mask; update(); }
+  /** Blender modal transform on the selection: 'G' move, 'R' rotate, 'S' scale. X/Y/Z lock an axis,
+      typed numbers give exact values, Enter / click confirm, Esc / right-click cancel. */
+  bool startModal(char kind);
+  bool modalActive() const { return modal_ != 0; }
+  void setGrid(bool on) { gridOn_ = on; update(); }
+  bool gridOn() const { return gridOn_; }
   /** For automated UI tests: screen position of a world point, and whether the GPU shows the latest result. */
   QPointF screenOf(const facet::V3& p) const { return project(p); }
   /** Camera / tool / display state, for the UI audit's "did this button do anything" check. */
@@ -52,6 +58,8 @@ class Viewport : public QRhiWidget {
   void cursorMoved(const facet::V3& p, const QString& plane, const QString& snap);
   void activated(Viewport* v);
   void measured(const QString& text);
+  void modalInfo(const QString& text);  // header text while G/R/S runs (empty = finished)
+  void handleEdited(const QString& nodeId, const std::string& key, double value, bool live);  // Viewport Control Handle drag
   void xformEdited(const QString& nodeId, const std::string& xf, double scale, bool live);
 
  protected:
@@ -137,4 +145,19 @@ class Viewport : public QRhiWidget {
   double s0_ = 1;
   facet::V3 pivot_{};
   float gizmoLen_ = 5;
+
+  // Viewport Control Handles of the open Dynamic Command
+  int ctrlHandleAt(QPointF p) const;
+  int vpHot_ = -1, vpDrag_ = -1;
+  double vpV0_ = 0;
+  facet::CtrlHandle vpGrab_;
+
+  // modal G / R / S
+  char modal_ = 0;
+  int modalAxis_ = -1;
+  QString typed_;
+  QPointF modalStart_;
+  void modalUpdate(bool live);
+  void modalEnd(bool apply);
+  bool gridOn_ = true;
 };

@@ -256,6 +256,7 @@ BuilderDef ringFromCurve() {
     Output o;
     o.kind = Kind::Solid;
     o.metal = n.str("metal");
+    o.curve = in->curve;  // its rail: the Viewport Control Handles sit on it
     o.solid = fromManifold(toManifold(loft(rings, true)));
     return o;
   };

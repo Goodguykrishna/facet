@@ -334,7 +334,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     cb->setVertexInput(0, 1, &in);
     cb->draw(quint32(d.vertices));
   };
-  if (!studio) for (auto& g : grid_) drawLines(g);
+  if (!studio && gridOn_) for (auto& g : grid_) drawLines(g);
   for (auto& d : draws_) if (d.kind == 2) drawLines(d);
   if (!ov.empty()) {
     cb->setGraphicsPipeline(overlayPipe_.get());
@@ -530,6 +530,23 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     loop(hover_ + hoverN_ * 0.02, x, y, placeR_, placeR_, accent, 48);
     seg(hover_, hover_ + hoverN_ * (placeR_ * 1.5), accent);
   }
+  // Viewport Control Handles (open Dynamic Command): cyan diamonds with a direction arrow, gold when hot
+  if (auto it = doc_->result().handles.find(doc_->editing().toStdString()); tool_ == Tool::Select && !doc_->editing().isEmpty() && it != doc_->result().handles.end()) {
+    const double L = dist_ * 0.03;
+    for (int i = 0; i < int(it->second.size()); i++) {
+      const auto& h = i == vpDrag_ ? vpGrab_ : it->second[i];
+      V3 at = i == vpDrag_ ? h.at : h.at, d = h.dir;
+      V3 p1 = norm(facet::cross(d, std::fabs(d.z) < 0.9 ? V3{0, 0, 1} : V3{1, 0, 0})), p2 = facet::cross(d, p1);
+      QVector4D c = (i == vpHot_ || i == vpDrag_) ? accent : QVector4D(0.3f, 0.9f, 1.0f, 1);
+      if (i == vpDrag_) at = it->second[i].at;  // follow the rebuilt geometry while dragging
+      seg(at + p1 * L, at + p2 * L, c); seg(at + p2 * L, at - p1 * L, c); seg(at - p1 * L, at - p2 * L, c); seg(at - p2 * L, at + p1 * L, c);
+      seg(at + p1 * (L * 0.5), at - p1 * (L * 0.5), c); seg(at + p2 * (L * 0.5), at - p2 * (L * 0.5), c);
+      V3 tip = at + d * (L * 2.6);
+      seg(at + d * L, tip, c);
+      seg(tip, tip - d * (L * 0.7) + p1 * (L * 0.4), c);
+      seg(tip, tip - d * (L * 0.7) - p1 * (L * 0.4), c);
+    }
+  }
   // gumball
   V3 lo, hi;
   if (tool_ == Tool::Select && gumball_ && selectionBounds(lo, hi)) {
@@ -556,6 +573,105 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       seg(sq - o1 * b - o2 * b, sq + o1 * b - o2 * b, cs); seg(sq + o1 * b - o2 * b, sq + o1 * b + o2 * b, cs);
     }
   }
+}
+
+// ---------------- Blender modal transform ----------------
+bool Viewport::startModal(char kind) {
+  if (modal_ || tool_ != Tool::Select || doc_->selected().isEmpty()) return false;
+  V3 lo, hi;
+  if (!selectionBounds(lo, hi)) return false;
+  Node* n = doc_->node(doc_->selected());
+  if (!n) return false;
+  bool ident;
+  xf0_ = nodeXform(*n, s0_, ident);
+  pivot_ = (lo + hi) * 0.5;
+  modal_ = kind;
+  modalAxis_ = -1;
+  typed_.clear();
+  modalStart_ = mapFromGlobal(QCursor::pos());
+  setFocus();
+  modalUpdate(true);
+  return true;
+}
+void Viewport::modalUpdate(bool live) {
+  const V3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const char* an[3] = {"X", "Y", "Z"};
+  Frame f = xf0_;
+  double s = s0_;
+  bool ok = false;
+  const double typed = typed_.toDouble(&ok);
+  const QPointF m = mapFromGlobal(QCursor::pos()), total = m - modalStart_;
+  QString info;
+  if (modal_ == 'G') {
+    V3 mv{0, 0, 0};
+    if (modalAxis_ >= 0) {
+      V3 a = axes[modalAxis_];
+      QPointF dir = project(pivot_ + a * 10.0) - project(pivot_);
+      double ppm = std::hypot(dir.x(), dir.y()) / 10.0;
+      double mm = ok ? typed : ppm > 1e-6 ? QPointF::dotProduct(total, dir / (ppm * 10.0)) / ppm : 0;
+      if (!ok && snap_ > 0) mm = std::round(mm / snap_) * snap_;
+      mv = a * mm;
+      info = QString("Move  %1 %2 mm").arg(an[modalAxis_]).arg(mm, 0, 'f', 3);
+    } else {  // free: in the view plane
+      float y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
+      QVector3D right(-std::sin(y), std::cos(y), 0);
+      QVector3D up = QVector3D::crossProduct(QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)), right);
+      QPointF dr = project(pivot_ + V3{right.x(), right.y(), right.z()} * 10.0) - project(pivot_);
+      double ppm = std::max(1e-6, std::hypot(dr.x(), dr.y()) / 10.0);
+      QVector3D w = (right * float(total.x()) - up * float(total.y())) / float(ppm);
+      mv = {w.x(), w.y(), w.z()};
+      if (snap_ > 0) mv = {std::round(mv.x / snap_) * snap_, std::round(mv.y / snap_) * snap_, std::round(mv.z / snap_) * snap_};
+      info = QString("Move  Δ %1, %2, %3 mm").arg(mv.x, 0, 'f', 2).arg(mv.y, 0, 'f', 2).arg(mv.z, 0, 'f', 2);
+    }
+    f.o = xf0_.o + mv;
+  } else if (modal_ == 'R') {
+    V3 toEye{eye().x() - pivot_.x, eye().y() - pivot_.y, eye().z() - pivot_.z};
+    V3 a = modalAxis_ >= 0 ? axes[modalAxis_] : norm(toEye);
+    QPointF c = project(pivot_);
+    double ang;
+    if (ok) ang = typed * DEG;
+    else {
+      double a0 = std::atan2(modalStart_.y() - c.y(), modalStart_.x() - c.x()), a1 = std::atan2(m.y() - c.y(), m.x() - c.x());
+      ang = (a0 - a1) * (dot(a, toEye) > 0 ? 1 : -1);
+      ang = std::round(ang / (5 * DEG)) * (5 * DEG);
+    }
+    f.x = rotateAbout(xf0_.x, a, ang); f.y = rotateAbout(xf0_.y, a, ang); f.z = rotateAbout(xf0_.z, a, ang);
+    f.o = rotateAbout(xf0_.o - pivot_, a, ang) + pivot_;
+    info = QString("Rotate  %1 %2°").arg(modalAxis_ >= 0 ? an[modalAxis_] : "view").arg(ang / DEG, 0, 'f', 1);
+  } else {
+    QPointF c = project(pivot_);
+    double d0 = std::max(4.0, std::hypot(modalStart_.x() - c.x(), modalStart_.y() - c.y()));
+    double k = ok ? typed : std::round(std::hypot(m.x() - c.x(), m.y() - c.y()) / d0 * 100) / 100;
+    k = std::max(0.01, k);
+    s = s0_ * k;
+    f.o = pivot_ + (xf0_.o - pivot_) * k;
+    info = QString("Scale  × %1").arg(k, 0, 'f', 3);
+  }
+  if (!typed_.isEmpty()) info += "   [" + typed_ + "]";
+  emit modalInfo(info + "   ·   X/Y/Z axis · type a value · Enter/click OK · Esc cancel");
+  emit xformEdited(doc_->selected(), xformString(f), s, live);
+  update();
+}
+void Viewport::modalEnd(bool apply) {
+  if (!modal_) return;
+  if (apply) modalUpdate(false);
+  else emit xformEdited(doc_->selected(), xformString(xf0_), s0_, false);
+  modal_ = 0;
+  emit modalInfo({});
+  update();
+}
+
+int Viewport::ctrlHandleAt(QPointF p) const {
+  if (tool_ != Tool::Select) return -1;
+  auto it = doc_->result().handles.find(doc_->editing().toStdString());
+  if (doc_->editing().isEmpty() || it == doc_->result().handles.end()) return -1;
+  int best = -1;
+  double bd = 11;
+  for (int i = 0; i < int(it->second.size()); i++) {
+    QPointF s = project(it->second[i].at);
+    if (double d = std::hypot(p.x() - s.x(), p.y() - s.y()); d < bd) { bd = d; best = i; }
+  }
+  return best;
 }
 
 Viewport::Handle Viewport::handleAt(QPointF p) const {
@@ -685,10 +801,18 @@ void Viewport::finishDrawing() {
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
   emit activated(this);
+  if (modal_) { modalEnd(e->button() == Qt::LeftButton); return; }
   last_ = press_ = e->position();
   button_ = e->button();
   dragged_ = false;
   if (e->button() == Qt::LeftButton && tool_ == Tool::Select) {
+    if (int vi = ctrlHandleAt(e->position()); vi >= 0) {
+      vpDrag_ = vi;
+      vpGrab_ = doc_->result().handles.at(doc_->editing().toStdString())[vi];
+      Node* n = doc_->node(doc_->editing());
+      vpV0_ = n ? n->num(vpGrab_.key) : 0;
+      return;
+    }
     Handle h = handleAt(e->position());
     if (h != Handle::None) {
       drag_ = h;
@@ -704,6 +828,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
   mouse_ = e->position();
+  if (modal_) { modalUpdate(true); return; }
   QPointF d = e->position() - last_;
   last_ = e->position();
   // hover state for tools and gumball
@@ -731,6 +856,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     if (hoverOk_) emit cursorMoved(hover_, cplane(), snapped_ ? snapLabel_ : QString());
     update();
   } else if (button_ == Qt::NoButton) {
+    if (int vi = ctrlHandleAt(mouse_); vi != vpHot_) { vpHot_ = vi; setCursor(vi >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor); update(); }
     Handle h = handleAt(mouse_);
     if (h != hot_) { hot_ = h; update(); }
     V3 q;
@@ -740,6 +866,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
   if ((e->position() - press_).manhattanLength() > 3) dragged_ = true;
   if (!dragged_) return;
 
+  if (vpDrag_ >= 0) {  // Viewport Control Handle: distance along its arrow → parameter
+    QPointF s0p = project(vpGrab_.at), s1p = project(vpGrab_.at + vpGrab_.dir * 10.0);
+    QPointF dir = s1p - s0p;
+    double pxPerMm = std::hypot(dir.x(), dir.y()) / 10.0;
+    if (pxPerMm < 1e-6) return;  // arrow points at the camera: use another view
+    QPointF total = e->position() - press_;
+    double mm = QPointF::dotProduct(total, dir / (pxPerMm * 10.0)) / pxPerMm;
+    if (e->modifiers() & Qt::ShiftModifier) mm *= 0.2;  // fine
+    emit handleEdited(doc_->editing(), vpGrab_.key, vpGrab_.map(vpV0_, mm), true);
+    update();
+    return;
+  }
   if (drag_ != Handle::None) {  // gumball drag
     const QString id = doc_->selected();
     Frame f = xf0_;
@@ -791,6 +929,12 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
   const Qt::MouseButton b = button_;
   button_ = Qt::NoButton;
+  if (vpDrag_ >= 0) {
+    if (dragged_) if (Node* n = doc_->node(doc_->editing())) emit handleEdited(doc_->editing(), vpGrab_.key, n->num(vpGrab_.key), false);
+    vpDrag_ = -1;
+    update();
+    return;
+  }
   if (drag_ != Handle::None) {
     if (dragged_) {
       bool ident;
@@ -891,6 +1035,16 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (modal_) {
+    const int k = e->key();
+    if (k == Qt::Key_Escape) { modalEnd(false); return; }
+    if (k == Qt::Key_Return || k == Qt::Key_Enter) { modalEnd(true); return; }
+    if (k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z) { int a = k - Qt::Key_X; modalAxis_ = modalAxis_ == a ? -1 : a; modalUpdate(true); return; }
+    if ((k >= Qt::Key_0 && k <= Qt::Key_9) || k == Qt::Key_Period || k == Qt::Key_Minus) { typed_ += e->text(); modalUpdate(true); return; }
+    if (k == Qt::Key_Backspace) { typed_.chop(1); modalUpdate(true); return; }
+    if (k == Qt::Key_G || k == Qt::Key_R || k == Qt::Key_S) { const char nk = char(k); modalEnd(false); startModal(nk); return; }
+    return;
+  }
   if (e->key() == Qt::Key_Escape) {
     if (tool_ != Tool::Select) { pts_.clear(); emit cancelTool(); update(); return; }
   }
@@ -920,6 +1074,10 @@ void Viewport::wheelEvent(QWheelEvent* e) {
   update();
 }
 bool Viewport::event(QEvent* e) {
+  if (e->type() == QEvent::ShortcutOverride && (modal_ || tool_ != Tool::Select)) {  // G/R/S keys and drawing tools see X/Y/Z, digits, Enter, Esc first
+    auto* k = static_cast<QKeyEvent*>(e);
+    if (modal_ || k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter || k->key() == Qt::Key_Escape || k->key() == Qt::Key_Backspace) { e->accept(); return true; }
+  }
   if (e->type() == QEvent::NativeGesture) {
     auto* g = static_cast<QNativeGestureEvent*>(e);
     if (g->gestureType() == Qt::ZoomNativeGesture) { dist_ = std::clamp(dist_ / (1.f + float(g->value())), 1.f, 3000.f); update(); return true; }

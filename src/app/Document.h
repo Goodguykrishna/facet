@@ -103,6 +103,7 @@ class Document : public QObject {
   std::shared_ptr<const facet::Result> result_ = std::make_shared<facet::Result>();
   QFutureWatcher<std::shared_ptr<const facet::Result>> watcher_;
   bool busy_ = false, pending_ = false;
+  int rev_ = 0, runningRev_ = 0, builtRev_ = 0;
  public:
-  bool resultMatchesNodes() const { return result_->kinds.size() == nodes_.size() && !busy_ && !pending_; }
+  bool resultMatchesNodes() const { return builtRev_ == rev_ && !busy_ && !pending_; }
 };

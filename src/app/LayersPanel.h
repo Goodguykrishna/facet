@@ -14,4 +14,5 @@ class LayersPanel : public QWidget {
  private:
   Document* doc_;
   QTreeWidget* tree_;
+  bool refreshing_ = false;
 };

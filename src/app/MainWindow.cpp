@@ -26,6 +26,8 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QPushButton>
+#include <QClipboard>
+#include <QShortcut>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QInputDialog>
@@ -145,6 +147,20 @@ QWidget* MainWindow::buildViewports() {
       coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
                            .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
     });
+    connect(v, &Viewport::handleEdited, this, [this](const QString& id, const std::string& key, double val, bool live) {
+      Node* n = doc_->node(id);
+      const BuilderDef* def = n ? builder(n->type) : nullptr;
+      if (!def) return;
+      for (auto& pd : def->params)
+        if (pd.key == key) {
+          double mn = pd.min, mx = pd.max, st = pd.step;
+          if (n->type == "ringRail" && key == "size") { const auto& sz = sizeSystem(n->str("region")); mn = sz.min; mx = sz.max; st = sz.step; }
+          val = std::clamp(std::round(val / st) * st, mn, mx);
+          setPrompt(QString("<b>%1</b> = %2 %3   ·   Shift = fine   ·   Enter to accept").arg(qs(pd.label)).arg(val, 0, 'g', 6).arg(qs(pd.unit)));
+        }
+      doc_->setParam(id, key, val, live);
+      if (!live) { refreshProperties(); setPrompt({}); }
+    });
     connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
       if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // moving something else ends the open command
       doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
@@ -183,7 +199,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   pb->addLayout(promptButtons_);
   cmdLine_ = new QLineEdit;
   cmdLine_->setObjectName("cmdLine");
-  cmdLine_->setPlaceholderText("type a command, or  size 9  /  L 6.5  while editing · Enter");
+  cmdLine_->setPlaceholderText("Command  (or  size 9  while editing)");
   cmdLine_->setFixedWidth(340);
   connect(cmdLine_, &QLineEdit::returnPressed, this, [this] { const QString t = cmdLine_->text().trimmed(); cmdLine_->clear(); runCommandLine(t); });
   pb->addWidget(cmdLine_);
@@ -262,7 +278,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   libScroll->setWidget(library_);
   libDock_ = dock("Gem Library", "gemlibrary", libScroll);
   addDockWidget(Qt::LeftDockWidgetArea, libDock_);
-  resizeDocks({libDock_}, {300}, Qt::Horizontal);
+  resizeDocks({libDock_}, {330}, Qt::Horizontal);
   connect(library_, &GemLibrary::createAtOrigin, this, [this] { doc_->addNodeWith("gem", library_->params(), false); });
   connect(library_, &GemLibrary::placeOnMetal, this, [this] { runBuilder("gemsOnSurface", library_->params()); });
   connect(library_, &GemLibrary::placeOnCurve, this, [this] { runBuilder("gemsOnCurve", library_->params()); });
@@ -285,13 +301,16 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   buildMenus();
   buildToolbar();
   buildStatusBar();
+  buildKeymap();
   setPrompt({});
 
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
+    if (refreshingHistory_) return;
     auto items = history_->selectedItems();
     if (!items.isEmpty()) doc_->select(items[0]->data(0, Qt::UserRole).toString());
   });
   connect(history_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int col) {
+    if (refreshingHistory_) return;
     QString id = it->data(0, Qt::UserRole).toString();
     if (col == 0) if (Node* n = doc_->node(id); n && qs(n->name) != it->text(0)) doc_->renameNode(id, it->text(0));
   });
@@ -319,6 +338,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     m.addAction(svgIcon("trash"), "Delete", [=] { doc_->removeNode(id); });
     m.exec(history_->viewport()->mapToGlobal(pt));
   });
+  // never leave the window without keyboard focus: when the focused widget disappears (panels rebuild),
+  // macOS stops delivering shortcuts until the user clicks. Give focus back to the active view.
+  connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+    if (now || !isActiveWindow()) return;
+    QTimer::singleShot(0, this, [this] { if (!QApplication::focusWidget() && isActiveWindow() && view_) view_->setFocus(); });
+  });
   connect(doc_, &Document::editChanged, this, [this] { if (!pending_ && view_ && view_->tool() == Viewport::Tool::Select) setPrompt({}); });
   connect(history_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) { if (col == 0) { doc_->select(it->data(0, Qt::UserRole).toString()); editSelected(); } });
   connect(doc_, &Document::structureChanged, this, [this] { refreshHistory(); refreshProperties(); refreshTitle(); refreshInfo(); });
@@ -326,9 +351,9 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(doc_, &Document::designLoaded, this, [this] { frameNext_ = true; });
   connect(doc_, &Document::layersChanged, this, [this] {
     QSignalBlocker b(layerBox_);
-    layerBox_->clear();
-    layerBox_->addItem("Layer: auto by type", QString());
-    for (auto& l : doc_->layers()) layerBox_->addItem("Layer: " + l.name, l.id);
+    QList<QPair<QString, QVariant>> items{{"Layer: auto by type", QString()}};
+    for (auto& l : doc_->layers()) items.append({"Layer: " + l.name, l.id});
+    syncCombo(layerBox_, items);
     layerBox_->setCurrentIndex(std::max(0, layerBox_->findData(doc_->currentLayer())));
   });
   connect(doc_, &Document::evaluated, this, [this] {
@@ -396,6 +421,9 @@ void MainWindow::buildStatusBar() {
   osnapBtn_->setMenu(osMenu);
   osnapBtn_->setPopupMode(QToolButton::MenuButtonPopup);
   connect(osnapBtn_, &QToolButton::toggled, this, [this, mask](bool on) { for (auto* w : views_) w->setOsnap(on ? *mask : 0); });
+  auto* keys = new QLabel("<b>G</b> move  <b>R</b> rotate  <b>S</b> scale  <b>Tab</b> edit  <b>⇧A</b> add  <b>F3</b> search  <b>Z</b> shading  <b>`</b> views");
+  keys->setObjectName("keyHints");
+  statusBar()->addWidget(keys);
   status_ = new QLabel;
   status_->setObjectName("stats");
   statusBar()->addPermanentWidget(status_);
@@ -886,8 +914,128 @@ void MainWindow::buildMenus() {
   });
   auto* help = mb->addMenu("&Help");
   help->addAction("About Facet", this, [this] {
-    QMessageBox::about(this, "Facet", "<b>Facet</b> 0.5<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
+    QMessageBox::about(this, "Facet", "<b>Facet</b> 0.6<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
   });
+}
+
+// ---------------------------------------------------------------- keymap: Blender's keys + MatrixGold's hotkeys
+
+// Blender-style pie: options around the cursor, click one (or Esc)
+void MainWindow::pie(const QString& title, const std::vector<std::pair<QString, std::function<void()>>>& items) {
+  auto* p = new QWidget(this, Qt::Popup | Qt::FramelessWindowHint);
+  p->setAttribute(Qt::WA_TranslucentBackground);
+  p->setAttribute(Qt::WA_DeleteOnClose);
+  const int R = 110, W = 2 * R + 160, H = 2 * R + 60;
+  p->resize(W, H);
+  auto* cap = new QLabel(title, p);
+  cap->setObjectName("pieTitle");
+  cap->adjustSize();
+  cap->move(W / 2 - cap->width() / 2, H / 2 - cap->height() / 2);
+  const int n = int(items.size());
+  for (int i = 0; i < n; i++) {
+    // Blender order: W, E, S, N, NW, NE, SW, SE
+    static const double ang[8] = {180, 0, 270, 90, 135, 45, 225, 315};
+    double a = (n <= 8 ? ang[i] : 360.0 * i / n) * PI / 180;
+    auto* b = new QPushButton(items[i].first, p);
+    b->setObjectName("pieBtn");
+    b->adjustSize();
+    b->move(int(W / 2 + R * std::cos(a) - b->width() / 2), int(H / 2 - R * 0.75 * std::sin(a) - b->height() / 2));
+    connect(b, &QPushButton::clicked, this, [p, f = items[i].second] { p->close(); f(); });
+  }
+  p->move(QCursor::pos() - QPoint(W / 2, H / 2));
+  p->show();
+}
+
+// Shift+A: every command by tab at the cursor (Blender's Add menu)
+void MainWindow::addMenuAtCursor() {
+  QMenu m;
+  QMap<QString, QMenu*> sub;
+  for (auto& c : cmds_) {
+    if (c.tab == "File" || c.tab == "View" || c.tab == "Analyze") continue;
+    if (!sub.contains(c.tab)) sub[c.tab] = m.addMenu(c.tab);
+    sub[c.tab]->addAction(c.icon, c.label, this, [this, id = c.id] { runCommand(id); });
+  }
+  m.exec(QCursor::pos());
+}
+
+void MainWindow::buildKeymap() {
+  auto key = [this](QKeySequence k, std::function<void()> f) {
+    auto* sc = new QShortcut(k, this);
+    sc->setContext(Qt::WindowShortcut);
+    connect(sc, &QShortcut::activated, this, f);
+  };
+  auto views = [this] { return view_; };
+  // Blender
+  for (char k : {'G', 'R', 'S'}) key(QKeySequence(Qt::Key(k)), [this, k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first (click it), then G / R / S"); });
+  key(QKeySequence(Qt::Key_Tab), [this] { if (doc_->editing().isEmpty()) editSelected(); else doc_->acceptEdit(); });
+  key(QKeySequence(Qt::SHIFT | Qt::Key_A), [this] { addMenuAtCursor(); });
+  key(QKeySequence(Qt::SHIFT | Qt::Key_D), [this] { if (doc_->selected().isEmpty()) return; doc_->duplicateNode(doc_->selected()); QTimer::singleShot(0, this, [this] { if (view_) view_->startModal('G'); }); });
+  key(QKeySequence(Qt::Key_F3), [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
+  key(QKeySequence(Qt::Key_H), [this] { if (!doc_->selected().isEmpty()) doc_->setVisible(doc_->selected(), false); });
+  key(QKeySequence(Qt::ALT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
+  key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (qs(n.id) != doc_->selected() && n.visible) doc_->setVisible(qs(n.id), false); });
+  key(QKeySequence(Qt::Key_Home), [this] { for (auto* v : views_) v->frameAll(); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_Space), [this] { int i = int(std::find(views_.begin(), views_.end(), view_) - views_.begin()); maximizeView(maximized_ == i ? -1 : i); });
+  key(QKeySequence(Qt::Key_N), [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "properties") d->setVisible(!d->isVisible()); });
+  key(QKeySequence(Qt::Key_T), [this] { for (auto* t : findChildren<QToolBar*>()) if (t->objectName() == "leftTools") t->setVisible(!t->isVisible()); });
+  // views: Blender numbers (emulated numpad on Mac keyboards) and the ` pie
+  auto setKind = [this](Viewport::ViewKind k) { if (view_) { view_->setViewKind(k); view_->frameAll(); } };
+  key(QKeySequence(Qt::Key_1), [=] { setKind(Viewport::ViewKind::Front); });
+  key(QKeySequence(Qt::Key_3), [=] { setKind(Viewport::ViewKind::Right); });
+  key(QKeySequence(Qt::Key_7), [=] { setKind(Viewport::ViewKind::Top); });
+  key(QKeySequence(Qt::Key_5), [=] { setKind(Viewport::ViewKind::Perspective); });
+  key(QKeySequence(Qt::Key_QuoteLeft), [=] {
+    pie("View", {{"Front  1", [=] { setKind(Viewport::ViewKind::Front); }}, {"Right  3", [=] { setKind(Viewport::ViewKind::Right); }},
+                 {"Perspective  5", [=] { setKind(Viewport::ViewKind::Perspective); }}, {"Top  7", [=] { setKind(Viewport::ViewKind::Top); }},
+                 {"Frame all", [this] { for (auto* v : views_) v->frameAll(); }}, {"Maximise", [this] { int i = int(std::find(views_.begin(), views_.end(), view_) - views_.begin()); maximizeView(maximized_ == i ? -1 : i); }}});
+  });
+  key(QKeySequence(Qt::Key_Z), [this] {
+    pie("Shading", {{"Clay", [this] { runCommand("v_clay"); }}, {"Studio", [this] { runCommand("v_studio"); }},
+                    {"Material", [this] { runCommand("v_material"); }}, {"Grid on/off  F7", [this] { for (auto* v : views_) v->setGrid(!v->gridOn()); }}});
+  });
+  // MatrixGold hotkeys
+  key(QKeySequence(Qt::Key_F5), [this] { editSelected(); });
+  key(QKeySequence(Qt::Key_F6), [this] {  // context menu for the selection
+    QMenu m;
+    const QString id = doc_->selected();
+    if (!id.isEmpty()) {
+      m.addAction("Edit   F5", this, [this] { editSelected(); });
+      m.addAction("Move   G", this, [this] { if (view_) view_->startModal('G'); });
+      m.addAction("Rotate   R", this, [this] { if (view_) view_->startModal('R'); });
+      m.addAction("Scale   S", this, [this] { if (view_) view_->startModal('S'); });
+      m.addAction("Duplicate   ⌘D", this, [this, id] { doc_->duplicateNode(id); });
+      m.addAction("Hide   H", this, [this, id] { doc_->setVisible(id, false); });
+      m.addAction("Delete   X", this, [this, id] { doc_->removeNode(id); });
+      m.addSeparator();
+    }
+    m.addAction("Add…   ⇧A", this, [this] { addMenuAtCursor(); });
+    m.addAction("Show all   ⌥H", this, [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
+    m.exec(QCursor::pos());
+  });
+  key(QKeySequence(Qt::Key_F7), [this] { for (auto* v : views_) v->setGrid(!v->gridOn()); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { runBuilder("mirror", {{"axis", std::string("x")}}); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_F2), [this] { runBuilder("mirror", {{"axis", std::string("y")}}); });
+  key(QKeySequence::Copy, [this] {
+    Node* n = doc_->node(doc_->selected());
+    if (!n) return;
+    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson({*n})).toJson(QJsonDocument::Compact)));
+    setPrompt(QString("Copied <b>%1</b>: ⌘V to paste").arg(qs(n->name)));
+  });
+  key(QKeySequence::Paste, [this] {
+    const auto nodes = Document::fromJson(QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8()).object());
+    if (nodes.empty() || !builder(nodes.front().type)) return;
+    auto p = nodes.front().p;
+    p.erase("_layer");
+    doc_->addNodeWith(nodes.front().type, p, false);
+  });
+  key(QKeySequence::Cut, [this] {
+    Node* n = doc_->node(doc_->selected());
+    if (!n) return;
+    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson({*n})).toJson(QJsonDocument::Compact)));
+    doc_->removeNode(qs(n->id));
+  });
+  for (auto* v : views_) connect(v, &Viewport::modalInfo, this, [this](const QString& t) { setPrompt(t); });
+  (void)views;
 }
 
 // ---------------------------------------------------------------- analysis, reports, exchange
@@ -1072,7 +1220,8 @@ void MainWindow::techReport() {
 }
 
 void MainWindow::refreshHistory() {
-  QSignalBlocker block(history_);
+  // a guard, not QSignalBlocker: blocking the tree's signals leaves Qt's accessibility row cache stale
+  refreshingHistory_ = true;
   const auto& nodes = doc_->nodes();
   // update rows in place; only add/remove the difference (wiping the tree each change flickers and
   // makes macOS accessibility clients query rows that no longer exist)
@@ -1088,11 +1237,20 @@ void MainWindow::refreshHistory() {
     item->setToolTip(1, it->visible ? "Hide" : "Show");
     item->setData(0, Qt::UserRole, qs(it->id));
     item->setFlags(item->flags() | Qt::ItemIsEditable);
-    item->setSelected(qs(it->id) == doc_->selected());
     QFont f = item->font(0);
     f.setBold(qs(it->id) == doc_->editing());
     item->setFont(0, f);
   }
+  // select a tick later: rows added and selected in one go make Qt's macOS accessibility read a stale row count
+  QTimer::singleShot(0, this, [this] {
+    refreshingHistory_ = true;
+    for (int r = 0; r < history_->topLevelItemCount(); r++) {
+      auto* item = history_->topLevelItem(r);
+      item->setSelected(item->data(0, Qt::UserRole).toString() == doc_->selected());
+    }
+    refreshingHistory_ = false;
+  });
+  refreshingHistory_ = false;
 }
 
 void MainWindow::refreshProperties() {

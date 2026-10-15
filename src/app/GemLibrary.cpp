@@ -165,11 +165,13 @@ void GemLibrary::fillShapes() {
 }
 void GemLibrary::fillStyles() {
   const std::string shape = std::get<std::string>(p_["shape"]);
-  styles_->clear();
-  for (auto& c : cutStyles()) {
-    auto* it = new QListWidgetItem(gemThumb(c.key == "briolette" ? "pear" : shape, c.key), qs(c.label), styles_);
+  int i = 0;
+  for (auto& c : cutStyles()) {  // redraw icons in place; the items themselves stay
+    QListWidgetItem* it = i < styles_->count() ? styles_->item(i) : new QListWidgetItem(qs(c.label), styles_);
+    it->setIcon(gemThumb(c.key == "briolette" ? "pear" : shape, c.key));
     it->setData(Qt::UserRole, qs(c.key));
     it->setToolTip(qs(c.label));
+    i++;
   }
 }
 
@@ -200,14 +202,14 @@ void GemLibrary::refresh() {
   title_->setText(QString("<b>%1</b> · %2<br>%3 × %4 × %5 mm · <b>%6 ct</b>")
                       .arg(qs(gs.label).toUpper(), qs(cutStyle(s.cut).label))
                       .arg(s.L, 0, 'f', 2).arg(s.W, 0, 'f', 2).arg(t.crown + t.pav + t.girdle, 0, 'f', 2).arg(t.carat, 0, 'f', 3));
-  chart_->clear();
-  chart_->addItem("Pick a standard size…");
+  QList<QPair<QString, QVariant>> chart{{"Pick a standard size…", QVariant()}};
   for (auto [L, W] : gs.presets) {
     GemSpec q = s;
     q.L = L; q.W = square ? L : W;
     double ct = gemTemplate(q).carat;
-    chart_->addItem(L == W || square ? QString("%1 mm  ·  %2 ct").arg(L, 0, 'f', 2).arg(ct, 0, 'f', 3) : QString("%1 × %2 mm  ·  %3 ct").arg(L, 0, 'f', 2).arg(W, 0, 'f', 2).arg(ct, 0, 'f', 3), QVariantList{L, W});
+    chart.append({L == W || square ? QString("%1 mm  ·  %2 ct").arg(L, 0, 'f', 2).arg(ct, 0, 'f', 3) : QString("%1 × %2 mm  ·  %3 ct").arg(L, 0, 'f', 2).arg(W, 0, 'f', 2).arg(ct, 0, 'f', 3), QVariantList{L, W}});
   }
+  syncCombo(chart_, chart);
   L_->setValue(s.L);
   W_->setValue(std::get<double>(p_["W"]));
   W_->setVisible(!square && cut != "pearl");

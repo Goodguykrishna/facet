@@ -1,4 +1,7 @@
 #include <QApplication>
+#include <QWindow>
+#include <qpa/qwindowsysteminterface.h>
+#include <execinfo.h>
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -99,6 +102,12 @@ QPushButton#dcBtn { padding: 4px 10px; }
 QLineEdit#cmdLine { background: #1b1b1e; border: 1px solid #3a3a40; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 12px; padding: 3px 8px; }
 QLineEdit#cmdLine:focus { border-color: #d4b35a; }
 QWidget:disabled { color: #77777d; }
+
+/* pie menus + key hints */
+QPushButton#pieBtn { background: #2b2b30; color: #eee; border: 1px solid #4a4a52; border-radius: 13px; padding: 6px 16px; font-weight: 600; }
+QPushButton#pieBtn:hover { background: #4772b3; border-color: #4772b3; }
+QLabel#pieTitle { color: #d4b35a; font-weight: 700; background: #1d1d20; border-radius: 8px; padding: 4px 10px; }
+QLabel#keyHints { color: #85858d; font-size: 11px; padding-left: 12px; }
 
 /* panels */
 QTabBar::tab { background: #202024; color: #9b9ba3; padding: 5px 12px; border: 0; border-top: 2px solid transparent; }
@@ -299,7 +308,111 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     d->removeNode(rr);
     waitIdle(w);
   }
+  // 7. Viewport Control Handles: drag the ring size and the stone size on the model
+  {
+    v->viewFrom({0, -1, 0});
+    w.runBuilder("ringRail");
+    waitIdle(w);
+    const QString rr = d->editing();
+    auto hs = d->result().handles.find(rr.toStdString());
+    check(hs != d->result().handles.end() && hs->second.size() == 1, "ring rail shows a size handle while editing");
+    if (hs != d->result().handles.end()) {
+      QPointF a = v->screenOf(hs->second[0].at), b = v->screenOf(hs->second[0].at + V3{0, 0, 1.0});
+      dragFrom(v, a, a + (b - a));  // pull 1 mm outward
+      waitIdle(w);
+      double sz = d->node(rr)->num("size");
+      std::printf("    size handle: 7 → %.2f\n", sz);
+      check(sz > 8.5 && sz < 10.5, "dragging the size handle 1 mm out grows the ring ≈2 US sizes");
+    }
+    QKeyEvent ent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(&w, &ent);
+    waitIdle(w);
+    w.runCommand("gem");
+    waitIdle(w);
+    const QString gid = d->editing();
+    v->viewFrom({0, 0, 1});
+    waitIdle(w);
+    auto gh = d->result().handles.find(gid.toStdString());
+    check(gh != d->result().handles.end() && !gh->second.empty() && gh->second[0].key == "L", "a gem shows its size handle");
+    if (gh != d->result().handles.end() && !gh->second.empty()) {
+      const double L0 = d->node(gid)->num("L");
+      QPointF a = v->screenOf(gh->second[0].at), b = v->screenOf(gh->second[0].at + gh->second[0].dir * 0.5);
+      dragFrom(v, a, a + (b - a));
+      waitIdle(w);
+      std::printf("    gem L: %.2f → %.2f\n", L0, d->node(gid)->num("L"));
+      check(std::fabs(d->node(gid)->num("L") - (L0 + 1.0)) < 0.05, "dragging the gem handle 0.5 mm grows the stone 1 mm");
+    }
+    QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&w, &esc);
+    waitIdle(w);
+    d->removeNode(rr);
+    waitIdle(w);
+  }
+  // 8. keymap through the real key path (shortcut map): G X 2 Enter, Tab, ⌘C/⌘V, H / ⌥H, Esc cancels a move
+  {
+    for (int tries = 0; tries < 20 && !w.isActiveWindow(); tries++) {  // macOS may keep focus on the terminal that launched us
+      w.activateWindow();
+      w.raise();
+      QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(w.windowHandle(), Qt::ActiveWindowFocusReason);
+      waitIdle(w, 100);
+    }
+    if (!w.isActiveWindow()) std::printf("  - keymap checks SKIPPED: macOS kept keyboard focus on another app\n");
+  }
+  if (w.isActiveWindow()) {
+    auto press = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier, const QString& txt = {}) {
+      QWindow* win = w.windowHandle();
+      if (!QWindowSystemInterface::handleShortcutEvent(win, 0, k, m, 0, 0, 0, txt))
+        QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(win, QEvent::KeyPress, k, m, txt);
+      QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(win, QEvent::KeyRelease, k, m, txt);
+      waitIdle(w);
+    };
+    v->setFocus();
+    const QString gem = QString::fromStdString(d->nodes().back().id);  // the custom gem
+    d->select(gem);
+    waitIdle(w);
+    double sc; bool idn;
+    auto xfo = [&] { return nodeXform(*d->node(gem), sc, idn).o; };
+    const V3 o0 = xfo();
+    press(Qt::Key_G, Qt::NoModifier, "g");
+    press(Qt::Key_X, Qt::NoModifier, "x");
+    press(Qt::Key_2, Qt::NoModifier, "2");
+    press(Qt::Key_Return);
+    std::printf("    G X 2: moved %.3f, %.3f, %.3f\n", xfo().x - o0.x, xfo().y - o0.y, xfo().z - o0.z);
+    check(std::fabs(xfo().x - o0.x - 2) < 1e-6 && std::fabs(xfo().y - o0.y) < 1e-6, "G X 2 Enter moves exactly 2 mm along X");
+    const V3 o1 = xfo();
+    press(Qt::Key_G, Qt::NoModifier, "g");
+    press(Qt::Key_Z, Qt::NoModifier, "z");
+    press(Qt::Key_5, Qt::NoModifier, "5");
+    press(Qt::Key_Escape);
+    check(len(xfo() - o1) < 1e-6, "Esc cancels a G move");
+    press(Qt::Key_Tab);
+    check(d->editing() == gem, "Tab opens the Dynamic Command (like F5)");
+    press(Qt::Key_Tab);
+    check(d->editing().isEmpty(), "Tab again accepts it");
+    const size_t n0 = d->nodes().size();
+    press(Qt::Key_C, Qt::ControlModifier, "c");
+    press(Qt::Key_V, Qt::ControlModifier, "v");
+    check(d->nodes().size() == n0 + 1 && d->nodes().back().type == "customGem", "⌘C ⌘V pastes a copy");
+    press(Qt::Key_Escape);  // cancel the pasted command
+    check(d->nodes().size() == n0, "Esc right after paste takes it back");
+    d->select(gem);
+    press(Qt::Key_H, Qt::NoModifier, "h");
+    check(!d->node(gem)->visible, "H hides the selection");
+    press(Qt::Key_H, Qt::AltModifier, "h");
+    check(d->node(gem)->visible, "⌥H shows everything again");
+    v->setFocus();
+    d->select(gem);
+    waitIdle(w);
+    press(Qt::Key_F7);
+    check(!v->gridOn(), "F7 toggles the grid");
+    press(Qt::Key_F7);
+  }
+  d->select(QString::fromStdString(ring.id));
+  w.editSelected();
+  v->viewFrom({0.3f, -1, 0.35f});
+  waitIdle(w);
   w.grab().save(shotDir + "/selftest.png");
+  w.escape();
   std::printf("selftest: %d failure(s); metal %.3f g, %d stones, %s\n", fails, d->result().stats.metalGrams, d->result().stats.stones, d->result().stats.watertight ? "watertight" : "NOT watertight");
   return fails;
 }
@@ -365,7 +478,8 @@ int runAudit(MainWindow& w, const QString& dir) {
         for (auto& fi : QDir(dir).entryInfoList(QDir::Files, QDir::Time)) if (exts.contains(fi.suffix())) { pendingFile = fi.absoluteFilePath(); break; }
       }
       if (pendingFile.isEmpty()) fd->reject();
-      else { fd->setDirectory(dir); fd->selectFile(QFileInfo(pendingFile).fileName()); static_cast<QDialog*>(fd)->accept(); }
+      else if (auto* name = fd->findChild<QLineEdit*>("fileNameEdit")) { name->setText(pendingFile); static_cast<QDialog*>(fd)->accept(); }  // typed full path: no wait for the folder to load
+      else { fd->selectFile(pendingFile); static_cast<QDialog*>(fd)->accept(); }
     } else if (auto* mb = qobject_cast<QMessageBox*>(m)) {
       boxes << mb->text().remove(QRegularExpression("<[^>]*>")).left(140).replace('\n', ' ');
       QAbstractButton* b = mb->button(QMessageBox::Discard);
@@ -383,14 +497,18 @@ int runAudit(MainWindow& w, const QString& dir) {
   d->exportStl(dir + "/scene.stl", false, nullptr);
   int bad = 0, n = 0;
   std::vector<Command> cmds = w.commands();
-  if (qEnvironmentVariableIsSet("FACET_AUDIT_PANELS_ONLY")) cmds.clear();
+  if (!qEnvironmentVariable("FACET_AUDIT_PANELS_ONLY").isEmpty()) cmds.clear();
+  if (!qEnvironmentVariable("FACET_AUDIT_ONLY").isEmpty()) {  // e.g. FACET_AUDIT_ONLY=line,circle
+    const QStringList only = qEnvironmentVariable("FACET_AUDIT_ONLY").split(',');
+    std::erase_if(cmds, [&](const Command& c) { return !only.contains(c.id); });
+  }
   for (const Command& c : cmds) {
     QElapsedTimer reset;
     reset.start();
     scene();
     if (reset.elapsed() > 3000) std::fprintf(stderr, "audit: slow scene reset %lld ms (ready %d, synced %d)\n", reset.elapsed(), int(d->resultMatchesNodes()), int(w.view_->synced()));
     // put the window in a state where the command has something to do
-    if (c.id == "redo") d->undo();
+    if (c.id == "redo") { d->acceptEdit(); d->undo(); }
     if (c.id == "revolve") d->select(d->addNodeWith("circle", {{"d", 3.0}, {"plane", std::string("front")}, {"cx", 6.0}}, false));  // bead profile beside the axis
     if (c.id == "v_material") for (auto* v : w.views_) v->setShading(Viewport::Shading::Clay);
     if (c.id == "v_four") w.maximizeView(0);
@@ -558,10 +676,20 @@ int runAudit(MainWindow& w, const QString& dir) {
 }
 
 int main(int argc, char** argv) {
+  if (qEnvironmentVariableIsSet("FACET_TRACE_WARNING"))  // debug: stack of whoever triggers a matching Qt warning
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
+      std::fprintf(stderr, "%s\n", qPrintable(m));
+      if (!m.contains(qEnvironmentVariable("FACET_TRACE_WARNING"))) return;
+      void* fr[40];
+      int n = backtrace(fr, 40);
+      char** sy = backtrace_symbols(fr, n);
+      for (int i = 2; i < n && i < 30; i++) std::fprintf(stderr, "    %s\n", sy[i]);
+      std::free(sy);
+    });
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");
-  QApplication::setApplicationVersion("0.5.0");
+  QApplication::setApplicationVersion("0.6.0");
   QApplication::setStyle(QStyleFactory::create("Fusion"));
   QPalette pal;
   pal.setColor(QPalette::Window, QColor(43, 43, 43));

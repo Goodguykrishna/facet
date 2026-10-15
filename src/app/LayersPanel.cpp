@@ -47,7 +47,13 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
   row->addWidget(assign, 1);
   v->addLayout(row);
 
-  auto current = [this]() -> QString { auto* it = tree_->currentItem(); return it ? it->data(0, Qt::UserRole).toString() : QString(); };
+  auto current = [this]() -> QString {  // highlighted layer, or the current one, or the first
+    if (!tree_->currentItem())
+      for (int i = 0; i < tree_->topLevelItemCount(); i++)
+        if (tree_->topLevelItem(i)->data(0, Qt::UserRole).toString() == doc_->currentLayer() || i + 1 == tree_->topLevelItemCount()) { tree_->setCurrentItem(tree_->topLevelItem(doc_->currentLayer().isEmpty() ? 0 : i)); break; }
+    auto* it = tree_->currentItem();
+    return it ? it->data(0, Qt::UserRole).toString() : QString();
+  };
   connect(add, &QPushButton::clicked, this, [this] {
     bool ok = false;
     QString name = QInputDialog::getText(this, "New layer", "Name", QLineEdit::Normal, "Layer", &ok);
@@ -70,6 +76,7 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
     }
   });
   connect(tree_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int col) {
+    if (refreshing_) return;
     if (col != 0) return;
     QString id = it->data(0, Qt::UserRole).toString();
     for (auto l : doc_->layers()) if (l.id == id && l.name != it->text(0)) { l.name = it->text(0); doc_->updateLayer(id, l); }
@@ -79,13 +86,17 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
 }
 
 void LayersPanel::refresh() {
-  QSignalBlocker b(tree_);
+  refreshing_ = true;  // guard, not QSignalBlocker (that leaves Qt's accessibility cache stale)
   // keep a row highlighted (the current layer by default) so Delete / Move always have a target
   const QString keep = tree_->currentItem() ? tree_->currentItem()->data(0, Qt::UserRole).toString() : doc_->currentLayer();
-  tree_->clear();
+  // reuse rows (wiping the tree makes macOS accessibility query rows that are gone)
+  const int nl = int(doc_->layers().size());
+  while (tree_->topLevelItemCount() > nl) delete tree_->takeTopLevelItem(tree_->topLevelItemCount() - 1);
+  while (tree_->topLevelItemCount() < nl) new QTreeWidgetItem(tree_);
   QTreeWidgetItem* highlight = nullptr;
+  int row = 0;
   for (auto& l : doc_->layers()) {
-    auto* it = new QTreeWidgetItem(tree_);
+    auto* it = tree_->topLevelItem(row++);
     if (l.id == keep) highlight = it;
     it->setIcon(0, swatch(l.color));
     it->setText(0, l.name);
@@ -99,5 +110,6 @@ void LayersPanel::refresh() {
     it->setToolTip(3, "Current layer: new objects go here");
     for (int c = 1; c < 4; c++) it->setTextAlignment(c, Qt::AlignCenter);
   }
-  tree_->setCurrentItem(highlight ? highlight : tree_->topLevelItem(0));
+  if (tree_->isVisible()) tree_->setCurrentItem(highlight ? highlight : tree_->topLevelItem(0));  // hidden: macOS accessibility trips over it
+  refreshing_ = false;
 }

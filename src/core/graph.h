@@ -92,13 +92,22 @@ struct Stats {
   std::vector<std::string> errors;
   bool watertight = true;
 };
+/** Matrix "Viewport Control Handle": a point on the model the designer drags to change one parameter. */
+struct CtrlHandle {
+  std::string key;
+  V3 at, dir;                                     // where it sits, and the drag direction (unit)
+  std::function<double(double v0, double mm)> map;  // value after dragging mm along dir from v0
+};
 struct Result {
   std::vector<Part> parts;
   Stats stats;
   Mesh metalUnion;  // what goes to the printer
   std::map<std::string, Kind> kinds;  // actual output kind per node (transforms take their input's kind)
-  std::set<std::string> openCurves;   // curve nodes whose curve is open (closed-only inputs reject them)
+  std::set<std::string> openCurves;
+  std::map<std::string, std::vector<CtrlHandle>> handles;  // per node   // curve nodes whose curve is open (closed-only inputs reject them)
 };
+
+std::vector<CtrlHandle> handlesFor(const Node& n, const Output& o);
 
 class Graph {
  public:

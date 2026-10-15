@@ -55,6 +55,9 @@ class MainWindow : public QMainWindow {
   void buildMenus();
   void buildToolbar();
   void buildStatusBar();
+  void buildKeymap();
+  void pie(const QString& title, const std::vector<std::pair<QString, std::function<void()>>>& items);
+  void addMenuAtCursor();
   QWidget* buildViewports();
   void refreshHistory();
   void refreshProperties();
@@ -111,6 +114,7 @@ class MainWindow : public QMainWindow {
   QToolButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
   bool frameNext_ = true;
   bool dwt_ = false;
+  bool refreshingHistory_ = false;
 
   struct Pending {
     std::string type;

@@ -13,6 +13,7 @@ using namespace facet;
 Document::Document(QObject* parent) : QObject(parent) {
   connect(&watcher_, &QFutureWatcher<std::shared_ptr<const Result>>::finished, this, [this] {
     result_ = watcher_.result();
+    builtRev_ = runningRev_;
     busy_ = false;
     emit evaluated();
     if (pending_) { pending_ = false; rebuild(); }
@@ -26,7 +27,9 @@ Node* Document::node(const QString& id) {
 }
 
 void Document::rebuild() {
-  if (busy_) { pending_ = true; return; }  // coalesce: only the latest state gets built next
+  ++rev_;  // every change asks for a build; the result is current only when it was built from the latest one
+  if (busy_) { pending_ = true; return; }
+  runningRev_ = rev_;  // coalesce: only the latest state gets built next
   busy_ = true;
   auto snapshot = nodes_;
   for (auto& n : snapshot) {  // hidden layers hide their objects (and leave the printed solid)
