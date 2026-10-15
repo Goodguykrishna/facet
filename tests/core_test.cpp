@@ -157,6 +157,58 @@ int main() {
     std::printf("  head moved %.3f mm with its gem\n", after.x - before.x);
     CHECK(std::fabs(after.x - before.x - 5) < 1e-3, "head follows a moved gem");
   }
+  // ---- MatrixGold-class commands (batch 2) ----
+  {
+    auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+      Node n{id, type, id, true, builder(type)->defaults};
+      for (auto& [k, v] : over) n.p[k] = v;
+      return n;
+    };
+    using S = std::string;
+    std::vector<Node> s = {
+        mk("rr", "ringRail", {{"size", 6.0}}),
+        mk("or", "outsideRingRail", {{"rail", S("rr")}}),
+        mk("sg", "signet", {{"rail", S("rr")}}),
+        mk("a1", "arc", {{"d", 30.0}, {"a0", 20.0}, {"a1", 160.0}, {"cy", 40.0}}),
+        mk("a2", "arc", {{"d", 38.0}, {"a0", 20.0}, {"a1", 160.0}, {"cy", 40.0}}),
+        mk("gb", "gemsBetweenCurves", {{"railA", S("a1")}, {"railB", S("a2")}, {"shape", S("baguette")}}),
+        mk("fg", "gem", {{"L", 5.0}, {"x", 40.0}}),
+        mk("oc", "gemOffsetCurve", {{"gem", S("fg")}, {"dist", 0.6}}),
+        mk("pp", "gem", {{"cut", S("pearl")}, {"L", 7.0}, {"x", 60.0}}),
+        mk("pc", "pearlCup", {{"gem", S("pp")}, {"post", true}}),
+        mk("pl", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 2.0}, {"x", -40.0}}),
+        mk("ps", "prongsOnSurface", {{"points", S("-40 0 1 0 0 1; -38 2 1 0 0 1")}}),
+        mk("ci", "circle", {{"d", 20.0}, {"cx", -80.0}}),
+        mk("mg", "milgrain", {{"curve", S("ci")}}),
+        mk("rp", "rope", {{"curve", S("ci")}, {"metal", S("au14y")}}),
+        mk("bd", "sphere", {{"d", 2.0}}),
+        mk("oo", "objectsOnCurve", {{"object", S("bd")}, {"curve", S("ci")}, {"count", 12.0}}),
+        mk("dc", "rectangle", {{"w", 6.0}, {"h", 4.0}, {"cx", -40.0}, {"cz", 10.0}}),
+        mk("co", "curveOnObject", {{"curve", S("dc")}, {"target", S("pl")}}),
+        mk("bar", "box", {{"sx", 40.0}, {"sy", 4.0}, {"sz", 1.5}, {"y", -60.0}}),
+        mk("bn", "bend", {{"input", S("bar")}, {"angle", 120.0}}),
+        mk("bar2", "box", {{"sx", 20.0}, {"sy", 3.0}, {"sz", 1.2}, {"y", -90.0}}),
+        mk("fl", "flowCurve", {{"input", S("bar2")}, {"curve", S("ci")}}),
+    };
+    Graph g2;
+    Result r2 = g2.evaluate(s);
+    report("matrix batch 2 scene", r2);
+    for (auto& e : r2.stats.errors) std::printf("   %s\n", e.c_str());
+    CHECK(r2.stats.errors.empty(), "batch 2 builds");
+    CHECK(r2.stats.watertight, "batch 2 watertight");
+    int between = 0;
+    for (auto& p : r2.parts) if (p.nodeId == "gb") between += p.count;
+    std::printf("  gems between curves: %d\n", between);
+    CHECK(between >= 5, "gems between two curves");
+    // scoop on a wide band (slow op: measure it)
+    std::vector<Node> sc = {mk("rr", "ringRail", {}), mk("pf", "profilePlacer", {{"rail", S("rr")}, {"profile", S("flat")}, {"width", 6.0}, {"height", 2.4}}),
+                            mk("bd", "sweep1", {{"rail", S("rr")}, {"profiles", S("pf")}}), mk("sc", "scoop", {{"input", S("bd")}, {"wall", 0.7}})};
+    Graph g3;
+    Result r3 = g3.evaluate(sc);
+    report("scoop wide band", r3);
+    CHECK(r3.stats.errors.empty() && r3.stats.watertight, "scoop builds");
+  }
+
   // every cut style on a few shapes
   for (auto& cs : cutStyles())
     for (const char* shape : {"round", "oval", "pear", "emerald", "star"}) {

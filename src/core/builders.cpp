@@ -7,25 +7,25 @@ const std::vector<BuilderDef>& builders() {
   static const std::vector<BuilderDef> all = [] {
     std::vector<BuilderDef> v = {
         // Gems
-        gemFree(), customGem(), gemsOnCurve(), halo(),
+        gemFree(), customGem(), gemsOnCurve(), gemsBetweenCurves(), halo(), gemOffsetCurve(),
         // Settings
-        head(), prongPlacer(), bezel(),
+        head(), prongPlacer(), bezel(), pearlCup(), prongsOnSurface(),
         // Pavé
         gemsOnSurface(), autoPave(), paveBeads(),
         // Cutters
         gemCutterOp(), channelCutter(), booleanOp(),
         // Ring
-        ringRail(), ringFromCurve(), profilePlacer(), sweep1(), gemOnRail(),
+        ringRail(), outsideRingRail(), ringFromCurve(), profilePlacer(), sweep1(), gemOnRail(), signetRing(), scoop(),
         // Findings
         bail(), jumpRing(), earringPost(), chain(),
         // Curves
-        drawnCurve(), circleCurve(), ellipseCurve(), rectCurve(), polygonCurve(), arcCurve(), lineCurve(), splineCurve(), offsetCurve(),
+        drawnCurve(), circleCurve(), ellipseCurve(), rectCurve(), polygonCurve(), arcCurve(), lineCurve(), splineCurve(), offsetCurve(), curveOnObject(),
         // Surfaces
         extrude(), revolve(), loftOp(), pipe(),
         // Solids
-        sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), textSolid(),
+        sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), textSolid(), milgrain(), rope(), objectsOnCurve(), importedMesh(),
         // Transform
-        transformOp(), mirrorOp(), polarArray(), linearArray(), twistOp(), taperOp(),
+        transformOp(), mirrorOp(), polarArray(), linearArray(), twistOp(), taperOp(), bendOp(), flowAlongCurve(),
     };
     for (auto& b : v) {
       if (b.type == "gemsOnCurve") b.alsoIn = {"Pavé"};

@@ -103,6 +103,9 @@ BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); Builde
 // free modelling
 BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem();
 BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();
+BuilderDef gemsBetweenCurves(); BuilderDef gemOffsetCurve(); BuilderDef pearlCup(); BuilderDef prongsOnSurface(); BuilderDef milgrain(); BuilderDef rope();
+BuilderDef objectsOnCurve(); BuilderDef curveOnObject(); BuilderDef outsideRingRail(); BuilderDef bendOp(); BuilderDef flowAlongCurve(); BuilderDef scoop();
+BuilderDef signetRing(); BuilderDef importedMesh();
 /** Per-object move/rotate/scale (driven by the gumball): "_xf" = 12 numbers (row-major 3×3 rotation + translation), "_s" = scale. */
 Frame nodeXform(const Node& n, double& scale, bool& identity);
 std::string xformString(const Frame& f);

@@ -3,6 +3,8 @@
 #include <QMap>
 #include <QPainter>
 #include <QPainterPath>
+#include <QFile>
+#include <QSvgRenderer>
 #include <cmath>
 #include <map>
 
@@ -21,8 +23,8 @@ QIcon builderIcon(const std::string& type) {
   pm.fill(Qt::transparent);
   QPainter p(&pm);
   p.setRenderHint(QPainter::Antialiasing);
-  QPen pen(QColor(226, 226, 226), 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-  QPen accent(QColor(122, 162, 232), 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  QPen pen(QColor(214, 214, 214), 4.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  QPen accent(QColor(110, 160, 240), 4.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
   p.setPen(pen);
   auto gem = [&](QPointF c, double s) { QPolygonF g{{c.x() - s, c.y() - s * 0.25}, {c.x() - s * 0.6, c.y() - s * 0.8}, {c.x() + s * 0.6, c.y() - s * 0.8}, {c.x() + s, c.y() - s * 0.25}, {c.x(), c.y() + s}}; p.drawPolygon(g); };
   const std::string& t = type;
@@ -136,4 +138,45 @@ QIcon toolIcon(const QString& name) {
   else if (name == "place") { p.drawEllipse(QRectF(6, 34, 52, 22)); p.setPen(acc); QPolygonF g{{22, 22}, {26, 14}, {38, 14}, {42, 22}, {32, 36}}; p.drawPolygon(g); }
   else { p.setFont(QFont("Helvetica", 26, QFont::Bold)); p.drawText(QRectF(0, 0, 64, 64), Qt::AlignCenter, name.left(2)); }
   return cache[name] = QIcon(pm);
+}
+
+QIcon svgIcon(const QString& name, const QColor& color) {
+  static QMap<QString, QIcon> cache;
+  const QString key = name + color.name();
+  if (cache.contains(key)) return cache[key];
+  QFile f(":/icons/" + name + ".svg");
+  if (!f.open(QIODevice::ReadOnly)) return cache[key] = toolIcon(name);
+  QByteArray svg = f.readAll();
+  svg.replace("currentColor", color.name().toUtf8());
+  QSvgRenderer r(svg);
+  QIcon icon;
+  for (int sz : {16, 24, 32, 48, 64}) {
+    QPixmap pm(sz, sz);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    r.render(&p, QRectF(0, 0, sz, sz));
+    icon.addPixmap(pm);
+  }
+  return cache[key] = icon;
+}
+
+QIcon commandIcon(const std::string& k) {
+  static const std::map<std::string, const char*> svg = {
+      {"select", "pointer"}, {"drawnCurve", "vector-spline"}, {"polyline", "vector-triangle"}, {"line", "line"}, {"circle", "circle"}, {"ellipse", "oval"},
+      {"rectangle", "rectangle"}, {"polygon", "hexagon"}, {"arc", "circle-half-2"}, {"offsetCurve", "border-outer"}, {"curveOnObject", "route-2"},
+      {"extrude", "cube-plus"}, {"revolve", "rotate-3d"}, {"loft", "cone-2"}, {"pipe", "vector-bezier"}, {"sphere", "sphere"}, {"box", "cube"},
+      {"cylinder", "cylinder"}, {"torus", "circle-dot"}, {"text", "typography"}, {"union", "layers-union"}, {"difference", "layers-subtract"},
+      {"intersection", "layers-intersect"}, {"boolean", "layers-difference"}, {"transform", "arrows-move"}, {"mirror", "flip-vertical"},
+      {"polarArray", "rotate-360"}, {"linearArray", "dimensions"}, {"twist", "spiral"}, {"taper", "triangle"}, {"bend", "arrow-bear-right"},
+      {"flowCurve", "wave-sine"}, {"measure", "ruler-measure"}, {"thickness", "ruler-2"}, {"clash", "target"}, {"techReport", "file-certificate"},
+      {"gemReport", "report"}, {"metalWeights", "report-analytics"}, {"new", "file-plus"}, {"open", "folder-open"}, {"save", "device-floppy"},
+      {"undo", "arrow-back-up"}, {"redo", "arrow-forward-up"}, {"search", "search"}, {"export", "file-export"}, {"import", "file-import"},
+      {"image", "camera"}, {"layers", "stack-2"}, {"library", "diamonds"}, {"gem", "diamond"}, {"fourViews", "layout-grid"}, {"oneView", "app-window"},
+      {"frame", "focus-centered"}, {"gumball", "arrows-move"}, {"duplicate", "copy"}, {"delete", "trash"}, {"milgrain", "grain"}, {"rope", "ripple"},
+      {"objectsOnCurve", "playlist-add"}, {"scoop", "droplet"}, {"material", "palette"}, {"studio", "bulb"}, {"clay", "shape"}, {"templates", "artboard"},
+      {"outsideRail", "circles"}, {"gemOffsetCurve", "circle-dashed"},
+  };
+  if (auto it = svg.find(k); it != svg.end()) return svgIcon(it->second);
+  return builderIcon(k);
 }

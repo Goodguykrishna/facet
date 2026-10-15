@@ -25,7 +25,8 @@ add_library(facet_core STATIC
   src/core/builders_findings.cpp
   src/core/builders_solids.cpp
   src/core/builders_transform.cpp
-  src/core/builders_model.cpp)
+  src/core/builders_model.cpp
+  src/core/builders_more.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold)
 
@@ -35,7 +36,7 @@ enable_testing()
 add_test(NAME core COMMAND core_test)
 
 # ---- desktop app (Qt 6: Metal on macOS, Direct3D on Windows) ----
-find_package(Qt6 REQUIRED COMPONENTS Widgets Gui GuiPrivate Concurrent ShaderTools)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Gui GuiPrivate Concurrent ShaderTools Svg PrintSupport)
 qt_standard_project_setup()
 
 set(APP_ICON "")
@@ -57,7 +58,9 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/GemLibrary.cpp
   src/app/LayersPanel.cpp
   ${APP_ICON})
-target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent)
+target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg)
+file(GLOB ICON_SVGS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
+qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/mesh.vert src/app/shaders/mesh.frag
   src/app/shaders/line.vert src/app/shaders/line.frag
