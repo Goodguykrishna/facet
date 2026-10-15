@@ -31,6 +31,8 @@ struct GemTemplate {
   double volume = 0, carat = 0;
   double girdle = 0, crown = 0, pav = 0;  // heights (mm)
   std::vector<V2> outline;                // girdle outline (mm), CCW
+  std::vector<uint32_t> edges;            // where two facets meet, as vertex pairs (not triangulation; empty = smooth stone)
+  double crownAngle = 0, pavilionAngle = 0;  // degrees from the girdle plane: round brilliant family only, else 0
 };
 
 /** Cached per spec. */

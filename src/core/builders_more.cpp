@@ -206,6 +206,7 @@ BuilderDef milgrain() {
     if (!in) return fail("pick a curve (" + err + ")");
     const Curve& cv = *in->curve;
     const double d = n.num("dia"), pitch = std::max(0.05, d + n.num("gap"));
+    if (cv.length / pitch > 20000) return fail("too many beads: the curve is too long for this bead size");
     int count = std::max(2, int(cv.length / pitch));
     std::vector<Manifold> beads;
     Manifold proto = Manifold::Sphere(d / 2, 16);
@@ -479,6 +480,12 @@ BuilderDef importedMesh() {
     for (float v; ps >> v;) m.pos.push_back(v);
     for (uint32_t v; ts >> v;) m.tri.push_back(v);
     if (m.tri.empty()) return fail("mesh has no triangles");
+    // the data comes from a file: check it before anything indexes with it
+    const size_t nv = m.pos.size() / 3;
+    bool ok = m.pos.size() % 3 == 0 && m.tri.size() % 3 == 0;
+    for (float v : m.pos) ok = ok && std::isfinite(v);
+    for (uint32_t v : m.tri) ok = ok && v < nv;
+    if (!ok) return fail("mesh data is damaged: re-import the file");
     Manifold man = toManifold(m);
     if (man.Status() != Manifold::Error::NoError || man.IsEmpty()) return fail("mesh is not watertight: repair it before importing (it can still be shown)");
     Output o;

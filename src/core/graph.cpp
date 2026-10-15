@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 
@@ -40,6 +41,59 @@ const BuilderDef* builder(const std::string& type) {
   return nullptr;
 }
 
+int sanitize(Node& n) {
+  // multipliers: work and memory grow with them, and the UI never sets them outside their range
+  static const std::set<std::string> counts = {"count", "rows", "sides", "segments", "strands", "prongs", "rails", "index"};
+  constexpr double kMaxMm = 1e5;  // ±100 m: far beyond any piece, well inside float range
+  const BuilderDef* def = builder(n.type);
+  int changed = 0;
+  auto reset = [&](const std::string& k) {  // back to the builder's default
+    auto d = def->defaults.find(k);
+    if (d != def->defaults.end()) n.p[k] = d->second;
+    else n.p.erase(k);
+    changed++;
+  };
+  if (def)
+    for (auto& pd : def->params) {
+      auto it = n.p.find(pd.key);
+      if (it == n.p.end()) continue;
+      if (pd.kind == PKind::Number) {
+        auto* d = std::get_if<double>(&it->second);
+        if (!d || !std::isfinite(*d)) { reset(pd.key); continue; }
+        if (!counts.count(pd.key)) continue;
+        double lo = pd.min, hi = pd.max;  // a key declared twice (gem facet rows + line rows) keeps both ranges valid
+        for (auto& other : def->params) if (other.key == pd.key) { lo = std::min(lo, other.min); hi = std::max(hi, other.max); }
+        double c = std::clamp(*d, lo, hi);
+        if (c != *d) { *d = c; changed++; }
+      } else if (pd.kind == PKind::Bool) {
+        if (!std::holds_alternative<bool>(it->second)) reset(pd.key);
+      } else if (!std::holds_alternative<std::string>(it->second)) {
+        reset(pd.key);  // Enum / Ref / RefList / Text are strings (unknown choices fall back where they're looked up)
+      }
+    }
+  for (auto it = n.p.begin(); it != n.p.end();) {
+    auto* d = std::get_if<double>(&it->second);
+    if (d && !std::isfinite(*d)) { it = n.p.erase(it); changed++; continue; }
+    if (d && std::fabs(*d) > kMaxMm) { *d = std::copysign(kMaxMm, *d); changed++; }
+    ++it;
+  }
+  if (auto it = n.p.find("_s"); it != n.p.end()) {  // gumball scale
+    auto* d = std::get_if<double>(&it->second);
+    double c = d ? std::clamp(*d, 1e-3, 1e3) : 1.0;
+    if (!d || c != *d) { it->second = c; changed++; }
+  }
+  return changed;
+}
+
+/** 128-bit key from two unrelated hashes (in-memory cache only, never stored). */
+static std::string digest(const std::string& s) {
+  uint64_t fnv = 14695981039346656037ull;
+  for (unsigned char c : s) fnv = (fnv ^ c) * 1099511628211ull;
+  char b[40];
+  std::snprintf(b, sizeof b, "%016llx%016llx", (unsigned long long)fnv, (unsigned long long)std::hash<std::string>{}(s));
+  return b;
+}
+
 static std::string valueStr(const Value& v) {
   if (auto d = std::get_if<double>(&v)) { char b[32]; std::snprintf(b, sizeof b, "%.6g", *d); return b; }
   if (auto s = std::get_if<std::string>(&v)) return *s;
@@ -63,6 +117,8 @@ std::shared_ptr<const Output> Ctx::eval(const Node& n) {
   auto fail = [&](std::string e) { auto o = std::make_shared<Output>(); o->error = std::move(e); outs[n.id] = o; hashes[n.id] = "err"; return o; };
   if (!def) return fail("unknown builder " + n.type);
   if (visiting.count(n.id)) return fail("circular reference");
+  if (depth >= kMaxDepth) return fail("more than " + std::to_string(kMaxDepth) + " linked steps");
+  struct Deeper { int& d; explicit Deeper(int& x) : d(++x) {} ~Deeper() { --d; } } deeper(depth);
   visiting.insert(n.id);
 
   // hash = own params + hashes of everything upstream → unchanged subtrees are reused
@@ -75,6 +131,7 @@ std::shared_ptr<const Output> Ctx::eval(const Node& n) {
     }
   }
   visiting.erase(n.id);
+  h = digest(h);  // fixed size: otherwise every key carries its whole history and memory grows with depth²
   hashes[n.id] = h;
 
   auto& entry = g.cache_[n.id];
@@ -109,7 +166,35 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   std::map<std::string, std::shared_ptr<const Output>> outs;
   std::set<std::string> visiting;
   Ctx ctx{*this, byId, hashes, outs, visiting};
-  for (auto& n : nodes) ctx.eval(n);
+  // inputs before the steps that use them, found without recursion: a file may list a long history in any order
+  std::vector<const Node*> inputsFirst;
+  {
+    auto refsOf = [](const Node& n) {
+      std::vector<std::string> out;
+      if (const BuilderDef* d = builder(n.type))
+        for (auto& pd : d->params)
+          if (pd.kind == PKind::Ref || pd.kind == PKind::RefList) for (auto& id : n.list(pd.key)) out.push_back(id);
+      return out;
+    };
+    struct Frame_ { const Node* n; std::vector<std::string> refs; size_t next = 0; };
+    std::set<std::string> seen;
+    std::vector<Frame_> stack;
+    for (auto& root : nodes) {
+      if (!seen.insert(root.id).second) continue;
+      stack.push_back({&root, refsOf(root)});
+      while (!stack.empty()) {
+        Frame_& f = stack.back();
+        if (f.next < f.refs.size()) {
+          auto it = byId.find(f.refs[f.next++]);
+          if (it != byId.end() && seen.insert(it->first).second) stack.push_back({it->second, refsOf(*it->second)});
+          continue;
+        }
+        inputsFirst.push_back(f.n);
+        stack.pop_back();
+      }
+    }
+  }
+  for (auto* n : inputsFirst) ctx.eval(*n);
   // drop cache entries for deleted nodes
   for (auto it = cache_.begin(); it != cache_.end();) it = byId.count(it->first) ? std::next(it) : cache_.erase(it);
 
@@ -198,7 +283,8 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
     if (part.role == Part::Metal) part.weight = part.volume / 1000 * metal(part.material).density;
   r.stats.metalVolume = acc.Volume();
   for (auto& [k, g] : r.stats.gramsByMetal) r.stats.metalGrams += g;
-  r.stats.watertight = acc.Status() == Manifold::Error::NoError;
+  r.stats.hasMetal = !acc.IsEmpty();  // an empty manifold reports NoError too
+  r.stats.watertight = r.stats.hasMetal && acc.Status() == Manifold::Error::NoError;
   r.metalUnion = fromManifold(acc);
   for (auto& p : r.parts) r.stats.tris += p.mesh.tris() * std::max<size_t>(1, p.frames.size());
   r.stats.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

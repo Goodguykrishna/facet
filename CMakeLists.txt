@@ -27,7 +27,8 @@ add_library(facet_core STATIC
   src/core/builders_transform.cpp
   src/core/builders_model.cpp
   src/core/builders_more.cpp
-  src/core/handles.cpp)
+  src/core/handles.cpp
+  src/core/analysis.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold)
 
@@ -39,6 +40,11 @@ add_test(NAME core COMMAND core_test)
 # ---- desktop app (Qt 6: Metal on macOS, Direct3D on Windows) ----
 find_package(Qt6 REQUIRED COMPONENTS Widgets Gui GuiPrivate Concurrent ShaderTools Svg PrintSupport)
 qt_standard_project_setup()
+
+# headless checks of the open design: atomic save, file limits, exports match the shown design, close mid-build
+qt_add_executable(document_test tests/document_test.cpp src/app/Document.cpp)
+target_link_libraries(document_test PRIVATE facet_core Qt6::Core Qt6::Gui Qt6::Concurrent)
+add_test(NAME document COMMAND document_test)
 
 set(APP_ICON "")
 if(APPLE)

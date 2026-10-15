@@ -1,14 +1,39 @@
 #include "Document.h"
 #include "core/data.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSaveFile>
+#include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <set>
+#include <tuple>
 
 using namespace facet;
+
+// Builds run in their own pool so the threads get a full-size stack (macOS gives secondary threads 512 KB).
+static QThreadPool* evalPool() {
+  static QThreadPool* pool = [] {
+    auto* p = new QThreadPool(QCoreApplication::instance());  // goes with the app, after any running build finishes
+    p->setStackSize(8u << 20);
+    return p;
+  }();
+  return pool;
+}
+
+// Undo snapshots repeat the whole design, so a value this big (an imported mesh) is kept once and referenced.
+static constexpr size_t kBlobBytes = 64 << 10;
+static const std::string kBlobTag = "\x01" "blob:";
+static constexpr size_t kMaxUndoSteps = 500;
 
 Document::Document(QObject* parent) : QObject(parent) {
   connect(&watcher_, &QFutureWatcher<std::shared_ptr<const Result>>::finished, this, [this] {
@@ -36,9 +61,16 @@ void Document::rebuild() {
     QString lid = layerOf(n);
     for (auto& l : layers_) if (l.id == lid && !l.visible) n.visible = false;
   }
-  watcher_.setFuture(QtConcurrent::run([this, snapshot]() -> std::shared_ptr<const Result> {
-    std::lock_guard<std::mutex> lock(graphMu_);
-    return std::make_shared<const Result>(graph_.evaluate(snapshot));
+  // the build owns everything it touches (engine + copy of the nodes), never this Document
+  watcher_.setFuture(QtConcurrent::run(evalPool(), [engine = engine_, snapshot]() -> std::shared_ptr<const Result> {
+    std::lock_guard<std::mutex> lock(engine->mu);
+    try {
+      return std::make_shared<const Result>(engine->graph.evaluate(snapshot));
+    } catch (const std::exception& e) {  // a kernel exception must not reach the UI thread
+      auto r = std::make_shared<Result>();
+      r->stats.errors.push_back(std::string("rebuild failed: ") + e.what());
+      return r;
+    }
   }));
 }
 
@@ -215,10 +247,11 @@ void Document::select(const QString& id) {
 
 void Document::commit() {
   if (!editing_.isEmpty()) return;  // a Dynamic Command session becomes one step when accepted
-  QByteArray snap = QJsonDocument(toJson(nodes_)).toJson(QJsonDocument::Compact);
+  QByteArray snap = snapshot();
   if (pos_ >= 0 && history_[pos_] == snap) return;
   history_.resize(pos_ + 1);
   history_.push_back(snap);
+  if (history_.size() > kMaxUndoSteps) history_.erase(history_.begin(), history_.end() - kMaxUndoSteps);  // oldest steps go first
   pos_ = int(history_.size()) - 1;
 }
 void Document::beginEdit(const QString& id, bool created) {
@@ -241,7 +274,7 @@ void Document::acceptEdit() {
 void Document::cancelEdit() {
   if (editing_.isEmpty()) return;
   editing_.clear();
-  nodes_ = fromJson(QJsonDocument::fromJson(editBase_).object());
+  nodes_ = restore(editBase_);
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
   emit editChanged();
   emit structureChanged();
@@ -251,7 +284,7 @@ void Document::cancelEdit() {
 void Document::undo() {
   if (!editing_.isEmpty()) { cancelEdit(); return; }
   if (!canUndo()) return;
-  nodes_ = fromJson(QJsonDocument::fromJson(history_[--pos_]).object());
+  nodes_ = restore(history_[--pos_]);
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
   dirty_ = true;
   emit structureChanged();
@@ -260,7 +293,7 @@ void Document::undo() {
 void Document::redo() {
   if (!editing_.isEmpty()) acceptEdit();
   if (!canRedo()) return;
-  nodes_ = fromJson(QJsonDocument::fromJson(history_[++pos_]).object());
+  nodes_ = restore(history_[++pos_]);
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
   dirty_ = true;
   emit structureChanged();
@@ -272,17 +305,19 @@ void Document::reset(std::vector<Node> n, QString path) {
   nodes_ = std::move(n);
   path_ = std::move(path);
   nextId_ = 1;
-  for (auto& x : nodes_) nextId_ = std::max(nextId_, std::atoi(x.id.c_str() + 1) + 1);
+  for (auto& x : nodes_) {  // ids are "n<number>"; anything else just doesn't count
+    bool ok = false;
+    const qlonglong k = QString::fromStdString(x.id).mid(1).toLongLong(&ok);
+    if (ok && k >= 0 && k < 1000000000) nextId_ = std::max(nextId_, int(k) + 1);
+  }
   history_.clear();
+  blobs_.clear();
   pos_ = -1;
   commit();
   selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.front().id);
   dirty_ = false;
   if (layers_.empty()) defaultLayers();
-  {
-    std::lock_guard<std::mutex> lock(graphMu_);
-    graph_.clearCache();
-  }
+  engine_ = std::make_shared<Engine>();  // empty cache; a build still running keeps the old engine until it ends
   emit structureChanged();
   emit designLoaded();
   rebuild();
@@ -298,13 +333,13 @@ Kind Document::kindOf(const Node& n) const {
   return d ? d->out : Kind::None;
 }
 
-QJsonObject Document::toJson(const std::vector<Node>& nodes) {
+static QJsonObject nodesJson(const std::vector<Node>& nodes, const std::function<QJsonValue(const std::string&)>& text) {
   QJsonArray arr;
   for (auto& n : nodes) {
     QJsonObject p;
     for (auto& [k, v] : n.p) {
       if (auto d = std::get_if<double>(&v)) p[QString::fromStdString(k)] = *d;
-      else if (auto s = std::get_if<std::string>(&v)) p[QString::fromStdString(k)] = QString::fromStdString(*s);
+      else if (auto s = std::get_if<std::string>(&v)) p[QString::fromStdString(k)] = text(*s);
       else p[QString::fromStdString(k)] = std::get<bool>(v);
     }
     arr.append(QJsonObject{{"id", QString::fromStdString(n.id)}, {"type", QString::fromStdString(n.type)}, {"name", QString::fromStdString(n.name)},
@@ -313,11 +348,46 @@ QJsonObject Document::toJson(const std::vector<Node>& nodes) {
   return {{"app", "facet"}, {"version", 2}, {"units", "mm"}, {"nodes", arr}};
 }
 
-std::vector<Node> Document::fromJson(const QJsonObject& o) {
+QJsonObject Document::toJson(const std::vector<Node>& nodes) {
+  return nodesJson(nodes, [](const std::string& s) { return QJsonValue(QString::fromStdString(s)); });
+}
+
+QByteArray Document::snapshot() {
+  auto text = [this](const std::string& s) -> QJsonValue {
+    if (s.size() < kBlobBytes) return QString::fromStdString(s);
+    size_t i = 0;
+    while (i < blobs_.size() && *blobs_[i] != s) i++;
+    if (i == blobs_.size()) blobs_.push_back(std::make_shared<const std::string>(s));
+    return QString::fromStdString(kBlobTag + std::to_string(i));
+  };
+  return QJsonDocument(nodesJson(nodes_, text)).toJson(QJsonDocument::Compact);
+}
+
+std::vector<Node> Document::restore(const QByteArray& s) const {
+  auto nodes = fromJson(QJsonDocument::fromJson(s).object());
+  for (auto& n : nodes)
+    for (auto& [k, v] : n.p)
+      if (auto* str = std::get_if<std::string>(&v); str && str->rfind(kBlobTag, 0) == 0) {
+        const size_t i = std::strtoul(str->c_str() + kBlobTag.size(), nullptr, 10);
+        if (i < blobs_.size()) *str = *blobs_[i];
+      }
+  return nodes;
+}
+
+std::vector<Node> Document::fromJson(const QJsonObject& o, QString* problem) {
+  auto refuse = [&](const QString& why) {
+    if (problem) *problem = why;
+    return std::vector<Node>{};
+  };
+  const QJsonArray arr = o["nodes"].toArray();
+  if (size_t(arr.size()) > kMaxNodes) return refuse(QString("This design has %1 steps; Facet opens designs of up to %2.").arg(arr.size()).arg(kMaxNodes));
   std::vector<Node> out;
-  for (auto v : o["nodes"].toArray()) {
+  std::set<std::string> ids;
+  for (auto v : arr) {
     QJsonObject j = v.toObject();
     Node n{j["id"].toString().toStdString(), j["type"].toString().toStdString(), j["name"].toString().toStdString(), j["visible"].toBool(true), {}};
+    if (n.id.empty()) return refuse("This file is damaged: a step has no id.");
+    if (!ids.insert(n.id).second) return refuse("This file is damaged: two steps share the id " + QString::fromStdString(n.id) + ".");
     if (const BuilderDef* d = builder(n.type)) n.p = d->defaults;  // fill params added in newer versions
     QJsonObject p = j["p"].toObject();
     for (auto it = p.begin(); it != p.end(); ++it) {
@@ -326,6 +396,7 @@ std::vector<Node> Document::fromJson(const QJsonObject& o) {
       else if (it->isBool()) n.p[k] = it->toBool();
       else n.p[k] = it->toString().toStdString();
     }
+    sanitize(n);  // values the UI could never have produced (wrong type, NaN, runaway counts)
     out.push_back(std::move(n));
   }
   return out;
@@ -334,32 +405,46 @@ std::vector<Node> Document::fromJson(const QJsonObject& o) {
 bool Document::open(const QString& file, QString* err) {
   QFile f(file);
   if (!f.open(QIODevice::ReadOnly)) { *err = f.errorString(); return false; }
-  QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+  if (f.size() > kMaxFileBytes)
+    { *err = QString("%1 is %2 MB: too large for a Facet design (the limit is %3 MB).").arg(QFileInfo(file).fileName()).arg(f.size() >> 20).arg(kMaxFileBytes >> 20); return false; }
+  QJsonParseError pe;
+  const QJsonDocument jd = QJsonDocument::fromJson(f.readAll(), &pe);
+  if (pe.error != QJsonParseError::NoError || !jd.isObject())
+    { *err = "This file is damaged and can't be opened" + (pe.error != QJsonParseError::NoError ? " (" + pe.errorString() + ")." : QString(".")); return false; }
+  const QJsonObject o = jd.object();
   if (o["app"].toString() != "facet") { *err = "Not a Facet design file."; return false; }
+  QString problem;
+  std::vector<Node> nodes = fromJson(o, &problem);
+  if (!problem.isEmpty()) { *err = problem; return false; }
+  const QJsonArray ls = o["layers"].toArray();
+  if (ls.size() > 1000) { *err = "This file is damaged: it has too many layers."; return false; }
   defaultLayers();
   if (o.contains("layers")) {
     layers_.clear();
-    for (auto v : o["layers"].toArray()) {
+    for (auto v : ls) {
       QJsonObject l = v.toObject();
       layers_.push_back({l["id"].toString(), l["name"].toString(), QColor(l["color"].toString()), l["visible"].toBool(true), l["locked"].toBool(false)});
     }
   }
-  reset(fromJson(o), file);
+  reset(std::move(nodes), file);
   emit layersChanged();
   return true;
 }
 
 bool Document::save(const QString& file, QString* err) {
-  QFile f(file + ".tmp");  // write-then-rename: a crash mid-save never destroys the old file
-  if (!f.open(QIODevice::WriteOnly)) { *err = f.errorString(); return false; }
+  // QSaveFile writes a new, uniquely named file beside the design and swaps it in only once every byte is written:
+  // a full disk, a crash or a failed swap leaves the previous save untouched.
+  QSaveFile f(file);
+  if (!f.open(QIODevice::WriteOnly)) { *err = "Could not save " + file + ": " + f.errorString(); return false; }
   QJsonObject doc = toJson(nodes_);
   QJsonArray ls;
   for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
   doc["layers"] = ls;
-  f.write(QJsonDocument(doc).toJson());
-  f.close();
-  QFile::remove(file);
-  if (!QFile::rename(file + ".tmp", file)) { *err = "Could not replace " + file; return false; }
+  const QByteArray data = QJsonDocument(doc).toJson();
+  if (f.write(data) != data.size() || !f.commit()) {
+    *err = "Could not save " + file + " (" + f.errorString() + ").\nCheck there is free disk space and the folder can be written to. The previous version of the file is unchanged.";
+    return false;
+  }
   path_ = file;
   dirty_ = false;
   emit structureChanged();
@@ -367,25 +452,85 @@ bool Document::save(const QString& file, QString* err) {
 }
 
 bool Document::exportStl(const QString& file, bool withGems, QString* err) const {
+  if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
   std::vector<Mesh> meshes{result_->metalUnion};
   if (withGems)
     for (auto& p : result_->parts)
       if (p.role == Part::Gem) for (auto& f : p.frames) meshes.push_back(transform(p.mesh, f));
   Mesh m = concat(meshes);
-  QFile f(file);
-  if (!f.open(QIODevice::WriteOnly)) { *err = f.errorString(); return false; }
+  if (m.tri.empty()) { *err = "There is nothing to export."; return false; }
+  QByteArray out;
+  out.reserve(84 + qsizetype(m.tris()) * 50);
   char header[80] = "Facet STL - units: millimetres";
-  f.write(header, 80);
+  out.append(header, 80);
   uint32_t n = uint32_t(m.tris());
-  f.write(reinterpret_cast<const char*>(&n), 4);
+  out.append(reinterpret_cast<const char*>(&n), 4);
   for (size_t t = 0; t < m.tri.size(); t += 3) {
     const float* a = &m.pos[m.tri[t] * 3];
     const float* b = &m.pos[m.tri[t + 1] * 3];
     const float* c = &m.pos[m.tri[t + 2] * 3];
     V3 nn = norm(cross(V3{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, V3{c[0] - a[0], c[1] - a[1], c[2] - a[2]}));
     float rec[12] = {float(nn.x), float(nn.y), float(nn.z), a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]};
-    f.write(reinterpret_cast<const char*>(rec), 48);
-    f.write("\0\0", 2);
+    out.append(reinterpret_cast<const char*>(rec), 48);
+    out.append("\0\0", 2);
   }
+  QSaveFile f(file);  // complete file or none: a half-written STL must never reach a printer
+  if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) { *err = "Could not write " + file + ": " + f.errorString(); return false; }
   return true;
+}
+
+std::string Document::meshData(const QByteArray& data, bool obj, QString* err) {
+  bool damaged = false;
+  std::vector<float> pos;
+  std::vector<uint32_t> tri;
+  std::map<std::tuple<float, float, float>, uint32_t> index;
+  auto vert = [&](float x, float y, float z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) damaged = true;
+    auto key = std::make_tuple(x, y, z);
+    auto it = index.find(key);
+    if (it != index.end()) return it->second;
+    uint32_t i = uint32_t(pos.size() / 3);
+    pos.insert(pos.end(), {x, y, z});
+    index[key] = i;
+    return i;
+  };
+  // binary STL: the size matches the triangle count. Its 80-byte header is free text and may itself start with "solid".
+  quint32 stlCount = 0;
+  if (data.size() >= 84) memcpy(&stlCount, data.constData() + 80, 4);
+  const bool binaryStl = !obj && data.size() >= 84 && (84 + qint64(stlCount) * 50 == data.size() || !data.startsWith("solid"));
+  if (obj) {
+    std::vector<uint32_t> map;
+    for (auto& line : data.split('\n')) {
+      if (tri.size() > 3 * kMaxImportTris) break;
+      auto parts = line.simplified().split(' ');
+      if (parts.size() >= 4 && parts[0] == "v") map.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()));
+      else if (parts.size() >= 4 && parts[0] == "f") {
+        std::vector<uint32_t> poly;
+        for (int k = 1; k < parts.size(); k++) { int vi = parts[k].split('/')[0].toInt(); if (vi < 0) vi = int(map.size()) + vi + 1; if (vi >= 1 && vi <= int(map.size())) poly.push_back(map[vi - 1]); }
+        for (size_t k = 1; k + 1 < poly.size(); k++) tri.insert(tri.end(), {poly[0], poly[k], poly[k + 1]});
+      }
+    }
+  } else if (binaryStl) {
+    const qint64 n = std::min<qint64>(stlCount, (data.size() - 84) / 50);
+    for (qint64 t = 0; t < n && tri.size() <= 3 * kMaxImportTris; t++) {
+      float v[9];
+      memcpy(v, data.constData() + 84 + t * 50 + 12, sizeof v);  // 50-byte records: the floats are not aligned
+      tri.insert(tri.end(), {vert(v[0], v[1], v[2]), vert(v[3], v[4], v[5]), vert(v[6], v[7], v[8])});
+    }
+  } else {  // ASCII STL
+    std::vector<uint32_t> cur;
+    for (auto& line : data.split('\n')) {
+      if (tri.size() > 3 * kMaxImportTris) break;
+      auto parts = line.simplified().split(' ');
+      if (parts.size() == 4 && parts[0] == "vertex") { cur.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())); if (cur.size() == 3) { tri.insert(tri.end(), cur.begin(), cur.end()); cur.clear(); } }
+    }
+  }
+  if (tri.size() > 3 * kMaxImportTris) { *err = QString("more than %1 million triangles: reduce the mesh before importing.").arg(kMaxImportTris / 1000000); return {}; }
+  if (damaged) { *err = "the file contains invalid coordinates (not a number)."; return {}; }
+  if (tri.empty()) { *err = "no triangles found."; return {}; }
+  std::string ps, ts;
+  ps.reserve(pos.size() * 10);
+  for (float v : pos) ps += std::to_string(v) + ' ';
+  for (uint32_t v : tri) ts += std::to_string(v) + ' ';
+  return ps + "|" + ts;
 }

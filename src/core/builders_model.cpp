@@ -378,6 +378,7 @@ BuilderDef autoPave() {
     const bool hex = n.str("pattern") == "hex";
     const double dy = hex ? pitch * std::sqrt(3.0) / 2 : pitch, ang = n.num("angle") * DEG, R = std::hypot(x1 - x0, y1 - y0);
     const V2 mid{(x0 + x1) / 2, (y0 + y1) / 2};
+    if ((2 * R / pitch + 1) * (2 * R / dy + 1) > 4e6) return fail("the region is too large for stones this small");
     Output o;
     o.kind = Kind::Gems;
     o.autoSeat = n.flag("autoSeat");

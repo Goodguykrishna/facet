@@ -199,9 +199,13 @@ void GemLibrary::refresh() {
   const bool det = std::get<bool>(p_["detail"]);
   if (det) { s.table = std::get<double>(p_["table"]); s.crown = std::get<double>(p_["crown"]); s.girdle = std::get<double>(p_["girdle"]); s.rows = std::get<double>(p_["rows"]); s.culet = std::get<double>(p_["culet"]); }
   const GemTemplate& t = gemTemplate(s);
-  title_->setText(QString("<b>%1</b> · %2<br>%3 × %4 × %5 mm · <b>%6 ct</b>")
+  QString angles;
+  if (t.crownAngle > 0) angles += QString("crown %1°").arg(t.crownAngle, 0, 'f', 1);
+  if (t.pavilionAngle > 0) angles += QString("%1pavilion %2°").arg(angles.isEmpty() ? "" : " · ").arg(t.pavilionAngle, 0, 'f', 1);
+  title_->setText(QString("<b>%1</b> · %2<br>%3 × %4 × %5 mm · <b>%6 ct</b>%7")
                       .arg(qs(gs.label).toUpper(), qs(cutStyle(s.cut).label))
-                      .arg(s.L, 0, 'f', 2).arg(s.W, 0, 'f', 2).arg(t.crown + t.pav + t.girdle, 0, 'f', 2).arg(t.carat, 0, 'f', 3));
+                      .arg(s.L, 0, 'f', 2).arg(s.W, 0, 'f', 2).arg(t.crown + t.pav + t.girdle, 0, 'f', 2).arg(t.carat, 0, 'f', 3)
+                      .arg(angles.isEmpty() ? QString() : "<br>" + angles));
   QList<QPair<QString, QVariant>> chart{{"Pick a standard size…", QVariant()}};
   for (auto [L, W] : gs.presets) {
     GemSpec q = s;

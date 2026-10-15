@@ -75,6 +75,8 @@ class MainWindow : public QMainWindow {
   void techReport();
   void clashCheck();
   void exportGemCsv();
+  /** Exports, reports and checks use the design as shown: wait for a rebuild in progress. False = cancelled. */
+  bool waitForCurrentResult(const QString& purpose);
 
   void setToolAll(Viewport::Tool t);
   void startDraw(Viewport::Tool tool, const std::string& builderType, const QString& prompt);

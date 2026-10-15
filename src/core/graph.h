@@ -90,7 +90,8 @@ struct Stats {
   size_t tris = 0;
   std::map<std::string, double> gramsByMetal;
   std::vector<std::string> errors;
-  bool watertight = true;
+  bool hasMetal = false;    // the printed metal is not empty
+  bool watertight = false;  // hasMetal, and the metal is a valid closed solid (not a wall / prong / seat check)
 };
 /** Matrix "Viewport Control Handle": a point on the model the designer drags to change one parameter. */
 struct CtrlHandle {
@@ -108,6 +109,14 @@ struct Result {
 };
 
 std::vector<CtrlHandle> handlesFor(const Node& n, const Output& o);
+
+// Limits for designs that come from outside (files, the clipboard).
+constexpr size_t kMaxNodes = 10000;
+constexpr int kMaxDepth = 256;  // backstop for recursion through inputs (evaluate() already builds inputs first)
+/** Make an untrusted node safe to evaluate: values of the wrong type or not finite go back to the
+    defaults, numbers stay within ±100 m, and counts (stones, copies, rows, sides…) within the range the
+    UI allows. Returns how many values changed. */
+int sanitize(Node& n);
 
 class Graph {
  public:
@@ -127,6 +136,7 @@ struct Ctx {
   std::map<std::string, std::string>& hashes;
   std::map<std::string, std::shared_ptr<const Output>>& outs;
   std::set<std::string>& visiting;
+  int depth = 0;
   std::shared_ptr<const Output> input(const std::string& id, Kind want, std::string& err);
   std::shared_ptr<const Output> eval(const Node& n);
 };

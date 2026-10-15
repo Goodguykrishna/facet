@@ -135,10 +135,30 @@ static double rayRadius(const std::vector<V2>& o, double phi) {
   return best;
 }
 
+/** Edges where two facets meet (and open edges): the lines a cutter would draw, not the triangulation.
+    Pass a mesh whose facets are planar. */
+static std::vector<uint32_t> facetEdges(const Mesh& m, double minDeg) {
+  std::map<std::pair<uint32_t, uint32_t>, std::vector<V3>> sides;
+  auto P = [&](uint32_t i) { return V3{m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]}; };
+  for (size_t t = 0; t < m.tri.size(); t += 3) {
+    const uint32_t v[3] = {m.tri[t], m.tri[t + 1], m.tri[t + 2]};
+    const V3 nrm = norm(cross(P(v[1]) - P(v[0]), P(v[2]) - P(v[0])));
+    for (int k = 0; k < 3; k++) sides[{std::min(v[k], v[(k + 1) % 3]), std::max(v[k], v[(k + 1) % 3])}].push_back(nrm);
+  }
+  const double same = std::cos(minDeg * DEG);
+  std::vector<uint32_t> out;
+  for (auto& [e, ns] : sides)
+    if (ns.size() != 2 || dot(ns[0], ns[1]) < same) out.insert(out.end(), {e.first, e.second});
+  return out;
+}
+
 // ---------- faceted crowns/pavilions from facet planes (unit girdle radius) ----------
 // The way a cutter defines a stone: every facet is a plane (angle + index), the stone is their intersection.
-// Defaults are ideal-cut: crown ≈ 34.5°, pavilion ≈ 40.75°, table 56 %, girdle 3 %.
-struct Faceted { Mesh mesh; double top, bottom, g; };
+// Crown height, girdle and total depth are % of the girdle diameter; table % is measured across the flats
+// of the table polygon. The angles follow from those: the brilliant defaults (table 57, crown 14.5, girdle 2,
+// depth 61.5) give a crown of about 37.1° and a pavilion of about 42.0°, steeper than the 34.5° / 40.75°
+// often quoted as ideal. Those defaults have not been checked against a cutter's reference stones.
+struct Faceted { Mesh mesh; double top, bottom, g; double hc, rc, hp; std::vector<uint32_t> edges; };
 static Faceted makeFaceted(int fold, double tablePct, double crownPct, double girdlePct, double depthPct, double culetPct, bool single, bool domeTop) {
   const double g = girdlePct / 50, hc = crownPct / 50, hp = std::max(0.2, depthPct / 50 - hc - g);
   const double apo = std::clamp(tablePct / 100, 0.2, 0.9), rc = apo / std::cos(PI / fold);
@@ -174,7 +194,9 @@ static Faceted makeFaceted(int fold, double tablePct, double crownPct, double gi
     for (int k = 0; k < fold * 2; k++) facet(k * step / 2 + step / 4, pavA + 1.05, false, rim(k * step / 2 + step / 4, -g / 2));  // lower girdle
   double bottom = -g / 2 - hp;
   if (culetPct > 0) { bottom += culetPct / 100 * std::tan(pavA * DEG); cut({0, 0, -1}, {0, 0, bottom}); }
-  return {fromManifold(m), top, bottom, g};
+  Mesh mesh = fromManifold(m);
+  std::vector<uint32_t> edges = facetEdges(mesh, 0.5);  // every facet is exactly planar here
+  return {std::move(mesh), top, bottom, g, hc, rc, hp, std::move(edges)};
 }
 
 static double rd(double v, double def) { return v > 0 ? v : def; }
@@ -295,8 +317,16 @@ const GemTemplate& gemTemplate(const GemSpec& s) {
     // brilliant family: brilliant, single, old European, Portuguese, 12-fold, buff-top
     int fold = cut == "single" ? 8 : int(rd(s.rows, cs.rows));
     if (fold < 6) fold = 8;
-    t.mesh = warp(faceted(fold, cut == "single", cut == "bufftop"));
+    const Faceted& f = faceted(fold, cut == "single", cut == "bufftop");
+    t.mesh = warp(f);
+    t.edges = f.edges;  // the warp keeps vertex order, so the facet layout carries over
+    if (!s.custom && s.shape == "round" && Ld == Wd) {  // fancy outlines: the angle changes around the stone
+      const double zs = D / (f.top - f.bottom), r = Wd / 2;
+      if (cut != "bufftop") t.crownAngle = std::atan2(f.hc * zs, (1 - f.rc) * r) / DEG;
+      t.pavilionAngle = std::atan2(f.hp * zs, r) / DEG;
+    }
   }
+  if (t.edges.empty() && cutStyle(cut).faceted) t.edges = facetEdges(t.mesh, cut == "step" || cut == "step5" ? 5 : 1);  // step rings on curved outlines bend slightly
   t.volume = volume(t.mesh);
   t.carat = t.volume / 1000 * stone(s.stone).density / 0.2;
   std::lock_guard<std::mutex> lock(cacheMu);

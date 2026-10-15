@@ -14,7 +14,8 @@ static const T& find(const std::vector<std::pair<std::string, T>>& v, const std:
 // Sources: US formula d = 0.8128 s + 11.63; BS 6820 (UK: C = 40 mm at "C", 1.25 mm per letter);
 // ISO 8653 (size = circumference); DE (size = diameter); CH/IT/ES (C − 40).
 // India / Japan / China have no published formula: consensus jeweller charts (India ≈ C − 40,
-// Japan ≈ 13 mm Ø at size 1, +0.333 mm per size). Verify against the client's own gauge for these.
+// Japan ≈ 13 mm Ø at size 1, +0.333 mm per size). Verify against the client's own gauge for these;
+// their labels say "approx." so the UI and tech reports don't present them as exact.
 const std::vector<std::pair<std::string, SizeSystem>>& sizeSystems() {
   static const std::vector<std::pair<std::string, SizeSystem>> v = [] {
     auto dia = [](double d) { return PI * d; };
@@ -29,9 +30,9 @@ const std::vector<std::pair<std::string, SizeSystem>>& sizeSystems() {
         {"eu", {"EU / ISO / France", [](double x) { return x; }, [](double c) { return c; }, 38, 80, 0.5, {}}},
         {"de", {"Germany (Ø mm)", dia, [](double c) { return c / PI; }, 12, 25.5, 0.25, {}}},
         {"ch", {"Swiss / Italy / Spain", [](double x) { return x + 40; }, [](double c) { return c - 40; }, 0, 40, 0.5, {}}},
-        {"in", {"India", [](double x) { return x + 40; }, [](double c) { return c - 40; }, 1, 36, 0.5, {}}},
-        {"jp", {"Japan", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
-        {"cn", {"China / Hong Kong", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
+        {"in", {"India (approx.)", [](double x) { return x + 40; }, [](double c) { return c - 40; }, 1, 36, 0.5, {}}},
+        {"jp", {"Japan (approx.)", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
+        {"cn", {"China / Hong Kong (approx.)", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
         {"dmm", {"Diameter (mm)", dia, [](double c) { return c / PI; }, 10, 30, 0.05, {}}},
         {"cmm", {"Circumference (mm)", [](double x) { return x; }, [](double c) { return c; }, 32, 95, 0.1, {}}},
         {"din", {"Diameter (inch)", [=](double x) { return dia(x * 25.4); }, [](double c) { return c / PI / 25.4; }, 0.4, 1.2, 0.005, {}}},

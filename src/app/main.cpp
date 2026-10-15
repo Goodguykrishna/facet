@@ -1,7 +1,10 @@
 #include <QApplication>
 #include <QWindow>
 #include <qpa/qwindowsysteminterface.h>
+#if __has_include(<execinfo.h>)  // macOS / Linux; MSVC has no backtrace(): the debug trace is skipped there
 #include <execinfo.h>
+#define FACET_BACKTRACE 1
+#endif
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -682,11 +685,13 @@ int main(int argc, char** argv) {
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
       std::fprintf(stderr, "%s\n", qPrintable(m));
       if (!m.contains(qEnvironmentVariable("FACET_TRACE_WARNING"))) return;
+#ifdef FACET_BACKTRACE
       void* fr[40];
       int n = backtrace(fr, 40);
       char** sy = backtrace_symbols(fr, n);
       for (int i = 2; i < n && i < 30; i++) std::fprintf(stderr, "    %s\n", sy[i]);
       std::free(sy);
+#endif
     });
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");

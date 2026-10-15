@@ -3,10 +3,14 @@
 //   → finger size 9: "the center Gem lifts up to keep the same distance … Head and Profiles adjust"
 //   → gem to 8.5 × 6.5 oval: "the head will adjust automatically to properly fit"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
+#include <functional>
+#include <numeric>
 #include <set>
 #include <string>
 
+#include "../src/core/analysis.h"
 #include "../src/core/data.h"
 #include "../src/core/graph.h"
 
@@ -296,6 +300,147 @@ int main(int argc, char** argv) {
     Result r3 = g3.evaluate(sc);
     report("scoop wide band", r3);
     CHECK(r3.stats.errors.empty() && r3.stats.watertight, "scoop builds");
+  }
+
+  // ---- trust: nothing is called a solid that isn't one; untrusted designs can't run away ----
+  {
+    auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+      Node n{id, type, id, true, builder(type)->defaults};
+      for (auto& [k, v] : over) n.p[k] = v;
+      return n;
+    };
+    using S = std::string;
+    Graph eg;
+    Result er = eg.evaluate({});
+    CHECK(!er.stats.hasMetal && !er.stats.watertight, "an empty design is not a watertight solid");
+    Result gemOnly = eg.evaluate({mk("g", "gem", {})});
+    CHECK(gemOnly.stats.stones == 1 && !gemOnly.stats.watertight, "stones without metal are not a watertight solid");
+
+    // sanitize: a no-op on everything the app makes itself
+    auto untouched = [](std::vector<Node> ns) { for (auto& n : ns) if (sanitize(n)) return false; return true; };
+    CHECK(untouched(quickStartScene()), "sanitize leaves the Quick Start alone");
+    for (auto& t : templates()) if (t.key != "name") CHECK(untouched(t.make()), ("sanitize leaves template " + t.key + " alone").c_str());
+    for (auto& B : builders()) CHECK(untouched({mk("t", B.type, {})}), ("sanitize leaves defaults of " + B.type + " alone").c_str());
+
+    // ... and bounds what a hostile file could ask for
+    Node h = mk("h", "gemsOnCurve", {{"curve", S("c")}, {"method", S("count")}, {"count", 1e12}, {"rows", 1e9}, {"L", std::nan("")}, {"gap", S("wide")},
+                                     {"autoSeat", 3.0}, {"_s", 1e9}, {"cx", 1e300}});
+    CHECK(sanitize(h) >= 6, "sanitize reports what it changed");
+    CHECK(h.num("count") == 2000 && h.num("rows") == 32, "stone counts clamped to the UI's range (rows: widest of its two uses)");
+    CHECK(h.num("L") == std::get<double>(builder("gemsOnCurve")->defaults.at("L")), "NaN size back to default");
+    CHECK(std::holds_alternative<double>(h.p["gap"]) && std::holds_alternative<bool>(h.p["autoSeat"]), "wrong types back to defaults");
+    CHECK(h.num("_s") == 1000 && h.num("cx") == 1e5, "scale and coordinates bounded");
+
+    // a long history listed newest-first (as a hostile or hand-edited file might) builds without deep recursion
+    std::vector<Node> chain = {mk("s0", "box", {})};
+    for (int i = 1; i <= 5000; i++) chain.push_back(mk("s" + std::to_string(i), "transform", {{"input", "s" + std::to_string(i - 1)}, {"x", 0.001}}));
+    std::reverse(chain.begin(), chain.end());
+    Graph cg;
+    Result cr = cg.evaluate(chain);
+    report("5000-step history, reversed", cr);
+    CHECK(cr.stats.errors.empty() && cr.stats.watertight, "deep history in any order builds");
+
+    // damaged imported-mesh data is refused before anything indexes with it
+    Graph mg;
+    Result mr = mg.evaluate({mk("m", "importedMesh", {{"data", S("0 0 0 1 0 0 0 1 0|0 1 99")}}), mk("m2", "importedMesh", {{"data", S("0 0 0 1 0|0 1 2")}})});
+    CHECK(mr.stats.errors.size() == 2 && mr.stats.errors[0].find("damaged") != std::string::npos, "damaged mesh data refused");
+
+    // auto pavé over a huge region refuses instead of looping for hours
+    Graph pg;
+    Result pr = pg.evaluate({mk("dome", "sphere", {{"d", 16.0}}), mk("reg", "circle", {{"d", 1e5}, {"cz", 12.0}}),
+                             mk("pv", "autoPave", {{"target", S("dome")}, {"region", S("reg")}, {"L", 0.5}, {"W", 0.5}})});
+    CHECK(!pr.stats.errors.empty() && pr.stats.errors[0].find("too large") != std::string::npos, "huge pavé region refused");
+  }
+
+  // ---- clash check: catches overlaps, stays fast on dense pavé ----
+  {
+    auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+      Node n{id, type, id, true, builder(type)->defaults};
+      for (auto& [k, v] : over) n.p[k] = v;
+      return n;
+    };
+    using S = std::string;
+    Graph g1;
+    ClashReport ok = findClashes(g1.evaluate(quickStartScene()));
+    CHECK(ok.stones == 1 && ok.metal.empty() && ok.gems.empty(), "Quick Start has no clashes");
+    Graph g2;
+    ClashReport bad = findClashes(g2.evaluate({mk("a", "gem", {}), mk("b", "gem", {{"x", 1.0}}), mk("far", "gem", {{"x", 80.0}}),
+                                               mk("blk", "box", {{"x", 40.0}, {"sx", 3.0}, {"sy", 3.0}, {"sz", 3.0}}), mk("free", "gem", {{"x", 40.0}, {"autoSeat", false}})}));
+    std::printf("clash: %zu metal, %zu stone pairs\n", bad.metal.size(), bad.gems.size());
+    CHECK(bad.gems.size() == 1 && bad.gems[0].a != "far" && bad.gems[0].b != "far", "overlapping stones found, separate ones not");
+    CHECK(bad.metal.size() == 1 && bad.metal[0].a == "free", "only the unseated stone cuts metal");
+    // dense pavé: 600 stones touching along a band
+    Graph g3;
+    Result dense = g3.evaluate({mk("c", "circle", {{"d", 60.0}}), mk("row", "gemsOnCurve", {{"curve", S("c")}, {"L", 1.0}, {"W", 1.0}, {"gap", 0.0}, {"rows", 2.0}, {"rowGap", 0.0}})});
+    auto t0 = std::chrono::steady_clock::now();
+    ClashReport dr = findClashes(dense);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("clash check: %d stones in %.0f ms (%zu touching pairs)\n", dr.stones, ms, dr.gems.size());
+    CHECK(dr.stones > 300, "dense row built");
+    CHECK(ms < 20000, "dense clash check finishes");
+  }
+
+  // ---- gems: real facet layout and the angles that come out of the proportions ----
+  {
+    // facets = groups of triangles not separated by a facet edge; crown (n.z > 0.3) / pavilion (n.z < -0.3)
+    auto facets = [](const GemTemplate& t, bool crown) {
+      std::set<std::pair<uint32_t, uint32_t>> cuts;
+      for (size_t k = 0; k + 1 < t.edges.size(); k += 2) cuts.insert({t.edges[k], t.edges[k + 1]});
+      const auto& m = t.mesh;
+      auto P = [&](uint32_t i) { return V3{m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]}; };
+      std::vector<int> parent(m.tri.size() / 3);
+      std::iota(parent.begin(), parent.end(), 0);
+      std::function<int(int)> root = [&](int i) { return parent[i] == i ? i : parent[i] = root(parent[i]); };
+      std::map<std::pair<uint32_t, uint32_t>, std::vector<int>> byEdge;
+      std::vector<bool> keep(parent.size());
+      std::vector<double> area(parent.size());
+      for (size_t t3 = 0; t3 < m.tri.size(); t3 += 3) {
+        V3 cr = cross(P(m.tri[t3 + 1]) - P(m.tri[t3]), P(m.tri[t3 + 2]) - P(m.tri[t3])), nz = norm(cr);
+        area[t3 / 3] = len(cr) / 2;
+        keep[t3 / 3] = crown ? nz.z > 0.3 : nz.z < -0.3;
+        for (int k = 0; k < 3; k++) {
+          uint32_t a = m.tri[t3 + k], b = m.tri[t3 + (k + 1) % 3];
+          byEdge[{std::min(a, b), std::max(a, b)}].push_back(int(t3 / 3));
+        }
+      }
+      for (auto& [e, ts] : byEdge)
+        if (ts.size() == 2 && keep[ts[0]] && keep[ts[1]] && !cuts.count(e)) parent[root(ts[0])] = root(ts[1]);
+      std::map<int, double> facetArea;  // slivers where facets meet the girdle (µm², tilted by the warp) are not facets
+      for (size_t i = 0; i < parent.size(); i++) if (keep[i]) facetArea[root(int(i))] += area[i];
+      int count = 0;
+      for (auto& [r, a] : facetArea) count += a > 1e-3;
+      return count;
+    };
+    auto facetAngles = [](const GemTemplate& t, bool crown) {  // distinct facet tilts from the girdle plane
+      std::vector<double> out;
+      const auto& m = t.mesh;
+      auto P = [&](uint32_t i) { return V3{m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]}; };
+      for (size_t t3 = 0; t3 < m.tri.size(); t3 += 3) {
+        V3 n = norm(cross(P(m.tri[t3 + 1]) - P(m.tri[t3]), P(m.tri[t3 + 2]) - P(m.tri[t3])));
+        if (crown ? n.z > 0.3 : n.z < -0.3) out.push_back(std::acos(std::fabs(n.z)) / DEG);
+      }
+      return out;
+    };
+    auto near = [](const std::vector<double>& v, double a) { for (double x : v) if (std::fabs(x - a) < 0.1) return true; return false; };
+    for (const char* shape : {"round", "oval", "pear"}) {
+      GemSpec g;
+      g.shape = shape; g.L = shape == std::string("round") ? 6.5 : 8; g.W = 6.5;
+      const GemTemplate& t = gemTemplate(g);
+      int c = facets(t, true), p = facets(t, false);
+      std::printf("brilliant %-6s: %d crown + %d pavilion facets, %zu facet edges of %zu triangle edges\n", shape, c, p, t.edges.size() / 2, t.mesh.tri.size() / 2);
+      CHECK(c == 33 && p == 24, "brilliant has 33 crown + 24 pavilion facets (57)");
+    }
+    GemSpec sc;
+    sc.cut = "single";
+    const GemTemplate& st = gemTemplate(sc);
+    CHECK(facets(st, true) == 9 && facets(st, false) == 8, "single cut has 9 + 8 facets (17)");
+    const GemTemplate& rb = gemTemplate(GemSpec{});
+    std::printf("round brilliant defaults: crown %.2f°, pavilion %.2f°\n", rb.crownAngle, rb.pavilionAngle);
+    CHECK(std::fabs(rb.crownAngle - 37.1) < 0.2 && std::fabs(rb.pavilionAngle - 42.0) < 0.2, "default angles as documented in gems.cpp");
+    CHECK(near(facetAngles(rb, true), rb.crownAngle) && near(facetAngles(rb, false), rb.pavilionAngle), "reported angles are the mesh's bezel and pavilion-main tilts");
+    GemSpec cab;
+    cab.cut = "cabochon";
+    CHECK(gemTemplate(cab).edges.empty() && gemTemplate(cab).crownAngle == 0, "smooth stones have no facet lines or angles");
   }
 
   // every cut style on a few shapes

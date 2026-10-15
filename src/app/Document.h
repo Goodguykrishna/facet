@@ -70,10 +70,16 @@ class Document : public QObject {
   facet::Kind kindOf(const facet::Node& n) const;
   bool open(const QString& file, QString* err);
   bool save(const QString& file, QString* err);
+  /** Refuses (err set) while a rebuild is pending: what's written must be what the designer sees. */
   bool exportStl(const QString& file, bool withGems, QString* err) const;
 
+  static constexpr qint64 kMaxFileBytes = 256ll << 20;  // .facet and imported meshes
+  static constexpr size_t kMaxImportTris = 2'000'000;
+  /** STL (binary or ASCII) / OBJ file contents → an importedMesh node's "data" value. Empty + err on a problem. */
+  static std::string meshData(const QByteArray& file, bool obj, QString* err);
   static QJsonObject toJson(const std::vector<facet::Node>& nodes);
-  static std::vector<facet::Node> fromJson(const QJsonObject& o);
+  /** Nodes from a file or the clipboard: validated and sanitized. On a problem, returns nothing and says why. */
+  static std::vector<facet::Node> fromJson(const QJsonObject& o, QString* problem = nullptr);
 
  signals:
   void structureChanged();  // nodes added/removed/renamed/visibility/selection
@@ -86,6 +92,8 @@ class Document : public QObject {
  private:
   void rebuild();
   void reset(std::vector<facet::Node> n, QString path);
+  QByteArray snapshot();                                   // undo step: big values (imported meshes) stored once in blobs_
+  std::vector<facet::Node> restore(const QByteArray& s) const;
   std::vector<facet::Node> nodes_;
   std::vector<Layer> layers_;
   QString currentLayer_;
@@ -93,13 +101,16 @@ class Document : public QObject {
   QString selected_, path_;
   bool dirty_ = false;
   std::vector<QByteArray> history_;
+  std::vector<std::shared_ptr<const std::string>> blobs_;
   int pos_ = -1;
   int nextId_ = 1;
   QString editing_;
   QByteArray editBase_;
 
-  facet::Graph graph_;
-  std::mutex graphMu_;
+  // The worker shares the engine instead of using this object, so closing a window mid-build is safe:
+  // the build finishes on its own and its result is dropped.
+  struct Engine { facet::Graph graph; std::mutex mu; };
+  std::shared_ptr<Engine> engine_ = std::make_shared<Engine>();
   std::shared_ptr<const facet::Result> result_ = std::make_shared<facet::Result>();
   QFutureWatcher<std::shared_ptr<const facet::Result>> watcher_;
   bool busy_ = false, pending_ = false;

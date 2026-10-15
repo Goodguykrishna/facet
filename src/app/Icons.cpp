@@ -7,6 +7,7 @@
 #include <QSvgRenderer>
 #include <cmath>
 #include <map>
+#include <set>
 
 #include "core/data.h"
 #include "core/gems.h"
@@ -107,12 +108,18 @@ QIcon gemThumb(const std::string& shape, const std::string& cut) {
   p.setBrush(g);
   p.setPen(QPen(QColor(250, 250, 255), 1.4));
   p.drawPolygon(outline);
-  p.setPen(QPen(QColor(70, 95, 140, 150), 0.8));
+  p.setPen(QPen(QColor(55, 80, 130, 230), 1.1));
+  // facet junctions on the crown side only: the triangulation inside a facet is not a cut line
+  std::set<std::pair<uint32_t, uint32_t>> facetLines, drawn;
+  for (size_t k = 0; k + 1 < t.edges.size(); k += 2) facetLines.insert({t.edges[k], t.edges[k + 1]});
   for (size_t k = 0; k < t.mesh.tri.size(); k += 3) {
     auto a = t.mesh.tri[k], b = t.mesh.tri[k + 1], c = t.mesh.tri[k + 2];
     double nz = (t.mesh.pos[b * 3] - t.mesh.pos[a * 3]) * (t.mesh.pos[c * 3 + 1] - t.mesh.pos[a * 3 + 1]) - (t.mesh.pos[b * 3 + 1] - t.mesh.pos[a * 3 + 1]) * (t.mesh.pos[c * 3] - t.mesh.pos[a * 3]);
     if (nz <= 0) continue;  // crown-facing triangles only
-    p.drawLine(P(a), P(b)); p.drawLine(P(b), P(c)); p.drawLine(P(c), P(a));
+    for (auto [u, v] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}}) {
+      std::pair e{std::min(u, v), std::max(u, v)};
+      if (facetLines.count(e) && drawn.insert(e).second) p.drawLine(P(u), P(v));
+    }
   }
   return cache[key] = QIcon(pm);
 }

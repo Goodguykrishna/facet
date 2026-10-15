@@ -25,8 +25,13 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPdfWriter>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QClipboard>
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QSaveFile>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QShortcut>
 #include <QRegularExpression>
 #include <QSettings>
@@ -51,6 +56,7 @@
 #include "LayersPanel.h"
 #include "ScrubField.h"
 #include "Viewport.h"
+#include "core/analysis.h"
 #include "core/builder_util.h"
 #include "core/data.h"
 
@@ -426,6 +432,7 @@ void MainWindow::buildStatusBar() {
   statusBar()->addWidget(keys);
   status_ = new QLabel;
   status_->setObjectName("stats");
+  status_->setToolTip("Watertight: the printed metal is one closed, valid solid.\nNot checked yet: wall thickness, prong size, stone seating, casting limits.");
   statusBar()->addPermanentWidget(status_);
 }
 
@@ -912,7 +919,7 @@ void MainWindow::buildMenus() {
     win->addSeparator();
     for (auto& w : MainWindow::windows()) if (w) win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
   });
-  auto* help = mb->addMenu("&Help");
+  auto* help = mb->addMenu("Help");  // no "&H": on Windows / Linux that mnemonic would take Alt+H (show all) from the viewport
   help->addAction("About Facet", this, [this] {
     QMessageBox::about(this, "Facet", "<b>Facet</b> 0.6<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
   });
@@ -1040,56 +1047,80 @@ void MainWindow::buildKeymap() {
 
 // ---------------------------------------------------------------- analysis, reports, exchange
 
+bool MainWindow::waitForCurrentResult(const QString& purpose) {
+  if (doc_->resultMatchesNodes()) return true;
+  QProgressDialog dlg(QString("Finishing the rebuild before %1…").arg(purpose), "Cancel", 0, 0, this);
+  dlg.setWindowModality(Qt::WindowModal);
+  dlg.setMinimumDuration(300);
+  QEventLoop loop;
+  connect(doc_, &Document::evaluated, &loop, [&] { if (doc_->resultMatchesNodes()) loop.quit(); });
+  connect(&dlg, &QProgressDialog::canceled, &loop, &QEventLoop::quit);
+  loop.exec();
+  return doc_->resultMatchesNodes();
+}
+
 void MainWindow::clashCheck() {
-  const Result& r = doc_->result();
-  std::vector<manifold::Manifold> metal;
-  for (auto& p : r.parts) if (p.role == Part::Metal) metal.push_back(toManifold(p.mesh));
-  manifold::Manifold M = metal.empty() ? manifold::Manifold() : manifold::Manifold::BatchBoolean(metal, manifold::OpType::Add);
+  if (!waitForCurrentResult("checking")) return;
+  // off the UI thread: dense pavé is many booleans. The snapshot keeps the result alive while it runs.
+  auto res = doc_->resultPtr();
+  QFutureWatcher<ClashReport> watch;
+  QProgressDialog dlg("Checking every stone against the metal and each other…", QString(), 0, 0, this);
+  dlg.setWindowModality(Qt::WindowModal);
+  dlg.setMinimumDuration(400);
+  QEventLoop loop;
+  connect(&watch, &QFutureWatcher<ClashReport>::finished, &loop, &QEventLoop::quit);
+  watch.setFuture(QtConcurrent::run([res] { return findClashes(*res); }));
+  if (!watch.isFinished()) loop.exec();
+  const ClashReport rep = watch.result();
+  dlg.reset();
+  auto nameOf = [this](const std::string& id) { Node* n = doc_->node(qs(id)); return (n ? qs(n->name) : qs(id)).toHtmlEscaped(); };
   QStringList lines;
-  int stones = 0, metalHits = 0, gemHits = 0;
-  struct G { QString node; manifold::Manifold m; V3 o; };
-  std::vector<G> gs;
-  for (auto& p : r.parts)
-    if (p.role == Part::Gem)
-      for (auto& f : p.frames) { gs.push_back({qs(p.nodeId), toManifold(transform(p.mesh, f)), f.o}); stones++; }
-  auto nameOf = [this](const QString& id) { Node* n = doc_->node(id); return n ? qs(n->name) : id; };
-  for (auto& g : gs) {
-    double v = (g.m ^ M).Volume();
-    if (v > 0.01) { metalHits++; lines << QString("Stone in <b>%1</b> at (%2, %3, %4) cuts into metal by %5 mm³").arg(nameOf(g.node)).arg(g.o.x, 0, 'f', 2).arg(g.o.y, 0, 'f', 2).arg(g.o.z, 0, 'f', 2).arg(v, 0, 'f', 3); }
-  }
-  for (size_t i = 0; i < gs.size(); i++)
-    for (size_t j = i + 1; j < gs.size(); j++)
-      if (len(gs[i].o - gs[j].o) < 30 && (gs[i].m ^ gs[j].m).Volume() > 0.001) {
-        gemHits++;
-        if (gemHits <= 30) lines << QString("Stones in <b>%1</b> and <b>%2</b> overlap near (%3, %4)").arg(nameOf(gs[i].node), nameOf(gs[j].node)).arg(gs[i].o.x, 0, 'f', 2).arg(gs[i].o.y, 0, 'f', 2);
-      }
-  QString head = QString("Checked %1 stones against all metal and each other.<br><br>").arg(stones);
+  for (auto& c : rep.metal)
+    lines << QString("Stone in <b>%1</b> at (%2, %3, %4) cuts into metal by %5 mm³").arg(nameOf(c.a)).arg(c.at.x, 0, 'f', 2).arg(c.at.y, 0, 'f', 2).arg(c.at.z, 0, 'f', 2).arg(c.volume, 0, 'f', 3);
+  for (size_t i = 0; i < rep.gems.size() && i < 30; i++)
+    lines << QString("Stones in <b>%1</b> and <b>%2</b> overlap near (%3, %4)").arg(nameOf(rep.gems[i].a), nameOf(rep.gems[i].b)).arg(rep.gems[i].at.x, 0, 'f', 2).arg(rep.gems[i].at.y, 0, 'f', 2);
+  if (rep.gems.size() > 30) lines << QString("…and %1 more overlapping pairs").arg(rep.gems.size() - 30);
+  const bool hits = !rep.metal.empty() || !rep.gems.empty();
+  QString head = QString("Checked %1 stones against all metal and each other.<br><br>").arg(rep.stones);
   QMessageBox box(this);
   box.setWindowTitle("Clash check");
-  box.setIcon(metalHits || gemHits ? QMessageBox::Warning : QMessageBox::Information);
+  box.setIcon(hits ? QMessageBox::Warning : QMessageBox::Information);
   box.setText(head + (lines.isEmpty() ? "<b>No clashes.</b> Every stone sits clear of the metal and of the other stones." : lines.join("<br>")));
   box.exec();
 }
 
+/** One CSV field: quoted, quotes doubled, and text a spreadsheet would run as a formula made inert. */
+static QString csvField(QString v) {
+  bool number = false;
+  v.toDouble(&number);
+  if (!number && !v.isEmpty() && QString("=+-@\t\r").contains(v.front())) v.prepend('\'');
+  return '"' + v.replace('"', "\"\"") + '"';
+}
+
 void MainWindow::exportGemCsv() {
+  if (!waitForCurrentResult("writing the gem report")) return;
   QString f = QFileDialog::getSaveFileName(this, "Gem report", "gem-report.csv", "CSV (*.csv)");
   if (f.isEmpty()) return;
-  QFile file(f);
-  if (!file.open(QIODevice::WriteOnly)) return;
+  QSaveFile file(f);
+  if (!file.open(QIODevice::WriteOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
   QTextStream out(&file);
   out << "Object,Stone,Shape,Cut,Length mm,Width mm,Depth mm,Count,Carat each,Carat total\n";
   for (int r = 0; r < gemTable_->rowCount(); r++) {
     QStringList cells;
-    for (int c = 0; c < gemTable_->columnCount(); c++) cells << "\"" + (gemTable_->item(r, c) ? gemTable_->item(r, c)->text() : QString()) + "\"";
+    for (int c = 0; c < gemTable_->columnCount(); c++) cells << csvField(gemTable_->item(r, c) ? gemTable_->item(r, c)->text() : QString());
     out << cells.join(',') << "\n";
   }
+  out.flush();
+  if (out.status() != QTextStream::Ok || !file.commit()) { QMessageBox::warning(this, "Facet", "Could not write " + f + ": " + file.errorString()); return; }
+  statusBar()->showMessage("Gem report saved: " + f, 5000);
 }
 
 void MainWindow::exportObj() {
+  if (!waitForCurrentResult("exporting")) return;
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Export OBJ", base + ".obj", "Wavefront OBJ (*.obj)");
   if (f.isEmpty()) return;
-  QFile file(f);
+  QSaveFile file(f);
   if (!file.open(QIODevice::WriteOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
   QTextStream out(&file);
   out << "# Facet export (millimetres). Object names carry the material for KeyShot / Blender.\n";
@@ -1106,6 +1137,8 @@ void MainWindow::exportObj() {
       base0 += m.pos.size() / 3;
     }
   }
+  out.flush();
+  if (out.status() != QTextStream::Ok || !file.commit()) { QMessageBox::warning(this, "Facet", "Could not write " + f + ": " + file.errorString()); return; }
   statusBar()->showMessage("Exported " + f, 5000);
 }
 
@@ -1114,54 +1147,16 @@ void MainWindow::importMesh() {
   if (f.isEmpty()) return;
   QFile file(f);
   if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
-  QByteArray data = file.readAll();
-  std::vector<float> pos;
-  std::vector<uint32_t> tri;
-  std::map<std::tuple<float, float, float>, uint32_t> index;
-  auto vert = [&](float x, float y, float z) {
-    auto key = std::make_tuple(x, y, z);
-    auto it = index.find(key);
-    if (it != index.end()) return it->second;
-    uint32_t i = uint32_t(pos.size() / 3);
-    pos.insert(pos.end(), {x, y, z});
-    index[key] = i;
-    return i;
-  };
-  if (f.endsWith(".obj", Qt::CaseInsensitive)) {
-    std::vector<uint32_t> map;
-    for (auto& line : data.split('\n')) {
-      auto parts = line.simplified().split(' ');
-      if (parts.size() >= 4 && parts[0] == "v") map.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()));
-      else if (parts.size() >= 4 && parts[0] == "f") {
-        std::vector<uint32_t> poly;
-        for (int k = 1; k < parts.size(); k++) { int vi = parts[k].split('/')[0].toInt(); if (vi < 0) vi = int(map.size()) + vi + 1; if (vi >= 1 && vi <= int(map.size())) poly.push_back(map[vi - 1]); }
-        for (size_t k = 1; k + 1 < poly.size(); k++) tri.insert(tri.end(), {poly[0], poly[k], poly[k + 1]});
-      }
-    }
-  } else if (data.size() > 84 && !data.startsWith("solid") ) {  // binary STL
-    uint32_t n;
-    memcpy(&n, data.constData() + 80, 4);
-    for (uint32_t t = 0; t < n && 84 + (t + 1) * 50 <= uint32_t(data.size()); t++) {
-      const float* v = reinterpret_cast<const float*>(data.constData() + 84 + t * 50 + 12);
-      tri.insert(tri.end(), {vert(v[0], v[1], v[2]), vert(v[3], v[4], v[5]), vert(v[6], v[7], v[8])});
-    }
-  } else {  // ASCII STL
-    std::vector<uint32_t> cur;
-    for (auto& line : data.split('\n')) {
-      auto parts = line.simplified().split(' ');
-      if (parts.size() == 4 && parts[0] == "vertex") { cur.push_back(vert(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())); if (cur.size() == 3) { tri.insert(tri.end(), cur.begin(), cur.end()); cur.clear(); } }
-    }
-  }
-  if (tri.empty()) { QMessageBox::warning(this, "Facet", "No triangles found in " + f); return; }
-  std::string ps, ts;
-  ps.reserve(pos.size() * 10);
-  for (float v : pos) ps += std::to_string(v) + ' ';
-  for (uint32_t v : tri) ts += std::to_string(v) + ' ';
-  QString id = doc_->addNodeWith("importedMesh", {{"source", QFileInfo(f).fileName().toStdString()}, {"data", ps + "|" + ts}}, false);
+  if (file.size() > Document::kMaxFileBytes) { QMessageBox::warning(this, "Facet", QString("%1 is too large to import (the limit is %2 MB).").arg(QFileInfo(f).fileName()).arg(Document::kMaxFileBytes >> 20)); return; }
+  QString err;
+  const std::string data = Document::meshData(file.readAll(), f.endsWith(".obj", Qt::CaseInsensitive), &err);
+  if (data.empty()) { QMessageBox::warning(this, "Facet", QFileInfo(f).fileName() + ": " + err); return; }
+  QString id = doc_->addNodeWith("importedMesh", {{"source", QFileInfo(f).fileName().toStdString()}, {"data", data}}, false);
   doc_->renameNode(id, QFileInfo(f).completeBaseName());
 }
 
 void MainWindow::techReport() {
+  if (!waitForCurrentResult("writing the report")) return;
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Tech report", base + "-tech-report.pdf", "PDF (*.pdf)");
   if (f.isEmpty()) return;
@@ -1214,7 +1209,12 @@ void MainWindow::techReport() {
       double c = s.toCirc(n.num("size"));
       text(QString("Ring size: %1 %2 · inner Ø %3 mm · circumference %4 mm").arg(qs(s.label)).arg(s.fmt ? qs(s.fmt(n.num("size"))) : QString::number(n.num("size"))).arg(c / PI, 0, 'f', 2).arg(c, 0, 'f', 2), 10);
     }
-  text(r.stats.watertight ? "Printable: one watertight solid." : "WARNING: metal is not a single watertight solid.", 10, true, r.stats.watertight ? QColor(30, 120, 60) : QColor(180, 40, 30));
+  const QColor ok(30, 120, 60), bad(180, 40, 30);
+  if (!r.stats.hasMetal) text("WARNING: there is no metal in this design.", 10, true, bad);
+  else text(r.stats.watertight ? "Metal is a closed (watertight) solid." : "WARNING: the metal is not a closed (watertight) solid.", 10, true, r.stats.watertight ? ok : bad);
+  if (!r.stats.errors.empty())
+    text(QString("WARNING: %1 step(s) failed and are missing from the metal and stones above. First: %2").arg(r.stats.errors.size()).arg(qs(r.stats.errors.front())), 10, true, bad);
+  text("Not checked by Facet: minimum wall thickness, prong size and strength, stone seating and clearance, casting limits and shrinkage.", 9, false, QColor(110, 110, 110));
   p.end();
   statusBar()->showMessage("Tech report saved: " + f, 6000);
 }
@@ -1676,7 +1676,10 @@ void MainWindow::refreshStatus() {
   parts << QString("<b>%1</b> stone%2 · <b>%3 ct</b>").arg(s.stones).arg(s.stones == 1 ? "" : "s").arg(s.carats, 0, 'f', 2);
   parts << QString("%1k tris").arg(s.tris / 1000.0, 0, 'f', 1);
   parts << QString("rebuild %1 ms").arg(s.ms, 0, 'f', 0);
-  parts << (s.watertight ? "<span style='color:#7fc97f'>✓ print-ready solid</span>" : "<span style='color:#e05a4a'>✗ not watertight</span>");
+  // watertight is a geometry fact, not a production sign-off: walls, prongs and seats are not checked yet
+  parts << (!s.hasMetal      ? "<span style='color:#9b9ba3'>no metal yet</span>"
+            : s.watertight ? "<span style='color:#7fc97f'>✓ watertight metal</span>"
+                           : "<span style='color:#e05a4a'>✗ not watertight</span>");
   if (!s.errors.empty()) parts << QString("<span style='color:#e0a83a'>⚠ %1</span>").arg(qs(s.errors.front()).toHtmlEscaped());
   status_->setText(parts.join("   ·   "));
 }
@@ -1711,7 +1714,13 @@ bool MainWindow::saveFile(bool as) {
   return true;
 }
 void MainWindow::exportStl(bool withGems) {
-  if (!doc_->result().stats.watertight && QMessageBox::warning(this, "Facet", "The metal is not one watertight solid yet. Export anyway?", QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
+  if (!waitForCurrentResult("exporting")) return;
+  const Stats& s = doc_->result().stats;
+  if (!s.hasMetal && !(withGems && s.stones)) { QMessageBox::information(this, "Facet", "There is no metal to export yet."); return; }
+  QStringList issues;
+  if (!s.errors.empty()) issues << QString("%1 step(s) failed and will be missing from the file. First: %2").arg(s.errors.size()).arg(qs(s.errors.front()));
+  if (s.hasMetal && !s.watertight) issues << "The metal is not one watertight solid yet.";
+  if (!issues.isEmpty() && QMessageBox::warning(this, "Facet", issues.join("\n\n") + "\n\nExport anyway?", QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Export STL", base + (withGems ? "-with-stones.stl" : ".stl"), "STL mesh (*.stl)");
   if (f.isEmpty()) return;
