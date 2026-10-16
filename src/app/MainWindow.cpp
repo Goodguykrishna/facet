@@ -38,6 +38,8 @@
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QScrollArea>
+#include <QJsonObject>
+#include <QScreen>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QTextBrowser>
@@ -53,6 +55,7 @@
 #include "Document.h"
 #include "GemLibrary.h"
 #include "Icons.h"
+#include "Areas.h"
 #include "LayersPanel.h"
 #include "ProductionPanel.h"
 #include "ScrubField.h"
@@ -97,91 +100,94 @@ MainWindow* MainWindow::newWindow() {
 }
 
 QWidget* MainWindow::buildViewports() {
-  // four views like Rhino / Matrix: Top, Front, Right (parallel) + Perspective. Double-click a title to maximise.
-  auto* host = new QWidget;
-  host->setObjectName("viewHost");
-  paneGrid_ = new QGridLayout(host);
-  paneGrid_->setContentsMargins(2, 2, 2, 2);
-  paneGrid_->setSpacing(3);
-  const char* names[4] = {"Top", "Perspective", "Front", "Right"};
-  const Viewport::ViewKind kinds[4] = {Viewport::ViewKind::Top, Viewport::ViewKind::Perspective, Viewport::ViewKind::Front, Viewport::ViewKind::Right};
-  for (int i = 0; i < 4; i++) {
-    auto* pane = new QFrame;
-    pane->setObjectName("viewPane");
-    auto* pv = new QVBoxLayout(pane);
-    pv->setContentsMargins(1, 1, 1, 1);
-    pv->setSpacing(0);
-    auto* title = new QToolButton;
-    title->setObjectName("viewTitle");
-    title->setText(names[i]);
-    title->setPopupMode(QToolButton::InstantPopup);
-    title->setToolTip("Double-click the view to maximise or restore it");
-    auto* v = new Viewport(doc_);
-    v->setViewKind(kinds[i]);
-    auto* menu = new QMenu(title);
-    for (int k = 0; k < 4; k++) {
-      static const char* kn[4] = {"Top", "Front", "Right", "Perspective"};
-      static const Viewport::ViewKind kk[4] = {Viewport::ViewKind::Top, Viewport::ViewKind::Front, Viewport::ViewKind::Right, Viewport::ViewKind::Perspective};
-      menu->addAction(kn[k], this, [v, title, k] { v->setViewKind(kk[k]); v->frameAll(); title->setText(kn[k]); });
-    }
-    menu->addSeparator();
-    menu->addAction("Maximise / restore", this, [this, i] { maximizeView(maximized_ == i ? -1 : i); });
-    menu->addAction("Frame all", this, [v] { v->frameAll(); });
-    title->setMenu(menu);
-    auto* head = new QWidget;
-    head->setObjectName("viewHead");
-    auto* hl = new QHBoxLayout(head);
-    hl->setContentsMargins(4, 0, 4, 0);
-    hl->addWidget(title);
-    hl->addStretch();
-    pv->addWidget(head);
-    pv->addWidget(v, 1);
-    paneGrid_->addWidget(pane, i / 2, i % 2);
-    panes_.push_back(pane);
-    views_.push_back(v);
-    head->installEventFilter(this);
-    connect(v, &Viewport::activated, this, [this](Viewport* av) {
-      view_ = av;
-      for (size_t k = 0; k < views_.size(); k++) panes_[k]->setProperty("active", views_[k] == av), panes_[k]->style()->unpolish(panes_[k]), panes_[k]->style()->polish(panes_[k]);
-    });
-    connect(v, &Viewport::picked, this, &MainWindow::onPicked);
-    connect(v, &Viewport::drawn, this, &MainWindow::onDrawn);
-    connect(v, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
-    connect(v, &Viewport::finishTool, this, &MainWindow::finishCommand);
-    connect(v, &Viewport::cancelTool, this, &MainWindow::escape);
-    connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
-    connect(v, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane, const QString& snap) {
-      coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
-                           .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
-    });
-    connect(v, &Viewport::handleEdited, this, [this](const QString& id, const std::string& key, double val, bool live) {
-      Node* n = doc_->node(id);
-      const BuilderDef* def = n ? builder(n->type) : nullptr;
-      if (!def) return;
-      for (auto& pd : def->params)
-        if (pd.key == key) {
-          double mn = pd.min, mx = pd.max, st = pd.step;
-          if (n->type == "ringRail" && key == "size") { const auto& sz = sizeSystem(n->str("region")); mn = sz.min; mx = sz.max; st = sz.step; }
-          val = std::clamp(std::round(val / st) * st, mn, mx);
-          setPrompt(QString("<b>%1</b> = %2 %3   ·   Shift = fine   ·   Enter to accept").arg(qs(pd.label)).arg(val, 0, 'g', 6).arg(qs(pd.unit)));
-        }
-      doc_->setParam(id, key, val, live);
-      if (!live) { refreshProperties(); setPrompt({}); }
-    });
-    connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
-      if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // moving something else ends the open command
-      doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
-      if (!live) refreshProperties();
-    });
+  // the centre is a tree of 3D-view areas (split, join, maximise); each workspace keeps its own arrangement
+  areas_ = new AreaHost([this] { return makeView(); }, [this](Viewport* v) { retireView(v); });
+  connect(areas_, &AreaHost::changed, this, &MainWindow::syncViews);
+  connect(areas_, &AreaHost::titleChanged, this, [this](ViewArea* x) { if (viewBtn_ && viewBtn_->menu() == x->menu()) viewBtn_->setText(x->title()); });
+  areas_->load(AreaHost::preset("single"));
+  return areas_;
+}
+
+Viewport* MainWindow::makeView() {
+  auto* v = new Viewport(doc_);
+  if (view_) v->copySettings(*view_);  // a new area works like the one it came from
+  else v->setWallLimit(production_ ? production_->rules().minWall : 0.6);
+  wireViewport(v);
+  views_.push_back(v);
+  return v;
+}
+
+void MainWindow::retireView(Viewport* v) {
+  std::erase(views_, v);
+  if (view_ == v) view_ = views_.empty() ? nullptr : views_.front();
+}
+
+void MainWindow::syncViews() {
+  // views_ / panes_ in reading order; one of them is always the active view
+  views_.clear();
+  panes_.clear();
+  for (ViewArea* a : areas_->areas()) { views_.push_back(a->view()); panes_.push_back(a); }
+  if (ViewArea* m = areas_->maximized()) view_ = m->view();
+  if (std::find(views_.begin(), views_.end(), view_) == views_.end()) view_ = views_.empty() ? nullptr : views_.front();
+  const auto all = areas_->areas();
+  for (ViewArea* a : all) {
+    a->setActive(a->view() == view_);
+    a->setHeaderShown(all.size() > 1);
   }
-  view_ = views_[1];  // perspective
-  return host;
+  if (all.size() == 1) { viewBtn_->setMenu(all[0]->menu()); viewBtn_->setText(all[0]->title()); }
+  viewBtn_->setVisible(all.size() == 1);
+}
+
+void MainWindow::setActiveView(Viewport* v) {
+  view_ = v;
+  for (ViewArea* a : areas_->areas()) a->setActive(a->view() == v);
+}
+
+void MainWindow::wireViewport(Viewport* v) {
+  connect(v, &Viewport::activated, this, &MainWindow::setActiveView);
+  connect(v, &Viewport::picked, this, &MainWindow::onPicked);
+  connect(v, &Viewport::drawn, this, &MainWindow::onDrawn);
+  connect(v, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
+  connect(v, &Viewport::finishTool, this, &MainWindow::finishCommand);
+  connect(v, &Viewport::cancelTool, this, &MainWindow::escape);
+  connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
+  connect(v, &Viewport::modalInfo, this, [this](const QString& t) { setPrompt(t); });
+  connect(v, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane, const QString& snap) {
+    coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
+                         .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
+  });
+  connect(v, &Viewport::handleEdited, this, [this](const QString& id, const std::string& key, double val, bool live) {
+    Node* n = doc_->node(id);
+    const BuilderDef* def = n ? builder(n->type) : nullptr;
+    if (!def) return;
+    for (auto& pd : def->params)
+      if (pd.key == key) {
+        double mn = pd.min, mx = pd.max, st = pd.step;
+        if (n->type == "ringRail" && key == "size") { const auto& sz = sizeSystem(n->str("region")); mn = sz.min; mx = sz.max; st = sz.step; }
+        val = std::clamp(std::round(val / st) * st, mn, mx);
+        setPrompt(QString("<b>%1</b> = %2 %3   ·   Shift = fine   ·   Enter to accept").arg(qs(pd.label)).arg(val, 0, 'g', 6).arg(qs(pd.unit)));
+      }
+    doc_->setParam(id, key, val, live);
+    if (!live) { refreshProperties(); setPrompt({}); }
+  });
+  connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
+    if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // moving something else ends the open command
+    doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);
+    if (!live) refreshProperties();
+  });
 }
 
 void MainWindow::maximizeView(int index) {
-  maximized_ = index;
-  for (int i = 0; i < int(panes_.size()); i++) panes_[i]->setVisible(index < 0 || i == index);
-  if (index >= 0) view_ = views_[index];
+  if (index < 0) { areas_->maximize(nullptr); return; }
+  if (index >= int(views_.size())) return;
+  Viewport* v = views_[size_t(index)];
+  areas_->maximize(areas_->areaOf(v));
+  setActiveView(v);
+}
+
+void MainWindow::toggleMaximize() {
+  ViewArea* a = areas_->areaOf(view_);
+  areas_->maximize(areas_->maximized() == a ? nullptr : a);
 }
 
 MainWindow::MainWindow() : doc_(new Document(this)) {
@@ -199,7 +205,13 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   promptBar_ = new QWidget;
   promptBar_->setObjectName("promptBar");
   auto* pb = new QHBoxLayout(promptBar_);
-  pb->setContentsMargins(10, 4, 10, 4);
+  pb->setContentsMargins(6, 2, 8, 2);
+  viewBtn_ = new QToolButton;  // the view's menu when one view fills the centre (its own header is hidden then)
+  viewBtn_->setObjectName("viewTitle");
+  viewBtn_->setPopupMode(QToolButton::InstantPopup);
+  viewBtn_->setToolTip("Choose the view, split it, maximise (Ctrl+Space)");
+  viewBtn_->hide();
+  pb->addWidget(viewBtn_);
   promptLabel_ = new QLabel;
   promptLabel_->setObjectName("prompt");
   pb->addWidget(promptLabel_, 1);
@@ -274,25 +286,18 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   prodScroll->setWidgetResizable(true);
   prodScroll->setWidget(production_);
   prodDock_ = dock("Production Check", "production", prodScroll);
-  addDockWidget(Qt::RightDockWidgetArea, histDock);
-  splitDockWidget(histDock, propDock, Qt::Vertical);
-  splitDockWidget(propDock, infoDock, Qt::Vertical);
-  tabifyDockWidget(histDock, layerDock);
-  tabifyDockWidget(infoDock, metalDock);
-  tabifyDockWidget(metalDock, gemDock);
-  tabifyDockWidget(gemDock, prodDock_);
-  histDock->raise();
-  infoDock->raise();
-  resizeDocks({histDock, propDock, infoDock}, {230, 520, 270}, Qt::Vertical);
-  resizeDocks({propDock}, {390}, Qt::Horizontal);
+  for (auto* d : {histDock, layerDock, propDock, infoDock, metalDock, gemDock, prodDock_}) {
+    docks_[d->objectName()] = d;
+    addDockWidget(Qt::RightDockWidgetArea, d);  // each workspace arranges them (defaultDocks / saved state)
+  }
 
   library_ = new GemLibrary;
   auto* libScroll = new QScrollArea;
   libScroll->setWidgetResizable(true);
   libScroll->setWidget(library_);
   libDock_ = dock("Gem Library", "gemlibrary", libScroll);
+  docks_[libDock_->objectName()] = libDock_;
   addDockWidget(Qt::LeftDockWidgetArea, libDock_);
-  resizeDocks({libDock_}, {330}, Qt::Horizontal);
   connect(library_, &GemLibrary::createAtOrigin, this, [this] { doc_->addNodeWith("gem", library_->params(), false); });
   connect(library_, &GemLibrary::placeOnMetal, this, [this] { runBuilder("gemsOnSurface", library_->params()); });
   connect(library_, &GemLibrary::placeOnCurve, this, [this] { runBuilder("gemsOnCurve", library_->params()); });
@@ -391,6 +396,170 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   refreshHistory();
   refreshProperties();
   refreshTitle();
+
+  // workspaces: switcher in the top bar; start where the last session left off
+  workspaceBox_ = new QComboBox;
+  workspaceBox_->setObjectName("workspaceBox");
+  workspaceBox_->setToolTip("Workspace: views and panels arranged for a kind of work (Ctrl+PgUp / Ctrl+PgDn)");
+  workspaceBox_->setMinimumContentsLength(8);
+  workspaceBox_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  connect(workspaceBox_, &QComboBox::activated, this, [this](int i) {
+    const QString d = workspaceBox_->itemData(i).toString();
+    if (d == "act:save") newWorkspace();
+    else if (d == "act:reset") resetWorkspace();
+    else if (d == "act:delete") deleteWorkspace();
+    else if (d.startsWith("ws:")) applyWorkspace(d.mid(3));
+    refreshWorkspaceBox();
+  });
+  ribbon_->addTopWidget(workspaceBox_);
+  QString start = QSettings().value("workspaces/current", "Model").toString();
+  if (!workspaceNames().contains(start)) start = "Model";
+  applyWorkspace(start, false);
+}
+
+// ---------------------------------------------------------------- workspaces
+
+namespace {
+const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
+constexpr int kDockStateVersion = 1;
+QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
+}  // namespace
+
+QStringList MainWindow::workspaceNames() const {
+  QStringList names = kBuiltinWorkspaces;
+  for (const QString& n : QSettings().value("workspaces/user").toStringList()) if (!names.contains(n)) names << n;
+  return names;
+}
+
+QJsonObject MainWindow::defaultLayout(const QString& ws) const {
+  if (ws == "Four Views") return AreaHost::preset("four");
+  if (ws == "Production") return AreaHost::preset("pair");
+  return AreaHost::preset("single");
+}
+
+void MainWindow::defaultDocks(const QString& ws) {
+  for (auto& [id, d] : docks_) { d->setFloating(false); removeDockWidget(d); }
+  auto D = [this](const char* id) { return docks_.at(id); };
+  auto put = [this](QDockWidget* d, Qt::DockWidgetArea area) { addDockWidget(area, d); d->show(); };
+  auto tab = [this](QDockWidget* on, QDockWidget* d) { tabifyDockWidget(on, d); d->show(); };
+  const int side = ws == "Four Views" || ws == "Production" ? 330 : 270;
+  if (ws == "Production") {
+    put(D("production"), Qt::RightDockWidgetArea);
+    splitDockWidget(D("production"), D("properties"), Qt::Vertical);
+    D("properties")->show();
+    for (const char* id : {"metalweights", "gemreport", "info"}) tab(D("production"), D(id));
+    for (const char* id : {"history", "layers"}) tab(D("properties"), D(id));
+    D("production")->raise();
+    D("properties")->raise();
+    resizeDocks({D("production"), D("properties")}, {560, 440}, Qt::Vertical);
+  } else {
+    put(D("history"), Qt::RightDockWidgetArea);
+    splitDockWidget(D("history"), D("properties"), Qt::Vertical);
+    D("properties")->show();
+    tab(D("history"), D("layers"));
+    if (ws == "Stones") tab(D("history"), D("gemreport"));
+    if (ws == "Four Views") {
+      splitDockWidget(D("properties"), D("info"), Qt::Vertical);
+      D("info")->show();
+      for (const char* id : {"metalweights", "gemreport", "production"}) tab(D("info"), D(id));
+      D("info")->raise();
+      resizeDocks({D("history"), D("properties"), D("info")}, {230, 520, 270}, Qt::Vertical);
+    } else {
+      resizeDocks({D("history"), D("properties")}, {260, 740}, Qt::Vertical);
+    }
+    D("history")->raise();
+  }
+  resizeDocks({D(ws == "Production" ? "production" : "history")}, {side}, Qt::Horizontal);
+  if (ws == "Stones") { put(D("gemlibrary"), Qt::LeftDockWidgetArea); resizeDocks({D("gemlibrary")}, {290}, Qt::Horizontal); }
+}
+
+bool MainWindow::defaultFolded() const {
+  // the ribbon folds to its tabs on screens under 1200 px tall, so the view keeps three quarters of the window
+  const QScreen* sc = screen();
+  return !sc || sc->availableGeometry().height() < 1200;
+}
+
+void MainWindow::storeWorkspace() {
+  if (workspace_.isEmpty() || !areas_) return;
+  QSettings st;
+  const QString k = wsKey(workspace_);
+  st.setValue(k + "/layout", QJsonDocument(areas_->save()).toJson(QJsonDocument::Compact));
+  st.setValue(k + "/docks", saveState(kDockStateVersion));
+  st.setValue(k + "/ribbonOpen", !ribbon_->folded());
+  st.setValue(k + "/tab", ribbon_->currentTab());
+}
+
+void MainWindow::applyWorkspace(const QString& name, bool storeFirst) {
+  if (storeFirst && !workspace_.isEmpty() && name != workspace_) storeWorkspace();
+  workspace_ = name;
+  QSettings st;
+  const QString k = wsKey(name);
+  const QJsonObject saved = QJsonDocument::fromJson(st.value(k + "/layout").toByteArray()).object();
+  areas_->load(saved.isEmpty() ? defaultLayout(name) : saved);
+  const QByteArray docks = st.value(k + "/docks").toByteArray();
+  if (docks.isEmpty() || !restoreState(docks, kDockStateVersion)) defaultDocks(name);
+  const QVariant open = st.value(k + "/ribbonOpen");
+  ribbon_->setFolded(open.isValid() ? !open.toBool() : defaultFolded());
+  const QString tabName = st.value(k + "/tab").toString();
+  if (!tabName.isEmpty()) ribbon_->setCurrentTab(tabName);
+  st.setValue("workspaces/current", name);
+  for (auto* v : views_) v->frameAll();
+  refreshWorkspaceBox();
+}
+
+void MainWindow::resetWorkspace() {
+  QSettings st;
+  st.remove(wsKey(workspace_));
+  areas_->load(defaultLayout(workspace_));
+  defaultDocks(workspace_);
+  ribbon_->setFolded(defaultFolded());
+  for (auto* v : views_) v->frameAll();
+  statusBar()->showMessage("Workspace " + workspace_ + " reset", 3000);
+}
+
+void MainWindow::newWorkspace() {
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, "Save Workspace", "Name for this arrangement of views and panels:", QLineEdit::Normal, {}, &ok).trimmed();
+  if (!ok || name.isEmpty()) return;
+  if (workspaceNames().contains(name)) { QMessageBox::information(this, "Facet", "There is already a workspace called " + name + "."); return; }
+  QSettings st;
+  QStringList user = st.value("workspaces/user").toStringList();
+  user << name;
+  st.setValue("workspaces/user", user);
+  workspace_ = name;  // the current arrangement becomes the new workspace
+  storeWorkspace();
+  st.setValue("workspaces/current", name);
+  refreshWorkspaceBox();
+}
+
+void MainWindow::deleteWorkspace() {
+  if (kBuiltinWorkspaces.contains(workspace_)) return;
+  if (QMessageBox::question(this, "Facet", "Delete the workspace " + workspace_ + "?") != QMessageBox::Yes) return;
+  QSettings st;
+  QStringList user = st.value("workspaces/user").toStringList();
+  user.removeAll(workspace_);
+  st.setValue("workspaces/user", user);
+  st.remove(wsKey(workspace_));
+  workspace_.clear();
+  applyWorkspace("Model", false);
+}
+
+void MainWindow::refreshWorkspaceBox() {
+  if (!workspaceBox_) return;
+  QSignalBlocker block(workspaceBox_);
+  workspaceBox_->clear();
+  for (const QString& n : workspaceNames()) workspaceBox_->addItem(svgIcon("layout-2"), n, "ws:" + n);
+  workspaceBox_->insertSeparator(workspaceBox_->count());
+  workspaceBox_->addItem("Save as New Workspace…", "act:save");
+  workspaceBox_->addItem("Reset This Workspace", "act:reset");
+  if (!kBuiltinWorkspaces.contains(workspace_)) workspaceBox_->addItem("Delete This Workspace…", "act:delete");
+  workspaceBox_->setCurrentIndex(std::max(0, workspaceBox_->findData("ws:" + workspace_)));
+}
+
+double MainWindow::mainViewShare() const {
+  double best = 0;
+  for (auto* v : views_) if (v->isVisible()) best = std::max(best, double(v->width()) * v->height());
+  return best / std::max(1.0, double(width()) * height());
 }
 
 void MainWindow::buildStatusBar() {
@@ -414,6 +583,7 @@ void MainWindow::buildStatusBar() {
     b->setChecked(on);
     b->setObjectName("statusToggle");
     b->setToolTip(tip);
+    b->setMinimumWidth(b->sizeHint().width());
     statusBar()->addWidget(b);
     return b;
   };
@@ -448,7 +618,9 @@ void MainWindow::buildStatusBar() {
   connect(osnapBtn_, &QToolButton::toggled, this, [this, mask](bool on) { for (auto* w : views_) w->setOsnap(on ? *mask : 0); });
   auto* keys = new QLabel("<b>G</b> move  <b>R</b> rotate  <b>S</b> scale  <b>Tab</b> edit  <b>⇧A</b> add  <b>F3</b> search  <b>Z</b> shading  <b>`</b> views");
   keys->setObjectName("keyHints");
-  statusBar()->addWidget(keys);
+  keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // only the room left over: the toggles never shrink to "…"
+  keys->setToolTip(keys->text());
+  statusBar()->addWidget(keys, 1);
   status_ = new QLabel;
   status_->setObjectName("stats");
   status_->setToolTip("Watertight: the printed metal is one closed, valid solid. That alone does not make it ready to cast or print:\nAnalyze ▸ Production Check measures walls, prongs, beads and stones against your process.");
@@ -587,11 +759,34 @@ void MainWindow::buildCommands() {
   add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
   add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
   add("v_clay", "Clay", "clay", "View", "Display", false, "Matte form check", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
-  add("v_four", "4 Views", "fourViews", "View", "Viewports", true, "Top, Front, Right and Perspective", [this] { maximizeView(-1); });
-  add("v_top", "Top", "oneView", "View", "Viewports", false, "Maximise the Top view", [this] { maximizeView(0); });
-  add("v_front", "Front", "oneView", "View", "Viewports", false, "Maximise the Front view", [this] { maximizeView(2); });
-  add("v_right", "Right", "oneView", "View", "Viewports", false, "Maximise the Right view", [this] { maximizeView(3); });
-  add("v_persp", "Perspective", "oneView", "View", "Viewports", false, "Maximise the Perspective view", [this] { maximizeView(1); });
+  add("v_one", "1 View", "oneView", "View", "Viewports", true, "One large view", [this] {
+    const Viewport::ViewKind k = view_ ? view_->viewKind() : Viewport::ViewKind::Perspective;
+    areas_->load(AreaHost::preset("single"));
+    if (view_) { view_->setViewKind(k); view_->frameAll(); for (auto* a : areas_->areas()) a->refreshTitle(); }
+  });
+  add("v_four", "4 Views", "fourViews", "View", "Viewports", true, "Top, Perspective, Front and Right", [this] { areas_->load(AreaHost::preset("four")); for (auto* v : views_) v->frameAll(); });
+  auto kind = [this](Viewport::ViewKind k) {
+    return [this, k] {
+      if (!view_) return;
+      view_->setViewKind(k);
+      view_->frameAll();
+      if (ViewArea* a = areas_->areaOf(view_)) a->refreshTitle();
+    };
+  };
+  add("v_top", "Top", "oneView", "View", "Viewports", false, "The active view looks from the top", kind(Viewport::ViewKind::Top));
+  add("v_front", "Front", "oneView", "View", "Viewports", false, "The active view looks from the front", kind(Viewport::ViewKind::Front));
+  add("v_right", "Right", "oneView", "View", "Viewports", false, "The active view looks from the right", kind(Viewport::ViewKind::Right));
+  add("v_persp", "Perspective", "oneView", "View", "Viewports", false, "The active view in perspective", kind(Viewport::ViewKind::Perspective));
+  add("v_splitH", "Split Side by Side", "fourViews", "View", "Areas", false, "Split the active view into two, side by side",
+      [this] { areas_->split(areas_->areaOf(view_), Qt::Horizontal); });
+  add("v_splitV", "Split Top / Bottom", "fourViews", "View", "Areas", false, "Split the active view into two, one above the other",
+      [this] { areas_->split(areas_->areaOf(view_), Qt::Vertical); });
+  add("v_join", "Join Area", "oneView", "View", "Areas", false, "Close the active view: its neighbour takes the space", [this] { areas_->close(areas_->areaOf(view_)); });
+  add("v_max", "Maximise Area", "frame", "View", "Areas", false, "Show only the active view, or all again (Ctrl+Space)", [this] { toggleMaximize(); });
+  for (const char* ws : {"Model", "Stones", "Production", "Four Views"})
+    add(QString("ws_") + QString(ws).toLower().remove(' '), ws, "layers", "View", "Workspaces", false, QString("Switch to the %1 workspace").arg(ws), [this, ws] { applyWorkspace(ws); });
+  add("ws_save", "Save Workspace As…", "save", "View", "Workspaces", false, "Keep this arrangement of views and panels as a new workspace", [this] { newWorkspace(); }, true);
+  add("ws_reset", "Reset Workspace", "undo", "View", "Workspaces", false, "Put this workspace back to how Facet arranges it", [this] { resetWorkspace(); });
   add("v_frame", "Frame All", "frame", "View", "Viewports", true, "Fit the design in every view", [this] { for (auto* v : views_) v->frameAll(); });
   add("v_library", "Gem Library", "library", "View", "Panels", false, "Show / hide", [this] { libDock_->setVisible(!libDock_->isVisible()); });
   add("v_layers", "Layers", "layers", "View", "Panels", false, "Show the layers", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "layers") { d->show(); d->raise(); } });
@@ -892,7 +1087,7 @@ void MainWindow::buildToolbar() {
   auto* tb = new QToolBar("Tools", this);
   tb->setObjectName("leftTools");
   tb->setOrientation(Qt::Vertical);
-  tb->setIconSize(QSize(20, 20));
+  tb->setIconSize(QSize(18, 18));
   tb->setMovable(false);
   addToolBar(Qt::LeftToolBarArea, tb);
   for (const char* id : {"select", "|", "drawnCurve", "polyline", "line", "circle", "arc", "ellipse", "rectangle", "polygon", "offsetCurve", "|", "ringFromCurve", "extrude", "revolve",
@@ -908,12 +1103,25 @@ void MainWindow::buildToolbar() {
 void MainWindow::buildMenus() {
   // menuBar() would replace the ribbon (QMainWindow has one menu widget). On the Mac a QMenuBar owned by the
   // window becomes that window's native menu bar; elsewhere it sits above the ribbon.
+  // On Windows and Linux a menu bar would repeat the ribbon's tabs in a row of its own: the menus live behind one
+  // button at the start of the top bar instead (Office, Blender), and their shortcuts belong to the window.
+#ifdef Q_OS_MACOS
   auto* mb = new QMenuBar(this);
-#ifndef Q_OS_MACOS
-  ribbon_->layout()->setMenuBar(mb);
+  auto top = [mb](const QString& title) { return mb->addMenu(title); };
+#else
+  auto* all = new QMenu(this);
+  auto* menuBtn = new QToolButton;
+  menuBtn->setObjectName("menuButton");
+  menuBtn->setText("☰");
+  menuBtn->setToolTip("Menus (all commands, windows, help)");
+  menuBtn->setAutoRaise(true);
+  menuBtn->setPopupMode(QToolButton::InstantPopup);
+  menuBtn->setMenu(all);
+  ribbon_->addLeadingWidget(menuBtn);
+  auto top = [all](const QString& title) { return all->addMenu(title); };
 #endif
   QMap<QString, QMenu*> menus;
-  for (const char* m : {"File", "Edit", "Gems", "Settings", "Pavé", "Ring", "Curves", "Solids", "Transform", "Findings", "Cutters", "Analyze", "View"}) menus[m] = mb->addMenu(m);
+  for (const char* m : {"File", "Edit", "Gems", "Settings", "Pavé", "Ring", "Curves", "Solids", "Transform", "Findings", "Cutters", "Analyze", "View"}) menus[m] = top(m);
   for (auto& c : cmds_) {
     QString tab = c.tab;
     if (c.id == "undo" || c.id == "redo" || c.id == "duplicate") tab = "Edit";
@@ -929,18 +1137,19 @@ void MainWindow::buildMenus() {
     if (c.id == "exportstl") a->setShortcut(QKeySequence("Ctrl+E"));
     if (c.id == "v_frame") a->setShortcut(QKeySequence(Qt::Key_F));
     if (c.id == "library") a->setShortcut(QKeySequence("Ctrl+G"));
+    if (!a->shortcut().isEmpty()) addAction(a);  // works with the menus closed or behind the menu button
   }
   menus["Edit"]->addSeparator();
-  menus["Edit"]->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); });
-  menus["Edit"]->addAction(svgIcon("search"), "Find command…", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); });
-  auto* win = mb->addMenu("&Window");
+  addAction(menus["Edit"]->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); }));
+  addAction(menus["Edit"]->addAction(svgIcon("search"), "Find command…", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
+  auto* win = top("&Window");
   connect(win, &QMenu::aboutToShow, this, [win] {
     win->clear();
     win->addAction("New Window", QKeySequence("Ctrl+Shift+N"), [] { MainWindow::newWindow(); });
     win->addSeparator();
     for (auto& w : MainWindow::windows()) if (w) win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
   });
-  auto* help = mb->addMenu("Help");  // no "&H": on Windows / Linux that mnemonic would take Alt+H (show all) from the viewport
+  auto* help = top("Help");  // no "&H": on Windows / Linux that mnemonic would take Alt+H (show all) from the viewport
   help->addAction("About Facet", this, [this] {
     QMessageBox::about(this, "Facet", "<b>Facet</b> 0.6<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
   });
@@ -1003,7 +1212,15 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::ALT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (qs(n.id) != doc_->selected() && n.visible) doc_->setVisible(qs(n.id), false); });
   key(QKeySequence(Qt::Key_Home), [this] { for (auto* v : views_) v->frameAll(); });
-  key(QKeySequence(Qt::CTRL | Qt::Key_Space), [this] { int i = int(std::find(views_.begin(), views_.end(), view_) - views_.begin()); maximizeView(maximized_ == i ? -1 : i); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_Space), [this] { toggleMaximize(); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { ribbon_->setFolded(!ribbon_->folded()); });
+  auto cycle = [this](int step) {
+    const QStringList names = workspaceNames();
+    const int i = int(names.indexOf(workspace_));
+    applyWorkspace(names[(i + step + names.size()) % names.size()]);
+  };
+  key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [cycle] { cycle(1); });
+  key(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [cycle] { cycle(-1); });
   key(QKeySequence(Qt::Key_N), [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "properties") d->setVisible(!d->isVisible()); });
   key(QKeySequence(Qt::Key_T), [this] { for (auto* t : findChildren<QToolBar*>()) if (t->objectName() == "leftTools") t->setVisible(!t->isVisible()); });
   // views: Blender numbers (emulated numpad on Mac keyboards) and the ` pie
@@ -1015,7 +1232,7 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::Key_QuoteLeft), [=] {
     pie("View", {{"Front  1", [=] { setKind(Viewport::ViewKind::Front); }}, {"Right  3", [=] { setKind(Viewport::ViewKind::Right); }},
                  {"Perspective  5", [=] { setKind(Viewport::ViewKind::Perspective); }}, {"Top  7", [=] { setKind(Viewport::ViewKind::Top); }},
-                 {"Frame all", [this] { for (auto* v : views_) v->frameAll(); }}, {"Maximise", [this] { int i = int(std::find(views_.begin(), views_.end(), view_) - views_.begin()); maximizeView(maximized_ == i ? -1 : i); }}});
+                 {"Frame all", [this] { for (auto* v : views_) v->frameAll(); }}, {"Maximise", [this] { toggleMaximize(); }}});
   });
   key(QKeySequence(Qt::Key_Z), [this] {
     pie("Shading", {{"Clay", [this] { runCommand("v_clay"); }}, {"Studio", [this] { runCommand("v_studio"); }},
@@ -1062,7 +1279,6 @@ void MainWindow::buildKeymap() {
     QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson({*n})).toJson(QJsonDocument::Compact)));
     doc_->removeNode(qs(n->id));
   });
-  for (auto* v : views_) connect(v, &Viewport::modalInfo, this, [this](const QString& t) { setPrompt(t); });
   (void)views;
 }
 
@@ -1231,10 +1447,18 @@ void MainWindow::techReport() {
   text(base, 20, true);
   text(QString("Facet tech report · %1").arg(QDateTime::currentDateTime().toString("d MMM yyyy, HH:mm")), 9, false, QColor(110, 110, 110));
   y += 10;
-  // the four views
+  // the four views, drawn off screen: the report doesn't depend on how the window is arranged
   int vw = (W - 20) / 2, vh = vw * 3 / 4;
-  for (int i = 0; i < 4 && i < int(views_.size()); i++) {
-    QImage img = views_[i]->grabFramebuffer();
+  const Viewport::ViewKind reportKinds[4] = {Viewport::ViewKind::Top, Viewport::ViewKind::Perspective, Viewport::ViewKind::Front, Viewport::ViewKind::Right};
+  for (int i = 0; i < 4; i++) {
+    Viewport shot(doc_);
+    if (view_) shot.copySettings(*view_);
+    shot.setTool(Viewport::Tool::Select);
+    shot.setMarkers({}, {});
+    shot.resize(1200, 900);
+    shot.setViewKind(reportKinds[i]);
+    shot.frameAll();
+    QImage img = shot.grabFramebuffer();
     QRect rect((i % 2) * (vw + 20), y + (i / 2) * (vh + 30), vw, vh);
     if (!img.isNull()) p.drawImage(rect, img.scaled(rect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     p.setPen(QColor(60, 60, 60));
@@ -1382,6 +1606,7 @@ void MainWindow::refreshProperties() {
   } else {
     auto* lbl = new QLabel("Parametric history kept");
     lbl->setObjectName("hint");
+    lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // gives way in a narrow panel
     bl->addWidget(lbl, 1);
     auto* ed = new QPushButton("Edit   F5");
     ed->setObjectName("dcEdit");
@@ -1570,6 +1795,11 @@ void MainWindow::refreshProperties() {
     layer->setCurrentIndex(std::max(0, layer->findData(doc_->layerOf(*n))));
     connect(layer, &QComboBox::activated, this, [this, id, layer](int) { doc_->assignLayer(id, layer->currentData().toString()); });
     form->addRow("Layer", layer);
+  }
+  // fields fit the panel's width instead of the longest choice in a list (no sideways scrolling in a narrow panel)
+  for (auto* cb : page->findChildren<QComboBox*>()) {
+    cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    cb->setMinimumContentsLength(6);
   }
   props_->setWidget(page);
 }
@@ -1839,13 +2069,11 @@ void MainWindow::saveImage() {
 
 void MainWindow::closeEvent(QCloseEvent* e) {
   if (!confirmDiscard()) { e->ignore(); return; }
+  storeWorkspace();  // the arrangement is there next time
   windows().removeAll(this);
   e->accept();
 }
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
-  if (e->type() == QEvent::MouseButtonDblClick)
-    for (int i = 0; i < int(panes_.size()); i++)
-      if (o->parent() == panes_[i]) { maximizeView(maximized_ == i ? -1 : i); return true; }
   return QMainWindow::eventFilter(o, e);
 }
 

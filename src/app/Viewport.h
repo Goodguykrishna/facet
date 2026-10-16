@@ -54,6 +54,12 @@ class Viewport : public QRhiWidget {
   int markerCount() const { return int(markFail_.size() + markWarn_.size()); }
   /** Centre the view on a point, closing in to see it (keeps the view direction). */
   void focusOn(const facet::V3& p, float distance);
+  /** A new view next to `o` works the same way: shading, snaps, gumball, grid, tool, markers. Camera and view kind stay. */
+  void copySettings(const Viewport& o) {
+    shading_ = o.shading_; snap_ = o.snap_; cplaneMode_ = o.cplaneMode_; gumball_ = o.gumball_; ortho_ = o.ortho_; osnap_ = o.osnap_;
+    gridOn_ = o.gridOn_; placeR_ = o.placeR_; markFail_ = o.markFail_; markWarn_ = o.markWarn_; wallLimit_ = o.wallLimit_;
+    setTool(o.tool_);
+  }
   /** Wall-thickness tool warns below this (the production rules' minimum wall). */
   void setWallLimit(double mm) { wallLimit_ = mm; }
   float gizmoLength() const { return dist_ * 0.1f; }

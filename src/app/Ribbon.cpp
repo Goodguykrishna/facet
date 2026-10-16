@@ -22,7 +22,7 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   v->setSpacing(0);
   auto* top = new QWidget;
   top->setObjectName("ribbonTop");
-  auto* h = new QHBoxLayout(top);
+  auto* h = top_ = new QHBoxLayout(top);
   h->setContentsMargins(8, 3, 8, 0);
   h->setSpacing(4);
   auto* logoMark = new QLabel;
@@ -47,20 +47,68 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   tabs_->setObjectName("ribbonTabs");
   tabs_->setDrawBase(false);
   tabs_->setExpanding(false);
+  tabs_->setUsesScrollButtons(true);  // narrow windows: arrows, never tabs cut off out of reach
+  tabs_->setElideMode(Qt::ElideNone);
   h->addWidget(tabs_, 1);
   search_ = new QLineEdit;
   search_->setObjectName("cmdSearch");
   search_->setPlaceholderText("Search commands…   ⌘K");
   search_->setClearButtonEnabled(true);
-  search_->setFixedWidth(260);
+  search_->setFixedWidth(165);
   search_->addAction(svgIcon("search", QColor(150, 150, 150)), QLineEdit::LeadingPosition);
   h->addWidget(search_);
+  pin_ = new QToolButton;
+  pin_->setObjectName("ribbonPin");
+  pin_->setAutoRaise(true);
+  pin_->setCheckable(true);
+  pin_->setChecked(true);
+  pin_->setToolTip("Keep the ribbon open, or fold it to its tabs for a bigger view (Ctrl+F1)");
+  connect(pin_, &QToolButton::clicked, this, [this](bool open) { setFolded(!open); });
+  h->addWidget(pin_);
   v->addWidget(top);
   pages_ = new QStackedWidget;
   pages_->setObjectName("ribbonPages");
   pages_->setFixedHeight(106);
   v->addWidget(pages_);
   connect(tabs_, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
+  connect(tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
+    if (!folded_ || i < 0) return;
+    pages_->setCurrentIndex(i);
+    peek();
+  });
+  connect(tabs_, &QTabBar::tabBarDoubleClicked, this, [this] { setFolded(!folded_); });
+  // a command chosen from the drop-down closes it
+  connect(this, &Ribbon::run, this, [this] { if (folded_) pages_->hide(); });
+  setFolded(false);
+}
+
+void Ribbon::addTopWidget(QWidget* w) { top_->insertWidget(top_->indexOf(search_), w); }
+void Ribbon::addLeadingWidget(QWidget* w) { top_->insertWidget(0, w); }
+
+QString Ribbon::currentTab() const { return tabNames_.value(tabs_->currentIndex()); }
+
+void Ribbon::setFolded(bool on) {
+  folded_ = on;
+  pin_->setChecked(!on);
+  pin_->setText(on ? "▾" : "▴");
+  auto* v = static_cast<QVBoxLayout*>(layout());
+  if (on) {
+    v->removeWidget(pages_);
+    pages_->setParent(this, Qt::Popup);  // floats over the view, closes on any click outside
+    pages_->hide();
+  } else {
+    pages_->setParent(this);
+    pages_->setWindowFlags(Qt::Widget);
+    v->addWidget(pages_);
+    pages_->show();
+  }
+}
+
+void Ribbon::peek() {
+  const QPoint at = tabs_->parentWidget()->mapToGlobal(QPoint(0, tabs_->parentWidget()->height()));
+  pages_->setGeometry(at.x(), at.y(), width(), pages_->height());
+  pages_->show();
+  pages_->raise();
 }
 
 static QToolButton* makeButton(const Command& c, bool big) {
@@ -99,7 +147,7 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
     if (!groupOrder.contains(key)) groupOrder << key;
   }
   for (auto& t : tabNames_) {
-    tabs_->addTab(t.toUpper());
+    tabs_->addTab(t);
     auto* page = new QWidget;
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(6, 4, 6, 2);

@@ -10,6 +10,7 @@ class QStackedWidget;
 class QLineEdit;
 class QHBoxLayout;
 class QGridLayout;
+class QToolButton;
 
 struct Command {
   QString id, label, tip, tab, group;
@@ -26,7 +27,14 @@ class Ribbon : public QWidget {
   /** Builds all tabs/groups from the command list (tab/group order = first appearance). */
   void build(const std::vector<Command>& cmds, const std::vector<Command>& quick);
   void setCurrentTab(const QString& tab);
+  QString currentTab() const;
   QLineEdit* search() const { return search_; }
+  /** A widget in the top row, before the command search (the workspace switcher). */
+  void addTopWidget(QWidget* w);
+  void addLeadingWidget(QWidget* w);  // at the very start of the top row (the menu button)
+  /** Folded: only the top row shows; a tab opens its commands as a drop-down that closes after one is chosen. */
+  void setFolded(bool on);
+  bool folded() const { return folded_; }
 
  signals:
   void run(const QString& commandId);
@@ -36,5 +44,9 @@ class Ribbon : public QWidget {
   QStackedWidget* pages_;
   QLineEdit* search_;
   QHBoxLayout* quick_;
+  QHBoxLayout* top_;
+  QToolButton* pin_;
   QStringList tabNames_;
+  bool folded_ = false;
+  void peek();  // folded: show the current tab's commands below the tab bar
 };

@@ -16,7 +16,10 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QInputDialog>
 #include <QMessageBox>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QRegularExpression>
@@ -37,6 +40,7 @@
 
 #include "Document.h"
 #include "GemLibrary.h"
+#include "Areas.h"
 #include "MainWindow.h"
 #include "ProductionPanel.h"
 #include "Ribbon.h"
@@ -68,7 +72,8 @@ QLabel#logoMark { padding: 0; }
 QLabel#logo { color: #e4e4e7; font-size: 12px; padding: 0 2px; }
 QToolButton#quickBtn { padding: 4px; border-radius: 4px; min-width: 0; }
 QToolButton#quickBtn:hover { background: #34343a; }
-QTabBar#ribbonTabs::tab { background: transparent; color: #9b9ba3; padding: 6px 13px 5px 13px; margin-top: 3px; border: 0; font-size: 11px; font-weight: 600; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar#ribbonTabs QToolButton { background: #1d1d20; border: 0; border-radius: 0; padding: 0; min-width: 18px; }
+QTabBar#ribbonTabs::tab { background: transparent; color: #9b9ba3; padding: 5px 9px 4px 9px; margin-top: 2px; border: 0; font-size: 12px; font-weight: 600; border-top-left-radius: 5px; border-top-right-radius: 5px; }
 QTabBar#ribbonTabs::tab:hover { color: #e8e8ea; }
 QTabBar#ribbonTabs::tab:selected { color: #fff; background: #2c2c31; border-bottom: 2px solid #d4b35a; }
 QLineEdit#cmdSearch { background: #2a2a2f; border: 1px solid #36363c; border-radius: 13px; padding: 4px 10px; color: #e8e8ea; margin: 3px 0; }
@@ -98,7 +103,7 @@ QToolButton#viewTitle { color: #c4c4ca; font-size: 11px; font-weight: 600; paddi
 QToolButton#viewTitle::menu-indicator { image: none; width: 0; }
 QToolButton#viewTitle:hover { color: #fff; background: #34343a; }
 QWidget#promptBar { background: #2d2a20; border-bottom: 1px solid #141416; }
-QLabel#prompt { color: #f0d690; padding: 6px 12px; font-size: 13px; }
+QLabel#prompt { color: #f0d690; padding: 3px 8px; font-size: 13px; }
 QPushButton#promptBtn { background: #3d3826; color: #f0d690; border: 1px solid #5b5236; border-radius: 11px; padding: 3px 12px; }
 QPushButton#promptBtn:hover { background: #4d4630; }
 
@@ -166,7 +171,8 @@ QStatusBar QLabel { padding: 0 6px; }
 QLabel#coords { color: #b9b9bf; font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 0 10px; }
 QLabel#units { color: #85858d; }
 QLabel#stats { color: #c9c9ce; padding-right: 10px; }
-QToolButton#statusToggle { color: #85858d; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 4px; min-width: 0; }
+QToolButton#statusToggle { color: #85858d; font-size: 11px; font-weight: 600; padding: 1px 9px; border-radius: 4px; min-width: 0; }
+QComboBox#statusCombo { padding-top: 1px; padding-bottom: 1px; font-size: 11px; }
 QToolButton#statusToggle:checked { color: #fff; background: #34405a; }
 QToolButton#statusToggle:hover { background: #3c3c43; }
 QComboBox#statusCombo { font-size: 11px; padding: 1px 6px; }
@@ -422,6 +428,89 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     check(!v->gridOn(), "F7 toggles the grid");
     press(Qt::Key_F7);
   }
+  {  // areas and workspaces: split / join / maximise, settings carried over, layouts kept per workspace and between windows
+    AreaHost* ah = w.areaHost();
+    w.applyWorkspace("Model");
+    waitIdle(w);
+    check(ah->areas().size() == 1, "Model workspace: one view");
+    w.runCommand("v_splitH");
+    waitIdle(w);
+    check(ah->areas().size() == 2, "Split Side by Side makes two views");
+    check(ah->areas()[1]->view()->snap() == ah->areas()[0]->view()->snap() && ah->areas()[1]->view()->gumball() == ah->areas()[0]->view()->gumball(),
+          "the new view works like the one it came from (snap, gumball)");
+    w.runCommand("v_splitV");
+    waitIdle(w);
+    check(ah->areas().size() == 3, "Split Top / Bottom makes a third");
+    w.runCommand("v_max");
+    waitIdle(w);
+    int shown = 0;
+    for (auto* a : ah->areas()) shown += a->isVisible();
+    check(ah->maximized() && shown == 1, "Maximise Area shows only the active view");
+    w.runCommand("v_max");
+    waitIdle(w);
+    w.runCommand("v_join");
+    waitIdle(w);
+    check(ah->areas().size() == 2, "Join Area closes the active view");
+    w.storeWorkspace();
+    MainWindow* w2 = MainWindow::newWindow();
+    waitIdle(*w2);
+    check(w2->workspace() == "Model" && w2->areaHost()->areas().size() == 2, "a new window opens with the Model layout as left (two views)");
+    w2->hide();
+    w2->deleteLater();
+    w.runCommand("ws_fourviews");
+    waitIdle(w);
+    check(w.workspace() == "Four Views" && ah->areas().size() == 4, "Four Views workspace: Top, Perspective, Front, Right");
+    w.grab().save(shotDir + "/ws-four-views.png");
+    w.runCommand("ws_production");
+    waitIdle(w);
+    check(w.productionPanel()->isVisible() && ah->areas().size() == 2, "Production workspace: the check panel and two views");
+    w.grab().save(shotDir + "/ws-production.png");
+    w.runCommand("ws_stones");
+    waitIdle(w);
+    check(w.findChild<QDockWidget*>("gemlibrary")->isVisible(), "Stones workspace: the gem library is open");
+    w.grab().save(shotDir + "/ws-stones.png");
+    w.runCommand("ws_model");
+    waitIdle(w);
+    check(ah->areas().size() == 2, "back in Model, its two views are as they were left");
+    w.runCommand("ws_reset");
+    waitIdle(w);
+    check(ah->areas().size() == 1, "Reset Workspace: one view again");
+    // folded ribbon: a tab opens its commands over the view; choosing one closes them again
+    if (auto* rb = w.findChild<Ribbon*>()) {
+      rb->setFolded(true);
+      waitIdle(w);
+      auto* tabs = rb->findChild<QTabBar*>("ribbonTabs");
+      auto* pages = rb->findChild<QStackedWidget*>("ribbonPages");
+      const int viewTab = tabs ? [&] { for (int i = 0; i < tabs->count(); i++) if (tabs->tabText(i) == "View") return i; return -1; }() : -1;
+      if (tabs && pages && viewTab >= 0) {
+        const QPoint at = tabs->tabRect(viewTab).center();
+        QMouseEvent press(QEvent::MouseButtonPress, at, tabs->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(tabs, &press);
+        QMouseEvent rel(QEvent::MouseButtonRelease, at, tabs->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tabs, &rel);
+        QApplication::processEvents();
+        check(pages->isVisible(), "folded ribbon: clicking a tab opens its commands");
+        QToolButton* frame = nullptr;
+        for (auto* b : pages->currentWidget()->findChildren<QToolButton*>()) if (b->text() == "Frame All") frame = b;
+        if (frame) frame->click();
+        QApplication::processEvents();
+        check(frame && !pages->isVisible(), "choosing a command closes them");
+      } else check(false, "ribbon tabs found");
+    }
+    // the "viewport-first" measure: the main view's share of the window, at two common window sizes
+    const QSize was = w.size();
+    for (QSize sz : {QSize(1440, 900), QSize(1920, 1080)}) {
+      w.resize(sz);
+      waitIdle(w);
+      const double share = w.mainViewShare();
+      std::printf("    main view %.1f %% of a %dx%d window (Model workspace, ribbon folded): %dx%d px\n", share * 100, sz.width(), sz.height(), w.viewport()->width(), w.viewport()->height());
+      w.grab().save(shotDir + QString("/model-%1x%2.png").arg(sz.width()).arg(sz.height()));
+      check(share >= 0.70, "the main view takes at least 70 % of the window");
+    }
+    w.resize(was);
+    waitIdle(w);
+    v = w.viewport();  // switching workspaces made and retired views
+  }
   {  // production check in a second window (this design stays as it is for the screenshot)
     MainWindow* pw = MainWindow::newWindow();
     Document* pd = pw->document();
@@ -498,6 +587,7 @@ int runAudit(MainWindow& w, const QString& dir) {
   for (auto* dk : w.findChildren<QDockWidget*>()) g << "dock " + dk->objectName() + ":" + (dk->isVisible() ? "1" : "0");
   g << QString("windows:%1").arg(MainWindow::windows().size());
   g << QString("dwt:%1").arg(w.dwt_);
+  g << "workspace:" + w.workspace() + " of " + w.workspaceNames().join(",");
   if (auto* pp = w.productionPanel())
     g << QString("production:%1 rows %2").arg(pp->hasCurrentReport() ? pp->report()->fails() * 1000 + pp->report()->warnings() : -1).arg(pp->rowCount());
   QString lib;
@@ -514,7 +604,8 @@ int runAudit(MainWindow& w, const QString& dir) {
     for (auto& x : MainWindow::windows()) if (x && x != &w) x->close();
     pump(50);
     w.cancelCommand();
-    w.maximizeView(-1);
+    if (w.workspace() != "Model") w.applyWorkspace("Model", false);
+    w.resetWorkspace();  // every command starts from the same layout: one view, default panels
     d->newFromTemplate("solitaire");
     QString circ = d->addNodeWith("circle", {{"d", 12.0}, {"plane", std::string("top")}}, false);
     d->addNodeWith("line", {}, false);
@@ -537,6 +628,7 @@ int runAudit(MainWindow& w, const QString& dir) {
     seen = nullptr;
     static const QRegularExpression ext("\\*\\.(\\w+)");
     if (auto* fd = qobject_cast<QFileDialog*>(m)) {
+      fd->setOption(QFileDialog::DontConfirmOverwrite);  // a rerun into the same folder must not stop at "replace?"
       QStringList exts;
       for (auto it = ext.globalMatch(fd->selectedNameFilter()); it.hasNext();) exts << it.next().captured(1);
       if (fd->acceptMode() == QFileDialog::AcceptSave) pendingFile = dir + "/" + curId + "." + exts.value(0, "dat");
@@ -553,6 +645,9 @@ int runAudit(MainWindow& w, const QString& dir) {
       if (!b) b = mb->button(QMessageBox::Yes);
       if (!b) b = mb->button(QMessageBox::Ok);
       if (b) b->click(); else mb->accept();
+    } else if (auto* in = qobject_cast<QInputDialog*>(m)) {
+      in->setTextValue("Audit " + curId);  // a name, so the command has something to do
+      in->accept();
     } else if (auto* dlg = qobject_cast<QDialog*>(m)) dlg->accept();
   });
   modal.start();
@@ -578,7 +673,9 @@ int runAudit(MainWindow& w, const QString& dir) {
     if (c.id == "redo") { d->acceptEdit(); d->undo(); }
     if (c.id == "revolve") d->select(d->addNodeWith("circle", {{"d", 3.0}, {"plane", std::string("front")}, {"cx", 6.0}}, false));  // bead profile beside the axis
     if (c.id == "v_material") for (auto* v : w.views_) v->setShading(Viewport::Shading::Clay);
-    if (c.id == "v_four") w.maximizeView(0);
+    if (c.id == "v_one") w.runCommand("v_splitH");  // something for "1 View" to undo
+    if (c.id == "v_persp") w.runCommand("v_top");     // the default view is already perspective
+    if (c.id == "v_join" || c.id == "v_max") w.runCommand("v_splitV");
     if (c.id == "v_frame")
       for (auto* v : w.views_) {
         QWheelEvent we(QPointF(60, 60), v->mapToGlobal(QPointF(60, 60)), QPoint(), QPoint(0, 480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -887,6 +984,7 @@ int main(int argc, char** argv) {
   const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt);
   QTemporaryDir settingsDir;
   if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the results printed before it
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
     gPrevHandler = qInstallMessageHandler(countRefused);

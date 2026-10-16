@@ -502,6 +502,13 @@ int main(int argc, char** argv) {
       CHECK(wc->level == Check::Pass, ("a 6 mm stone seated in a " + std::to_string(w).substr(0, 3) + " mm bar leaves no thin wall").c_str());
     }
 
+    // a stone whose culet sits where two solids overlap still gets its seat (inside both is still inside)
+    {
+      Result two = metalOf({mk("a", "box", {{"sx", 20.0}, {"sy", 8.0}, {"sz", 3.0}}), mk("b", "box", {{"sx", 4.0}, {"sy", 4.0}, {"sz", 3.0}, {"z", 1.0}}),
+                            mk("g", "gem", {{"L", 6.0}, {"W", 6.0}, {"z", 3.2}})});
+      CHECK(findClashes(two).metal.empty(), "a culet inside two overlapping solids is seated: no stone in metal");
+    }
+
     // every template passes under the default cast-gold limits (Halo: micro-pavé rules wait on a jeweller's decision;
     // Name needs the app's font outlines; Blank is empty)
     for (auto& t : templates()) {

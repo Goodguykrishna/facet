@@ -236,17 +236,19 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
       fingers.push_back(Manifold::Cylinder(200, rr - 0.002, rr - 0.002, 256, true).Rotate(90, 0, 0));  // along Y (finger axis)
     }
   }
-  Mesh seatable;  // as it will be printed: finger holes already cut
-  {
-    std::vector<Mesh> ms;
+  // As it will be printed: finger holes already cut, and the parts joined, so that inside / outside along a ray holds
+  // where parts overlap (two overlapping solids would count as outside). Only needed when a stone seats itself.
+  Mesh seatable;
+  if (std::any_of(nodes.begin(), nodes.end(), [&](const Node& n) { auto& o = outs[n.id]; return o->error.empty() && o->autoSeat && !o->gems.empty(); })) {
+    std::vector<Manifold> ms;
     for (auto& n : nodes) {
       auto& o = outs[n.id];
       if (!o->error.empty() || !n.visible || hidden.count(n.id) || o->solid.empty() || o->metal == "cutter" || !o->owns.empty()) continue;
       Manifold m = toManifold(o->solid);
       for (auto& f : fingers) if (m.BoundingBox().DoesOverlap(f.BoundingBox())) m = m - f;
-      ms.push_back(fromManifold(m));
+      ms.push_back(m);
     }
-    seatable = concat(ms);
+    if (!ms.empty()) seatable = fromManifold(ms.size() == 1 ? ms[0] : Manifold::BatchBoolean(ms, manifold::OpType::Add));
   }
   const Bvh under(seatable);
   struct Hole { double depth, ratio; };

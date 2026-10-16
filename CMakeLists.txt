@@ -68,6 +68,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/GemLibrary.cpp
   src/app/LayersPanel.cpp
   src/app/ProductionPanel.cpp
+  src/app/Areas.cpp
   src/app/Ribbon.cpp
   ${APP_ICON})
 if(WIN32)

@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QPointer>
 #include <map>
@@ -27,6 +28,8 @@ class QGridLayout;
 class QLineEdit;
 class QPushButton;
 class ProductionPanel;
+class AreaHost;
+class ViewArea;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -46,6 +49,15 @@ class MainWindow : public QMainWindow {
   void editSelected();    // F5 / Edit: reopen the selected object's Dynamic Command
   void maximizeView(int index);  // -1 = four views
   ProductionPanel* productionPanel() const { return production_; }
+  /** Workspaces: named arrangements of views, panels and the ribbon, kept between sessions. */
+  QStringList workspaceNames() const;
+  QString workspace() const { return workspace_; }
+  void applyWorkspace(const QString& name, bool storeFirst = true);
+  void storeWorkspace();
+  void resetWorkspace();
+  AreaHost* areaHost() const { return areas_; }
+  /** The largest 3D view's share of the window (the "viewport-first" measure). */
+  double mainViewShare() const;
 
  protected:
   friend int runAudit(MainWindow& w, const QString& dir);  // main.cpp: presses every command
@@ -62,6 +74,18 @@ class MainWindow : public QMainWindow {
   void pie(const QString& title, const std::vector<std::pair<QString, std::function<void()>>>& items);
   void addMenuAtCursor();
   QWidget* buildViewports();
+  Viewport* makeView();
+  void retireView(Viewport* v);
+  void wireViewport(Viewport* v);
+  void syncViews();
+  void setActiveView(Viewport* v);
+  void toggleMaximize();
+  QJsonObject defaultLayout(const QString& ws) const;
+  void defaultDocks(const QString& ws);
+  bool defaultFolded() const;
+  void newWorkspace();
+  void deleteWorkspace();
+  void refreshWorkspaceBox();
   void refreshHistory();
   void refreshProperties();
   void refreshProduction();
@@ -102,9 +126,11 @@ class MainWindow : public QMainWindow {
   Document* doc_;
   Viewport* view_ = nullptr;
   std::vector<Viewport*> views_;
-  std::vector<QWidget*> panes_;
-  QGridLayout* paneGrid_ = nullptr;
-  int maximized_ = -1;
+  std::vector<QWidget*> panes_;  // the area around each view, same order
+  AreaHost* areas_ = nullptr;
+  std::map<QString, QDockWidget*> docks_;
+  QString workspace_;
+  QComboBox* workspaceBox_ = nullptr;
   Ribbon* ribbon_;
   std::vector<Command> cmds_;
   GemLibrary* library_;
@@ -122,6 +148,7 @@ class MainWindow : public QMainWindow {
   QHBoxLayout* promptButtons_;
   QLineEdit* cmdLine_;
   QPushButton* escBtn_;
+  QToolButton* viewBtn_ = nullptr;
   QComboBox* layerBox_;
   QToolButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
   bool frameNext_ = true;
