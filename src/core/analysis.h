@@ -21,4 +21,49 @@ struct ClashReport {
     intersected, so dense pavé stays fast. */
 ClashReport findClashes(const Result& r, double metalTol = 0.01, double gemTol = 0.001);
 
+// ---- wall thickness ----
+struct ThinSpot { V3 at; double thickness; double area = 0; };  // area: thin surface around this spot (mm²)
+struct WallReport {
+  double min = 0;               // thinnest wall found, mm (0 when nothing was measured)
+  double area = 0, thinArea = 0;  // surface area, and the part of it thinner than the limit (mm²)
+  int samples = 0;
+  std::vector<ThinSpot> thin;   // thinnest places below the limit, at least 1 mm apart, thinnest first (≤ 50)
+};
+/** Wall thickness over the whole surface: area-weighted samples, each measured straight through the metal along the
+    inward normal to the opposite wall (deterministic). Needs a closed mesh. */
+WallReport wallThickness(const Mesh& metal, double limit, int samples = 20000);
+
+// ---- production check ----
+/** Limits for one way of making the piece. The defaults are common bench guidelines for lost-wax casting in gold:
+    starting points the designer or caster should confirm, not certified values. */
+struct ProductionRules {
+  std::string process = "Cast gold / platinum";
+  double minWall = 0.6;       // mm
+  double minProng = 0.8;      // mm, prong Ø (heads, prong placers, halos, prongs on surface)
+  double minThinArea = 0.25;  // mm²: a thinner patch at least this big is a thin wall; smaller ones are edges and tips
+  double minBead = 0.45;      // mm, pavé bead Ø
+  double minStoneGap = 0.1;   // mm between neighbouring stones
+  double maxStoneLift = 0.15; // mm: a stone further than this from all metal is not held
+  double shrinkage = 0;       // %, applied when exporting for casting (scale up)
+};
+std::vector<ProductionRules> productionPresets();
+
+struct Check {
+  enum Level { Pass, Warn, Fail };
+  std::string name;
+  Level level = Pass;
+  std::string detail;
+  std::vector<V3> where;  // places to look at in the viewport
+};
+struct ProductionReport {
+  std::vector<Check> checks;
+  std::vector<std::string> notChecked;  // conditions Facet cannot verify
+  WallReport wall;
+  int fails() const;
+  int warnings() const;
+};
+/** Everything Facet can verify before a piece goes to a printer or caster. "Pass" never means "print-ready":
+    notChecked lists what remains for the bench. */
+ProductionReport productionCheck(const Result& r, const std::vector<Node>& nodes, const ProductionRules& rules);
+
 }  // namespace facet

@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "builder_util.h"
+#include "bvh.h"
 #include "data.h"
 
 namespace facet {
@@ -226,17 +227,44 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   struct Cutter { std::string gemNode; Manifold m; };
   std::vector<Cutter> cutters;
   std::vector<Manifold> fingers;
+  // The hole a seat drills below the culet must never stop just short of the far side: that leaves a skin of metal
+  // too thin to cast. So it is sized per stone against the metal under it (not settings, which hold their stones).
+  for (auto& n : nodes) {
+    auto& o = outs[n.id];
+    if (o->error.empty() && n.type == "ringRail" && o->curve) {
+      double rr = len(o->curve->pts[0]);
+      fingers.push_back(Manifold::Cylinder(200, rr - 0.002, rr - 0.002, 256, true).Rotate(90, 0, 0));  // along Y (finger axis)
+    }
+  }
+  Mesh seatable;  // as it will be printed: finger holes already cut
+  {
+    std::vector<Mesh> ms;
+    for (auto& n : nodes) {
+      auto& o = outs[n.id];
+      if (!o->error.empty() || !n.visible || hidden.count(n.id) || o->solid.empty() || o->metal == "cutter" || !o->owns.empty()) continue;
+      Manifold m = toManifold(o->solid);
+      for (auto& f : fingers) if (m.BoundingBox().DoesOverlap(f.BoundingBox())) m = m - f;
+      ms.push_back(fromManifold(m));
+    }
+    seatable = concat(ms);
+  }
+  const Bvh under(seatable);
+  auto holeFor = [&](const GemInst& gi) {
+    constexpr double kDefault = 1.5, kFloor = 0.8, kMin = 0.2;  // kFloor: metal left under a blind hole (silver's minimum wall)
+    const GemTemplate& t = gemTemplate(gi.spec);
+    const V3 culet = gi.frame.apply({0, 0, -(t.girdle / 2 + t.pav)});
+    const auto h = under.hits(culet, -gi.frame.z, 1e-6);
+    const double exit = h.empty() ? 1e9 : h.size() % 2 ? h[0] : h.size() > 1 ? h[1] : 1e9;  // inside: first crossing; above: far side of the slab
+    const double hole = exit >= kDefault + kFloor ? kDefault : exit >= kMin + kFloor ? exit - kFloor : exit + 0.5;  // too thin for a floor: go through
+    return std::round(hole * 10) / 10;  // 0.1 mm steps keep the number of distinct cutters small
+  };
   for (auto& n : nodes) {
     auto& o = outs[n.id];
     if (!o->error.empty()) { r.stats.errors.push_back(n.name + ": " + o->error); continue; }
     if (o->autoSeat && !o->gems.empty()) {
       std::vector<Manifold> ms;
-      for (auto& gi : o->gems) ms.push_back(toManifold(transform(gemCutter(gi.spec, CutStyle::Open, 12, 1.5), gi.frame)));
+      for (auto& gi : o->gems) ms.push_back(toManifold(transform(gemCutter(gi.spec, CutStyle::Open, 12, holeFor(gi)), gi.frame)));
       cutters.push_back({n.id, Manifold::BatchBoolean(ms, manifold::OpType::Add)});
-    }
-    if (n.type == "ringRail" && o->curve) {
-      double rr = len(o->curve->pts[0]);
-      fingers.push_back(Manifold::Cylinder(200, rr - 0.002, rr - 0.002, 256, true).Rotate(90, 0, 0));  // along Y (finger axis)
     }
   }
 

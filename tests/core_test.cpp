@@ -431,6 +431,73 @@ int main(int argc, char** argv) {
     CHECK(ms < 20000, "dense clash check finishes");
   }
 
+  // ---- production checks: walls measured on shapes of known thickness, each rule violated once ----
+  {
+    auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+      Node n{id, type, id, true, builder(type)->defaults};
+      for (auto& [k, v] : over) n.p[k] = v;
+      return n;
+    };
+    using S = std::string;
+    auto metalOf = [&](std::vector<Node> s) { Graph g; return g.evaluate(s); };
+    Result plate = metalOf({mk("p", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 0.5}})});
+    WallReport wp = wallThickness(plate.metalUnion, 0.6);
+    std::printf("wall: 0.5 mm plate reads %.3f mm, %.0f of %.0f mm² below 0.6 mm, %zu spot(s)\n", wp.min, wp.thinArea, wp.area, wp.thin.size());
+    CHECK(std::fabs(wp.min - 0.5) < 0.01 && std::fabs(wp.thinArea - 200) < 15 && !wp.thin.empty(), "0.5 mm plate measured 0.5 mm over its faces");
+    Result block = metalOf({mk("b", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 2.0}})});
+    WallReport wb = wallThickness(block.metalUnion, 0.6);
+    CHECK(std::fabs(wb.min - 2.0) < 0.01 && wb.thin.empty(), "2 mm block passes a 0.6 mm limit");
+    Result ball = metalOf({mk("s", "sphere", {{"d", 4.0}})});
+    WallReport ws = wallThickness(ball.metalUnion, 0.6);
+    std::printf("wall: 4 mm sphere reads %.3f mm\n", ws.min);
+    CHECK(ws.min > 3.9 && ws.min < 4.01, "4 mm sphere measures its diameter");
+
+    auto checkNamed = [](const ProductionReport& r, const std::string& name) -> const Check* {
+      for (auto& c : r.checks) if (c.name == name) return &c;
+      return nullptr;
+    };
+    ProductionRules rules;
+    // the Quick Start ring passes what it should
+    Graph qg;
+    auto qs = quickStartScene();
+    Result q = qg.evaluate(qs);
+    auto t0 = std::chrono::steady_clock::now();
+    ProductionReport qr = productionCheck(q, qs, rules);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("production check, Quick Start ring (%.0f ms):\n", ms);
+    for (auto& c : qr.checks) std::printf("  %s %-22s %s\n", c.level == Check::Pass ? "pass" : c.level == Check::Warn ? "WARN" : "FAIL", c.name.c_str(), c.detail.c_str());
+    for (const char* must : {"Closed solid", "Steps", "Stones into metal", "Stones held", "Separate pieces"})
+      CHECK(checkNamed(qr, must) && checkNamed(qr, must)->level == Check::Pass, (std::string("Quick Start passes: ") + must).c_str());
+    CHECK(!qr.notChecked.empty(), "the report lists what Facet cannot verify");
+
+    // each rule broken once
+    Result bad = metalOf({mk("pl", "box", {{"sx", 12.0}, {"sy", 12.0}, {"sz", 0.4}}), mk("far", "box", {{"x", 40.0}}),
+                          mk("float", "gem", {{"z", 8.0}}),
+                          mk("g1", "gem", {{"x", -20.0}, {"L", 3.0}, {"W", 3.0}}), mk("g2", "gem", {{"x", -16.95}, {"L", 3.0}, {"W", 3.0}}),
+                          mk("pp", "prongPlacer", {{"gems", S("g1")}, {"dia", 0.5}})});
+    std::vector<Node> badNodes = {mk("pp", "prongPlacer", {{"gems", S("g1")}, {"dia", 0.5}})};
+    ProductionReport br = productionCheck(bad, badNodes, rules);
+    for (auto& c : br.checks) std::printf("  %s %-22s %s\n", c.level == Check::Pass ? "pass" : c.level == Check::Warn ? "WARN" : "FAIL", c.name.c_str(), c.detail.c_str());
+    CHECK(checkNamed(br, "Wall thickness")->level == Check::Fail && !checkNamed(br, "Wall thickness")->where.empty(), "0.4 mm plate fails the wall check, with places");
+    CHECK(checkNamed(br, "Prongs and beads")->level == Check::Fail, "0.5 mm prongs fail");
+    CHECK(checkNamed(br, "Stones held")->level == Check::Fail, "a stone 8 mm above the metal is not held");
+    CHECK(checkNamed(br, "Space between stones")->level == Check::Warn, "stones 0.05 mm apart are flagged");
+    CHECK(checkNamed(br, "Separate pieces")->level == Check::Warn, "two unconnected pieces are flagged");
+    CHECK(br.fails() >= 3, "the failures are counted");
+
+    // speed on the heaviest template
+    for (auto& t : templates()) {
+      if (t.key != "halo" && t.key != "tennis") continue;
+      Graph tg;
+      auto tn = t.make();
+      Result tr = tg.evaluate(tn);
+      auto t1 = std::chrono::steady_clock::now();
+      ProductionReport pr = productionCheck(tr, tn, rules);
+      std::printf("production check, %s: %.0f ms, %d fail, %d warn, thinnest wall %.2f mm\n", t.label.c_str(),
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count(), pr.fails(), pr.warnings(), pr.wall.min);
+    }
+  }
+
   // ---- gems: real facet layout and the angles that come out of the proportions ----
   {
     // facets = groups of triangles not separated by a facet edge; crown (n.z > 0.3) / pavilion (n.z < -0.3)
