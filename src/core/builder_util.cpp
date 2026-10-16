@@ -217,12 +217,19 @@ Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec&
     int each = p.layout == "two" ? 2 : p.layout == "six" ? 6 : 4;
     double start = each == 2 ? 90 : each == 6 ? 30 : 45;
     for (auto& g : gems) {
+      V3 a0{}, b0{};
+      int na = 0, nb = 0;
       for (int k = 0; k < each; k++) {
         double a = (start + 360.0 * k / each) * DEG;
         V3 d = norm(g.frame.x * std::cos(a) + g.frame.y * std::sin(a));
         V3 b = prong(g, g.frame.o + d * (radiusToward(g, d) + pr * (1 - p.nudge)), g.frame.z);
-        (std::sin(a) >= 0 ? sideA : sideB).push_back(b);
+        if (std::sin(a) >= 0) sideA.push_back(b), a0 = a0 + b, na++;
+        else sideB.push_back(b), b0 = b0 + b, nb++;
       }
+      // rails along each side alone would leave two loose loops: a bar under each stone joins them, where it clears the culet
+      const GemTemplate& t = gemTemplate(g.spec);
+      if (p.rails && na && nb && p.below >= t.pav + p.railDia / 2 + 0.1)
+        parts.push_back(tube({a0 * (1.0 / na), b0 * (1.0 / nb)}, {p.railDia / 2, p.railDia / 2}, 16));
     }
   }
   if (p.rails && sideA.size() >= 2) {

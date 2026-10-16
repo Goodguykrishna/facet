@@ -255,26 +255,34 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
     const GemTemplate& t = gemTemplate(gi.spec);
     const V3 culet = gi.frame.apply({0, 0, -(t.girdle / 2 + t.pav)});
     const auto h = under.hits(culet, -gi.frame.z, 1e-6);
-    const double exit = h.empty() ? 1e9 : h.size() % 2 ? h[0] : h.size() > 1 ? h[1] : 1e9;  // inside: first crossing; above: far side of the slab
+    if (h.size() % 2 == 0 && (h.empty() || h[0] > 0.3)) return Hole{0, 0.42};  // the culet is in the open, clear of metal: no hole
+    const double exit = h.size() % 2 ? h[0] : h.size() > 1 ? h[1] : 1e9;  // inside: first crossing; just above: far side of the slab
     double depth = exit >= kDefault + kFloor ? kDefault : exit >= kMin + kFloor ? exit - kFloor : exit + 0.5;  // too thin for a floor: go through
     depth = std::round(depth * 10) / 10;  // 0.1 mm steps keep the number of distinct cutters small
     // Its width against the sides of the metal around it (a narrow shank): either a full wall is left beside the hole,
     // or the hole cuts cleanly through the side at 45° or more. In between, the hole grazes the side and leaves a
-    // knife-thin sliver. Room = distance from the hole's axis to the side of the metal, over its depth, per direction.
+    // knife-thin sliver. Room = distance from the hole's axis to the side of the metal, per depth and direction.
     constexpr double kWall = 0.6, kDefaultRatio = 0.42, kCuletRatio = 0.15;  // kCuletRatio: still clears the culet tip
-    double narrowest = kDefaultRatio, widest = 0;  // the hole's radius as a share of the outline's, per constraint
-    for (int k = 0; k < 16; k++) {
-      const double a = 2 * PI * k / 16, reach = std::max(0.1, bu::outlineRadius(t.outline, a)) * 1.03;  // hole edge = outline × ratio
-      const V3 d = gi.frame.x * std::cos(a) + gi.frame.y * std::sin(a);
-      for (const double at : {-0.5 * t.pav, -t.pav, -t.pav - depth * 0.5, -t.pav - depth + 0.05}) {
-        const auto x = under.hits(gi.frame.apply({0, 0, -t.girdle / 2 + at}), d, 1e-6);
-        if (x.size() % 2 == 0) continue;  // not inside the metal here
-        const double room = x[0], inside = (room - kWall) / reach;
-        if (inside >= kCuletRatio) narrowest = std::min(narrowest, inside);
-        else widest = std::max(widest, std::min(1.0, room * 1.42 / reach));  // through the side: r ≥ √2 · room
+    struct Fit { double narrowest = kDefaultRatio, widest = 0; bool severs = false; };  // radius as a share of the outline's
+    auto fit = [&](double d) {
+      Fit f;
+      for (const double at : {-0.5 * t.pav, -t.pav, -t.pav - d * 0.5, -t.pav - d + 0.05}) {
+        int roomy = 0, tight = 0;
+        for (int k = 0; k < 16; k++) {
+          const double a = 2 * PI * k / 16, reach = std::max(0.1, bu::outlineRadius(t.outline, a)) * 1.03;  // hole edge = outline × ratio
+          const auto x = under.hits(gi.frame.apply({0, 0, -t.girdle / 2 + at}), gi.frame.x * std::cos(a) + gi.frame.y * std::sin(a), 1e-6);
+          if (x.size() % 2 == 0) continue;  // not inside the metal here
+          const double room = x[0], inside = (room - kWall) / reach;
+          if (inside >= kCuletRatio) f.narrowest = std::min(f.narrowest, inside), roomy++;
+          else f.widest = std::max(f.widest, std::min(1.0, room * 1.42 / reach)), tight++;  // through the side: r ≥ √2 · room
+        }
+        if (tight && !roomy && at < -t.pav - 1e-9) f.severs = true;  // narrow all round below the culet (a post, a wire)
       }
-    }
-    const double ratio = widest > 0 ? std::ceil(widest * 50) / 50 : std::floor(narrowest * 50) / 50;  // 0.02 steps
+      return f;
+    };
+    Fit f = fit(depth);
+    if (f.severs) f = fit(depth = std::min(depth, 0.3));  // a hole would cut it in two: only clear the culet tip
+    const double ratio = f.widest > 0 ? std::ceil(f.widest * 50) / 50 : std::floor(f.narrowest * 50) / 50;  // 0.02 steps
     return Hole{depth, ratio};
   };
   for (auto& n : nodes) {

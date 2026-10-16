@@ -502,6 +502,19 @@ int main(int argc, char** argv) {
       CHECK(wc->level == Check::Pass, ("a 6 mm stone seated in a " + std::to_string(w).substr(0, 3) + " mm bar leaves no thin wall").c_str());
     }
 
+    // every template passes under the default cast-gold limits (Halo: micro-pavé rules wait on a jeweller's decision;
+    // Name needs the app's font outlines; Blank is empty)
+    for (auto& t : templates()) {
+      if (t.key == "halo" || t.key == "name" || t.key == "blank") continue;
+      Graph tg;
+      auto tn = t.make();
+      const ProductionReport pr = productionCheck(tg.evaluate(tn), tn, rules);
+      std::string why;
+      for (auto& c : pr.checks) if (c.level == Check::Fail) why += " " + c.name + ": " + c.detail + ";";
+      CHECK(pr.fails() == 0, ("template " + t.key + " passes the production check" + why).c_str());
+      if (t.key != "necklace") CHECK(checkNamed(pr, "Separate pieces")->level == Check::Pass, ("template " + t.key + " is one piece").c_str());
+    }
+
     // speed on the heaviest template
     for (auto& t : templates()) {
       if (t.key != "halo" && t.key != "tennis") continue;

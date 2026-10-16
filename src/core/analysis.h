@@ -28,6 +28,7 @@ struct ThinSpot {
   double area = 0;      // thin surface around this spot (mm²)
   double wallArea = 0;  // the part of it where the far side runs nearly parallel (within 30°): a wall. The rest is where
                         // two surfaces meet at an angle: an edge, a tip or a feather, thin only close to where they meet
+  double wallMin = 0;   // thinnest of the wall part, mm (0 when it has none)
 };
 struct WallReport {
   double min = 0;               // thinnest wall found, mm (0 when nothing was measured)

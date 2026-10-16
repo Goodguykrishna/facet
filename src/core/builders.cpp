@@ -96,13 +96,13 @@ const std::vector<Template>& templates() {
          return std::vector<Node>{
              make("n1", "ellipse", "Wrist line", {{"w", 62.0}, {"h", 50.0}}),
              make("n2", "gemsOnCurve", "Stones", {{"curve", S("n1")}, {"L", 3.0}, {"W", 3.0}, {"orient", S("up")}, {"gap", 0.4}, {"autoSeat", false}}),
-             make("n3", "prongPlacer", "Prongs", {{"gems", S("n2")}, {"layout", S("four")}, {"dia", 0.75}, {"above", 0.5}, {"below", 1.9}, {"rails", true}, {"railDia", 0.9}}),
+             make("n3", "prongPlacer", "Prongs", {{"gems", S("n2")}, {"layout", S("four")}, {"dia", 0.8}, {"above", 0.5}, {"below", 1.9}, {"rails", true}, {"railDia", 0.9}}),
          };
        }},
       {"stud", "Stud earring", "4-prong martini stud with post", [] {
          return std::vector<Node>{
              make("n1", "gem", "Stone", {{"L", 5.0}, {"W", 5.0}}),
-             make("n2", "head", "Basket", {{"gem", S("n1")}, {"autoHeight", false}, {"overall", 3.2}, {"tip", 0.8}, {"base", 0.7}, {"baseStyle", S("point")}}),
+             make("n2", "head", "Basket", {{"gem", S("n1")}, {"autoHeight", false}, {"overall", 3.2}, {"baseStyle", S("point")}}),
              make("n3", "earringPost", "Post", {{"target", S("n1")}}),
          };
        }},
@@ -115,10 +115,10 @@ const std::vector<Template>& templates() {
       {"cluster", "Flower cluster", "Polar-arrayed petals around a centre stone", [] {
          return std::vector<Node>{
              make("n1", "gem", "Centre", {{"L", 3.0}, {"W", 3.0}}),
-             make("n2", "gem", "Petal", {{"shape", S("marquise")}, {"L", 5.0}, {"W", 2.5}, {"depth", 59.0}, {"y", 4.4}}),
+             make("n2", "gem", "Petal", {{"shape", S("marquise")}, {"L", 5.0}, {"W", 2.5}, {"depth", 59.0}, {"y", 4.6}}),
              make("n3", "polarArray", "Petals", {{"input", S("n2")}, {"count", 6.0}}),
-             make("n4", "prongPlacer", "Centre prongs", {{"gems", S("n1")}, {"layout", S("six")}, {"dia", 0.6}}),
-             make("n5", "prongPlacer", "Petal prongs", {{"gems", S("n3")}, {"layout", S("two")}, {"dia", 0.6}}),
+             make("n4", "prongPlacer", "Centre prongs", {{"gems", S("n1")}, {"layout", S("six")}, {"dia", 0.8}}),
+             make("n5", "prongPlacer", "Petal prongs", {{"gems", S("n3")}, {"layout", S("two")}, {"dia", 0.8}}),
              make("n6", "cylinder", "Back plate", {{"d1", 15.5}, {"d2", 15.5}, {"h", 1.0}, {"z", -2.6}, {"metal", S("au18w")}}),
          };
        }},

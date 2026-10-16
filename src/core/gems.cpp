@@ -358,7 +358,9 @@ const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, 
       pts.push_back({t.mesh.pos[i] * clear, t.mesh.pos[i + 1] * clear, z > 0 ? z * 1.03 : z});
     }
   }
-  if (t.pav > 0) { auto cone = ring(0.32, -gz - t.pav * 0.92); pts.insert(pts.end(), cone.begin(), cone.end()); }
+  // the open seat widens toward the culet (room for the culet in the metal below); a hugging cut is the stone itself,
+  // so the prongs and walls of a setting are only cut where the stone really is
+  if (style == CutStyle::Open && t.pav > 0) { auto cone = ring(0.32, -gz - t.pav * 0.92); pts.insert(pts.end(), cone.begin(), cone.end()); }
   Manifold body = hull(pts);
   if (hole > 0 && t.pav > 0) {
     auto a = ring(holeRatio, -gz - t.pav * 0.5), b = ring(holeRatio, -gz - t.pav - hole);

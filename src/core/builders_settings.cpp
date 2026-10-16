@@ -49,8 +49,15 @@ BuilderDef head() {
         V3 m = path.back(), e = d * radiusAt(r0, -overall) + V3{0, 0, -overall}, ctrl = (m + e) * 0.5 + d * bend;
         for (int i = 1; i <= 8; i++) {
           double s = i / 8.0;
-          path.push_back(m * ((1 - s) * (1 - s)) + ctrl * (2 * s * (1 - s)) + e * (s * s));
-          radii.push_back(lerp(radii[1], baseR, s));
+          V3 q = m * ((1 - s) * (1 - s)) + ctrl * (2 * s * (1 - s)) + e * (s * s);
+          const double rad = lerp(radii[1], baseR, s);
+          // below the bearing notch a prong runs outside the pavilion: grazing it would leave knife-thin lips along the cut
+          if (const double below = -gz - q.z; below > 0.3 && below < t.pav) {
+            const double out = r0 * (1 - below / t.pav) + rad + 0.05, now = std::hypot(q.x, q.y);
+            if (now < out) q = V3{d.x * out, d.y * out, q.z};
+          }
+          path.push_back(q);
+          radii.push_back(rad);
         }
         parts.push_back(tube(path, radii));
       }
@@ -111,7 +118,7 @@ BuilderDef bezel() {
   b.params = {ref("gem", "Gem", Kind::Gems),
               num("wall", "Wall thickness", 0.2, 3, 0.05, "mm"),
               num("gap", "Girdle offset", 0, 0.5, 0.01, "mm", "Clearance between stone and wall"),
-              num("lip", "Lip over crown", 0.05, 1.2, 0.05, "mm", "How far the bezel edge covers the crown"),
+              num("lip", "Lip over crown", 0.05, 1.2, 0.05, "mm", "How far the bezel edge covers the crown, where the metal over it can be 0.6 mm or more (else the setter burnishes the wall over)"),
               num("above", "Height above girdle", 0, 3, 0.05, "mm"),
               num("below", "Depth below girdle", 0.3, 15, 0.05, "mm"),
               flag("hole", "Light hole", "Open back so light reaches the stone"),
@@ -129,13 +136,21 @@ BuilderDef bezel() {
       CrossSection cs = outlineSection(t.outline);
       const double gz = t.girdle / 2, top = gz + n.num("above"), bottom = -gz - n.num("below");
       const double R = std::max(0.5, outlineRadius(t.outline, 0));
+      double far = 0.5;  // the stone's longest radius: the clearance (a scale) is the set gap there and less elsewhere, so the
+      for (auto& q : t.outline) far = std::max(far, std::hypot(q.x, q.y));  // wall is never thinner than set on long stones
       auto outer = cs.Offset(n.num("gap") + n.num("wall"), CrossSection::JoinType::Round, 2, 96).ToPolygons();
-      // extrude upward from the bottom, scaling the bottom down: build top-down then flip
-      double tp = n.num("baseTaper");
-      Manifold body = Manifold::Extrude(outer, top - bottom, 0, 0, {tp, tp}).Mirror({0, 0, 1}).Translate({0, 0, top});
-      body = body - toManifold(gemCutter(gi.spec, CutStyle::Hug, 0.01, 0, 1 + n.num("gap") / R));
-      auto window = cs.Offset(-n.num("lip"), CrossSection::JoinType::Round, 2, 96).ToPolygons();  // open above the crown
-      if (!window.empty()) body = body - Manifold::Extrude(window, 30).Translate({0, 0, gz + t.crown * 0.15});
+      // full wall around the girdle and seat, tapering only below them (scaling the bottom down: built top-down, flipped)
+      const double tp = n.num("baseTaper"), straight = std::max(bottom, -gz - 0.5);
+      Manifold body = Manifold::Extrude(outer, top - straight).Translate({0, 0, straight});
+      if (straight > bottom) body = body + Manifold::Extrude(outer, straight - bottom, 0, 0, {tp, tp}).Mirror({0, 0, 1}).Translate({0, 0, straight});
+      const Manifold stoneCut = toManifold(gemCutter(gi.spec, CutStyle::Hug, 0.01, 0, 1 + n.num("gap") / far));
+      body = body - stoneCut;
+      // open above the crown, and wherever the crown comes within kLipMin of the top: a lip over the crown is only made
+      // where it can be cast (cast-gold minimum wall); elsewhere the setter burnishes the straight wall over the stone
+      constexpr double kLipMin = 0.6;
+      CrossSection window = cs.Offset(-n.num("lip"), CrossSection::JoinType::Round, 2, 96);
+      window = window + stoneCut.Slice(std::max(top - kLipMin, gz + 0.001));  // bezel too low for a castable lip: no lip
+      if (!window.IsEmpty()) body = body - Manifold::Extrude(window.ToPolygons(), 30).Translate({0, 0, gz});  // down to the crown: no ledge over it
       if (n.flag("hole")) {
         auto light = cs.Offset(-std::max(0.35, R * 0.35), CrossSection::JoinType::Round, 2, 96).ToPolygons();
         if (!light.empty()) body = body - Manifold::Extrude(light, 40).Translate({0, 0, -30});

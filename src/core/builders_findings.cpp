@@ -83,11 +83,16 @@ BuilderDef earringPost() {
     auto t = c.input(n.str("target"), Kind::None, err);
     if (!t) return fail("pick what the post attaches to (" + err + ")");
     std::vector<Frame> at;
-    if (!t->gems.empty()) for (auto& g : t->gems) { const GemTemplate& tt = gemTemplate(g.spec); Frame f = g.frame; f.o = f.o - f.z * (tt.girdle / 2 + std::max(tt.pav, g.rest)); at.push_back(f); }
+    // behind a stone the post starts just clear of the culet (and runs down through its setting); behind a part it
+    // sinks into the part's underside
+    const double clear = 0.4 + std::max(n.num("pad") / 2 * 0.25, n.num("dia") / 2);  // the pad (a flattened disc) and the post's round end too
+    if (!t->gems.empty())
+      for (auto& g : t->gems) { const GemTemplate& tt = gemTemplate(g.spec); Frame f = g.frame; f.o = f.o - f.z * (tt.girdle / 2 + std::max(tt.pav, g.rest) + clear); at.push_back(f); }
     else { V3 lo, hi; boundsOf(*t, lo, hi); at.push_back({{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}); }
+    const double sink = t->gems.empty() ? n.num("sink") : 0;
     std::vector<Manifold> parts;
     for (auto& f : at) {
-      V3 base = f.o + f.z * n.num("sink"), tip = f.o - f.z * n.num("length");
+      V3 base = f.o + f.z * sink, tip = f.o - f.z * n.num("length");
       parts.push_back(Manifold::Hull({Manifold::Sphere(n.num("dia") / 2, 20).Translate(mv(base)), Manifold::Sphere(n.num("dia") / 2, 20).Translate(mv(tip))}));
       if (n.num("pad") > 0) parts.push_back(Manifold::Hull({Manifold::Sphere(n.num("pad") / 2, 32).Scale({1, 1, 0.25}).Translate(mv(f.o))}));
     }

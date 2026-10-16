@@ -102,6 +102,9 @@ ClashReport findClashes(const Result& r, double metalTol, double gemTol) {
   return out;
 }
 
+// A wall made exactly at the limit reads a few µm under it on a faceted curve: far below any printer or casting resolution.
+static constexpr double kTolerance = 0.01;
+
 WallReport wallThickness(const Mesh& m, double limit, int samples) {
   WallReport w;
   const size_t n = m.tris();
@@ -141,7 +144,7 @@ WallReport wallThickness(const Mesh& m, double limit, int samples) {
   for (size_t k = 0; k < size_t(samples); k++) {
     if (!std::isfinite(thick[k])) continue;
     minT = std::min(minT, thick[k]);
-    if (thick[k] < limit) thinIdx.push_back(k);
+    if (thick[k] < limit - kTolerance) thinIdx.push_back(k);
   }
   w.min = std::isfinite(minT) ? minT : 0;
   w.thinArea = total * double(thinIdx.size()) / samples;
@@ -157,7 +160,9 @@ WallReport wallThickness(const Mesh& m, double limit, int samples) {
     ThinSpot* best = nullptr;
     double bd = 1.5;
     for (auto& s : w.thin) if (double dd = len(s.at - at[k]); dd < bd) { bd = dd; best = &s; }
-    if (best) best->area += perSample, best->wallArea += parallel[k] ? perSample : 0;
+    if (!best) continue;
+    best->area += perSample;
+    if (parallel[k]) best->wallMin = best->wallArea > 0 ? std::min(best->wallMin, thick[k]) : thick[k], best->wallArea += perSample;
   }
   return w;
 }
@@ -210,7 +215,7 @@ ProductionReport productionCheck(const Result& r, const std::vector<Node>& nodes
     std::vector<V3> walls, edges;
     double wallArea = 0, wallMin = 1e9;
     for (auto& s : rep.wall.thin) {
-      if (s.wallArea >= R.minThinArea) { walls.push_back(s.at); wallArea += s.wallArea; wallMin = std::min(wallMin, s.thickness); }
+      if (s.wallArea >= R.minThinArea) { walls.push_back(s.at); wallArea += s.wallArea; wallMin = std::min(wallMin, s.wallMin); }
       else edges.push_back(s.at);
     }
     char b[240];
