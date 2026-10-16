@@ -63,6 +63,7 @@
 #include "core/analysis.h"
 #include "core/builder_util.h"
 #include "core/data.h"
+#include "core/exchange.h"
 
 using namespace facet;
 
@@ -76,7 +77,7 @@ static bool showIf(const Node& n, const std::string& cond) {
   std::string have;
   auto it = n.p.find(key);
   if (it != n.p.end()) {
-    if (auto d = std::get_if<double>(&it->second)) { char b[32]; std::snprintf(b, sizeof b, "%g", *d); have = b; }
+    if (auto d = std::get_if<double>(&it->second)) have = numText(*d, 6);  // conditions are written with '.
     else if (auto s = std::get_if<std::string>(&it->second)) have = *s;
     else have = std::get<bool>(it->second) ? "1" : "0";
   }
@@ -646,9 +647,11 @@ void MainWindow::buildCommands() {
       MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
       w->doc_->newFromTemplate(k);
     }, true);
-  add("import", "Import STL / OBJ", "import", "File", "Exchange", true, "Bring in a mesh from Blender, scans or other CAD", [this] { importMesh(); }, true);
+  add("import", "Import STL / OBJ / 3MF", "import", "File", "Exchange", true, "Bring in a mesh from Blender, scans, slicers or other CAD", [this] { importMesh(); }, true);
   add("exportstl", "STL for Printing", "export", "File", "Exchange", true, "One watertight solid of all the metal (mm)", [this] { exportStl(false); }, true);
   add("exportstlgems", "STL with Stones", "export", "File", "Exchange", false, "Metal plus stones in one STL", [this] { exportStl(true); }, true);
+  add("export3mf", "3MF for Printing", "export", "File", "Exchange", false, "The metal as a 3MF package (mm, named and coloured for its metal), after the production check", [this] { exportStl(false, true); }, true);
+  add("export3mfgems", "3MF with Stones", "export", "File", "Exchange", false, "Metal plus one object per stone material, each named and coloured", [this] { exportStl(true, true); }, true);
   add("exportobj", "OBJ for KeyShot / Blender", "export", "File", "Exchange", false, "Named objects per metal and stone so render materials auto-assign", [this] { exportObj(); }, true);
   add("image", "Save Image", "image", "File", "Exchange", false, "Save the active viewport as PNG", [this] { saveImage(); }, true);
   add("techreport", "Tech Report (PDF)", "techReport", "File", "Report", true, "Views, sizes, stones and weights in every alloy for the bench", [this] { techReport(); }, true);
@@ -1409,13 +1412,14 @@ void MainWindow::exportObj() {
 }
 
 void MainWindow::importMesh() {
-  QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj)");
+  QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj *.3mf)");
   if (f.isEmpty()) return;
   QFile file(f);
   if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
   if (file.size() > Document::kMaxFileBytes) { QMessageBox::warning(this, "Facet", QString("%1 is too large to import (the limit is %2 MB).").arg(QFileInfo(f).fileName()).arg(Document::kMaxFileBytes >> 20)); return; }
   QString err;
-  const std::string data = Document::meshData(file.readAll(), f.endsWith(".obj", Qt::CaseInsensitive), &err);
+  const std::string data = f.endsWith(".3mf", Qt::CaseInsensitive) ? Document::meshData3mf(file.readAll(), &err)
+                                                                    : Document::meshData(file.readAll(), f.endsWith(".obj", Qt::CaseInsensitive), &err);
   if (data.empty()) { QMessageBox::warning(this, "Facet", QFileInfo(f).fileName() + ": " + err); return; }
   QString id = doc_->addNodeWith("importedMesh", {{"source", QFileInfo(f).fileName().toStdString()}, {"data", data}}, false);
   doc_->renameNode(id, QFileInfo(f).completeBaseName());
@@ -2019,7 +2023,7 @@ bool MainWindow::saveFile(bool as) {
   if (!doc_->save(f, &err)) { QMessageBox::warning(this, "Facet", err); return false; }
   return true;
 }
-void MainWindow::exportStl(bool withGems) {
+void MainWindow::exportStl(bool withGems, bool threeMf) {
   if (!waitForCurrentResult("exporting")) return;
   const Stats& s = doc_->result().stats;
   if (!s.hasMetal && !(withGems && s.stones)) { QMessageBox::information(this, "Facet", "There is no metal to export yet."); return; }
@@ -2039,7 +2043,7 @@ void MainWindow::exportStl(bool withGems) {
       for (auto& c : rep->checks)
         if (c.level != Check::Pass)
           list += QString("<li><b>%1%2</b>: %3</li>").arg(c.level == Check::Fail ? "✗ " : "⚠ ", qs(c.name).toHtmlEscaped(), qs(c.detail).toHtmlEscaped());
-      QMessageBox box(rep->fails() ? QMessageBox::Warning : QMessageBox::Information, "Export STL for Printing",
+      QMessageBox box(rep->fails() ? QMessageBox::Warning : QMessageBox::Information, threeMf ? "Export 3MF for Printing" : "Export STL for Printing",
                       QString("Production check for <b>%1</b>: %2 failed, %3 to review.<ul>%4</ul>")
                           .arg(qs(rules.process).toHtmlEscaped()).arg(rep->fails()).arg(rep->warnings()).arg(list),
                       QMessageBox::Yes | QMessageBox::No, this);
@@ -2056,10 +2060,13 @@ void MainWindow::exportStl(bool withGems) {
     if (rules.shrinkage > 0) checked += QString(" · scaled +%1 % for shrinkage").arg(rules.shrinkage, 0, 'f', 1);
   }
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
-  QString f = QFileDialog::getSaveFileName(this, "Export STL", base + (withGems ? "-with-stones.stl" : ".stl"), "STL mesh (*.stl)");
+  const QString ext = threeMf ? ".3mf" : ".stl";
+  QString f = QFileDialog::getSaveFileName(this, threeMf ? "Export 3MF" : "Export STL", base + (withGems ? "-with-stones" : "") + ext,
+                                           threeMf ? "3MF package (*.3mf)" : "STL mesh (*.stl)");
   if (f.isEmpty()) return;
+  if (!f.endsWith(ext, Qt::CaseInsensitive)) f += ext;
   QString err;
-  if (!doc_->exportStl(f, withGems, &err, scale)) QMessageBox::warning(this, "Facet", err);
+  if (!(threeMf ? doc_->export3mf(f, withGems, &err, scale) : doc_->exportStl(f, withGems, &err, scale))) QMessageBox::warning(this, "Facet", err);
   else statusBar()->showMessage("Exported " + f + checked, 8000);
 }
 void MainWindow::saveImage() {

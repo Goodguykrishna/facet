@@ -3,6 +3,8 @@
 //   → finger size 9: "the center Gem lifts up to keep the same distance … Head and Profiles adjust"
 //   → gem to 8.5 × 6.5 oval: "the head will adjust automatically to properly fit"
 #include <cassert>
+#include <clocale>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -12,7 +14,9 @@
 
 #include "../src/core/analysis.h"
 #include "../src/core/data.h"
+#include "../src/core/exchange.h"
 #include "../src/core/graph.h"
+#include "miniz.h"
 
 using namespace facet;
 using manifold::Manifold;
@@ -532,6 +536,116 @@ int main(int argc, char** argv) {
       ProductionReport pr = productionCheck(tr, tn, rules);
       std::printf("production check, %s: %.0f ms, %d fail, %d warn, thinnest wall %.2f mm\n", t.label.c_str(),
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count(), pr.fails(), pr.warnings(), pr.wall.min);
+    }
+  }
+
+  // ---- 3MF: round trip, units, transforms, and hostile packages ----
+  {
+    // numbers as text keep a '.' whatever the C locale (Qt sets the user's on macOS / Linux)
+    const char* was = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string keep = was ? was : "C";
+    const bool german = std::setlocale(LC_NUMERIC, "de_DE.UTF-8") || std::setlocale(LC_NUMERIC, "de_DE");
+    double back = 0;
+    CHECK(numText(1.5) == "1.5" && parseNum("1.5", "1.5" + 3, back) && back == 1.5, "numbers written and read with a '.' in any locale");
+    std::printf("3mf: number text checked under %s\n", german ? "a German locale" : "the C locale (no German locale installed)");
+    std::setlocale(LC_NUMERIC, keep.c_str());
+    double x;
+    CHECK(!parseNum("1,5", "1,5" + 3, x) && !parseNum("", "", x) && !parseNum("nan", "nan" + 3, x) && parseNum(" -2.5e-3 ", " -2.5e-3 " + 9, x) && std::fabs(x + 0.0025) < 1e-15,
+          "number parsing: rejects commas, empty, nan; reads exponents");
+
+    Graph g3;
+    auto qs3 = quickStartScene();
+    const Result q3 = g3.evaluate(qs3);
+    const Mesh& metal = q3.metalUnion;
+    const std::string pkg = write3mf({{"Metal", metal, "18K Yellow", 0xD4AF37}});
+    std::string err;
+    const Mesh back3 = read3mf(pkg, err, 64 << 20, 2000000);
+    double worst = 0;
+    for (size_t i = 0; i < metal.pos.size() && i < back3.pos.size(); i++) worst = std::max(worst, double(std::fabs(metal.pos[i] - back3.pos[i])));
+    std::printf("3mf: %zu triangles, %zu bytes, largest coordinate change %.2g mm\n", metal.tris(), pkg.size(), worst);
+    CHECK(err.empty() && back3.tris() == metal.tris() && back3.pos.size() == metal.pos.size() && worst < 1e-5, "3MF round trip: same triangles, coordinates within 0.01 µm");
+    CHECK(toManifold(back3).Status() == manifold::Manifold::Error::NoError, "the re-read mesh is still one closed solid");
+    const Mesh big = read3mf(write3mf({{"Metal", metal, "18K Yellow", 0}}, 1.02), err, 64 << 20, 2000000);
+    double maxA = 0, maxB = 0;
+    for (float c : metal.pos) maxA = std::max(maxA, double(std::fabs(c)));
+    for (float c : big.pos) maxB = std::max(maxB, double(std::fabs(c)));
+    CHECK(std::fabs(maxB / maxA - 1.02) < 1e-5, "3MF scaled for shrinkage is 2 % larger");
+
+    // packages written by hand: units, a placed build item, and things that must be refused
+    auto zipOf = [](const std::string& model, const char* name = "3D/3dmodel.model") {
+      mz_zip_archive z{};
+      mz_zip_writer_init_heap(&z, 0, 0);
+      mz_zip_writer_add_mem(&z, name, model.data(), model.size(), MZ_DEFAULT_LEVEL);
+      void* b = nullptr;
+      size_t n = 0;
+      mz_zip_writer_finalize_heap_archive(&z, &b, &n);
+      std::string out(static_cast<const char*>(b), n);
+      mz_free(b);
+      mz_zip_writer_end(&z);
+      return out;
+    };
+    const std::string tet = "<object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"1\" y=\"0\" z=\"0\"/>"
+                            "<vertex x=\"0\" y=\"1\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"1\"/></vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/>"
+                            "<triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>";
+    auto model = [&](const std::string& unit, const std::string& objects, const std::string& build) {
+      return "<?xml version=\"1.0\"?><model unit=\"" + unit + "\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"><resources>" + objects +
+             "</resources><build>" + build + "</build></model>";
+    };
+    Mesh m3 = read3mf(zipOf(model("inch", tet, "<item objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 10 0 0\"/>")), err, 1 << 20, 1000);
+    double mx = 0;
+    for (size_t i = 0; i < m3.pos.size(); i += 3) mx = std::max(mx, double(m3.pos[i]));
+    CHECK(err.empty() && m3.tris() == 4 && std::fabs(mx - (10 + 25.4)) < 1e-4, "inches become millimetres; build transforms are applied");
+    std::string bomb(8 << 20, ' ');  // 8 MB of spaces packs into a few kB
+    read3mf(zipOf(model("millimeter", tet, "") + bomb), err, 1 << 20, 1000);
+    CHECK(err.find("larger than") != std::string::npos, "a model that unpacks past the limit is refused while unpacking");
+    read3mf("not a zip at all", err, 1 << 20, 1000);
+    CHECK(err.find("not a 3MF") != std::string::npos, "not a zip: refused");
+    read3mf(zipOf("<model/>", "other.txt"), err, 1 << 20, 1000);
+    CHECK(err.find("no 3D model") != std::string::npos, "no model part: refused");
+    std::string badTri = tet;
+    badTri.replace(badTri.find("v3=\"1\""), 7, "v3=\"99\"");
+    read3mf(zipOf(model("millimeter", badTri, "<item objectid=\"1\"/>")), err, 1 << 20, 1000);
+    CHECK(err.find("does not exist") != std::string::npos, "a triangle corner out of range: refused");
+    read3mf(zipOf(model("millimeter", "<object id=\"5\"><components><component objectid=\"5\"/></components></object>", "<item objectid=\"5\"/>")), err, 1 << 20, 1000);
+    CHECK(err.find("too deep") != std::string::npos, "a component that contains itself: refused");
+    read3mf(zipOf(model("millimeter", "<object id=\"5\"><components><component p:path=\"/3D/other.model\" objectid=\"1\"/></components></object>", "<item objectid=\"5\"/>")), err, 1 << 20, 1000);
+    CHECK(err.find("Production extension") != std::string::npos, "multi-file (Production extension) packages: refused with the reason");
+    read3mf(zipOf(model("millimeter", tet, "<item objectid=\"1\"/>")), err, 1 << 20, 3);
+    CHECK(err.find("million triangles") != std::string::npos, "more triangles than allowed: refused");
+
+    // packages written by another implementation: lib3mf, the 3MF Consortium's reference library (tools/make-3mf-fixtures.py)
+    struct Fixture { const char* file; double volume; V3 lo, hi; };
+    const Fixture fixtures[] = {
+        {"turned", 80, {6, 20, 30}, {10, 30, 32}},                // build-item rotation and move
+        {"inch", 25.4 * 25.4 * 25.4, {0, 0, 0}, {25.4, 25.4, 25.4}},  // a 1 in cube
+        {"components", 32, {0, 0, 0}, {7, 12, 2}},                // one cube, twice in an assembly placed twice
+        {"mirror", 80, {-10, 0, 0}, {0, 4, 2}},                   // negative determinant: still outward-facing
+        {"micron", 8, {0, 0, 0}, {2, 2, 2}},                      // 1000 µm cube scaled 2 by its transform
+    };
+    for (const Fixture& f : fixtures) {
+      std::FILE* in = std::fopen((std::string(FACET_FIXTURES) + "/3mf/" + f.file + ".3mf").c_str(), "rb");
+      std::string bytes;
+      if (in) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, in)) > 0;) bytes.append(buf, n);
+        std::fclose(in);
+      }
+      const Mesh m = read3mf(bytes, err, 1 << 20, 1000);
+      double vol = 0;
+      V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
+      for (size_t i = 0; i + 2 < m.pos.size(); i += 3) {
+        lo = {std::min(lo.x, double(m.pos[i])), std::min(lo.y, double(m.pos[i + 1])), std::min(lo.z, double(m.pos[i + 2]))};
+        hi = {std::max(hi.x, double(m.pos[i])), std::max(hi.y, double(m.pos[i + 1])), std::max(hi.z, double(m.pos[i + 2]))};
+      }
+      for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+        double a[3], b[3], c[3];  // in double: float products cancel badly far from the origin
+        for (int k = 0; k < 3; k++) a[k] = m.pos[m.tri[t] * 3 + k], b[k] = m.pos[m.tri[t + 1] * 3 + k], c[k] = m.pos[m.tri[t + 2] * 3 + k];
+        vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0;
+      }
+      const bool ok = !m.tri.empty() && std::fabs(vol - f.volume) < 1e-5 * f.volume && len(lo - f.lo) < 1e-4 && len(hi - f.hi) < 1e-4 &&
+                      toManifold(m).Status() == manifold::Manifold::Error::NoError;
+      if (!ok) std::printf("  %s: %s volume %.6f, bounds (%.4f %.4f %.4f)-(%.4f %.4f %.4f)\n", f.file, err.c_str(), vol, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+      CHECK(ok, (std::string("lib3mf-written ") + f.file + ".3mf reads with the right size, place and orientation").c_str());
     }
   }
 

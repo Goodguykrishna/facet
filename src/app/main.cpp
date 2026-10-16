@@ -863,6 +863,10 @@ static int smoke(MainWindow& w, const QString& dir, const QStringList& files) {
   QFile in(stl);
   const std::string data = in.open(QIODevice::ReadOnly) ? Document::meshData(in.readAll(), false, &err) : std::string();
   check(!data.empty(), "the exported STL imports again");
+  const QString tmf = dir + "/smoke.3mf";
+  check(d->export3mf(tmf, true, &err), "export 3MF with stones");
+  QFile in3(tmf);
+  check(in3.open(QIODevice::ReadOnly) && !Document::meshData3mf(in3.readAll(), &err).empty(), "the exported 3MF imports again");
   {
     QPdfWriter pdf(dir + "/smoke.pdf");
     QPainter p(&pdf);

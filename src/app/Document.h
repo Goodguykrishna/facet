@@ -76,6 +76,9 @@ class Document : public QObject {
   /** Refuses (err set) while a rebuild is pending: what's written must be what the designer sees. */
   /** Binary STL of the printed metal (and the stones). scale > 1 enlarges it about the origin to make up for casting shrinkage. */
   bool exportStl(const QString& file, bool withGems, QString* err, double scale = 1) const;
+  /** The same as a 3MF package (millimetres, written in full or not at all): the metal as one object named for its
+      metal, and with stones, one object per stone material, each with its display colour. */
+  bool export3mf(const QString& file, bool withGems, QString* err, double scale = 1) const;
 
   // ---- crash recovery ----
   /** Autosave unsaved changes to <dir>/<id>.facet-recovery every intervalMs. The file is removed when the design is
@@ -94,6 +97,8 @@ class Document : public QObject {
   static constexpr size_t kMaxImportTris = facet::kMaxMeshTris;
   /** STL (binary or ASCII) / OBJ file contents → an importedMesh node's "data" value. Empty + err on a problem. */
   static std::string meshData(const QByteArray& file, bool obj, QString* err);
+  /** The same for a 3MF package: every mesh its build places, joined into one. */
+  static std::string meshData3mf(const QByteArray& file, QString* err);
   static QJsonObject toJson(const std::vector<facet::Node>& nodes);
   /** Nodes from a file or the clipboard: validated and sanitized. On a problem, returns nothing and says why. */
   static std::vector<facet::Node> fromJson(const QJsonObject& o, QString* problem = nullptr);

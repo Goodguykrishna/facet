@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "core/data.h"
+#include "core/exchange.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -582,6 +583,60 @@ bool Document::exportStl(const QString& file, bool withGems, QString* errOut, do
   return true;
 }
 
+bool Document::export3mf(const QString& file, bool withGems, QString* errOut, double scale) const {
+  QString ignored;
+  QString* err = errOut ? errOut : &ignored;
+  if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
+  if (!(scale > 0.5 && scale < 2)) { *err = "The export scale is out of range."; return false; }
+  std::vector<ExportObject> objects;
+  if (!result_->metalUnion.tri.empty()) {
+    std::set<std::string> kinds;
+    for (auto& p : result_->parts)
+      if (p.role == Part::Metal) kinds.insert(p.material);
+    ExportObject o{"Metal", result_->metalUnion, "Metal", 0xD4AF37};
+    if (kinds.size() == 1) {
+      const Metal& m = metal(*kinds.begin());
+      o.name = o.material = m.label;
+      o.color = m.color;
+    } else if (kinds.size() > 1) o.material = "Mixed metals";  // the print is one solid; the tech report lists the metals
+    objects.push_back(std::move(o));
+  }
+  if (withGems) {
+    std::map<std::string, std::vector<Mesh>> byStone;
+    for (auto& p : result_->parts)
+      if (p.role == Part::Gem) for (auto& f : p.frames) byStone[p.material].push_back(transform(p.mesh, f));
+    for (auto& [key, meshes] : byStone) {
+      const Stone& st = stone(key);
+      objects.push_back({st.label + " stones", concat(meshes), st.label, st.color});
+    }
+  }
+  if (objects.empty()) { *err = "There is nothing to export."; return false; }
+  const std::string pkg = write3mf(objects, scale);
+  if (pkg.empty()) { *err = "Could not pack the 3MF file (out of memory?)."; return false; }
+  QSaveFile f(file);  // complete file or none
+  if (!f.open(QIODevice::WriteOnly) || f.write(pkg.data(), qint64(pkg.size())) != qint64(pkg.size()) || !f.commit()) {
+    *err = "Could not write " + file + ": " + f.errorString();
+    return false;
+  }
+  return true;
+}
+
+static std::string meshText(const std::vector<float>& pos, const std::vector<uint32_t>& tri) {
+  std::string ps, ts;
+  ps.reserve(pos.size() * 10);
+  ts.reserve(tri.size() * 7);
+  for (float v : pos) ps += numText(v, 9) + ' ';  // not std::to_string: it follows the locale ("1,5") and keeps only 6 decimals
+  for (uint32_t v : tri) ts += std::to_string(v) + ' ';
+  return ps + "|" + ts;
+}
+
+std::string Document::meshData3mf(const QByteArray& data, QString* err) {
+  std::string why;
+  const Mesh m = read3mf(data.toStdString(), why, size_t(kMaxFileBytes), kMaxImportTris);
+  if (m.tri.empty()) { *err = QString::fromStdString(why.empty() ? "no triangles found." : why + "."); return {}; }
+  return meshText(m.pos, m.tri);
+}
+
 std::string Document::meshData(const QByteArray& data, bool obj, QString* err) {
   bool damaged = false;
   std::vector<float> pos;
@@ -631,9 +686,5 @@ std::string Document::meshData(const QByteArray& data, bool obj, QString* err) {
   if (tri.size() > 3 * kMaxImportTris) { *err = QString("more than %1 million triangles: reduce the mesh before importing.").arg(kMaxImportTris / 1000000); return {}; }
   if (damaged) { *err = "the file contains invalid coordinates (not a number)."; return {}; }
   if (tri.empty()) { *err = "no triangles found."; return {}; }
-  std::string ps, ts;
-  ps.reserve(pos.size() * 10);
-  for (float v : pos) ps += std::to_string(v) + ' ';
-  for (uint32_t v : tri) ts += std::to_string(v) + ' ';
-  return ps + "|" + ts;
+  return meshText(pos, tri);
 }

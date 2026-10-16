@@ -38,7 +38,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
             libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-            libxcb-xkb1 libvulkan-dev xvfb mesa-vulkan-drivers
+            libxcb-xkb1 libvulkan-dev xvfb mesa-vulkan-drivers locales
+          # numbers in files must not follow a decimal-comma locale: the tests switch to German when it exists
+          sudo locale-gen de_DE.UTF-8
       - name: macOS packages
         if: runner.os == 'macOS'
         run: brew install ninja
@@ -93,6 +95,16 @@ jobs:
         run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --selftest "$RUNNER_TEMP/selftest"
       - name: Smoke check (save, reopen, export, PDF, PNG)
         run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --smoke "$RUNNER_TEMP/smoke"
+      - name: Python (3MF reference reader)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 3MF accepted by lib3mf (the 3MF Consortium's reference library, strict mode)
+        env:
+          PYTHONIOENCODING: utf-8  # the report's ✓ / ✗ on a Windows console
+        run: |
+          python -m pip install --quiet lib3mf==2.5.0
+          python tools/check-3mf.py "$RUNNER_TEMP/smoke/smoke.3mf" 2
       - name: Self-test screenshots
         if: always()
         uses: actions/upload-artifact@v4

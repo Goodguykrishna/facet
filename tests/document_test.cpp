@@ -11,11 +11,14 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "app/Document.h"
+#include "core/builder_util.h"
 
 #ifdef __unix__
 #include <csignal>
@@ -181,6 +184,28 @@ int main(int argc, char** argv) {
     Document empty;
     waitBuilt(empty);
     check(!empty.exportStl(dir + "/empty.stl", false, &err), "empty design: nothing to export");
+
+    // 3MF: the same metal (and stones), read back by the importer
+    const QString tmf = dir + "/ring.3mf", tmfGems = dir + "/ring-stones.3mf";
+    QString why;
+    auto reread = [&](const QString& f) { QFile in(f); return in.open(QIODevice::ReadOnly) ? Document::meshData3mf(in.readAll(), &why) : std::string(); };
+    auto volumeOf = [&](const std::string& data) {
+      Document back;
+      back.addNodeWith("importedMesh", {{"data", data}}, false);
+      return waitBuilt(back) ? back.result().stats.metalVolume : -1.0;
+    };
+    const double metalVol = d.result().stats.metalVolume;
+    check(d.export3mf(tmf, false, &err) && std::fabs(volumeOf(reread(tmf)) - metalVol) < 1e-3 * metalVol, "3MF of the metal reads back with the same volume");
+    check(d.export3mf(tmfGems, true, &err) && QFileInfo(tmfGems).size() > QFileInfo(tmf).size(), "3MF with stones is larger (stones as their own objects)");
+    const std::string withStones = reread(tmfGems), metalOnly = reread(tmf);
+    check(std::count(withStones.begin(), withStones.end(), ' ') > std::count(metalOnly.begin(), metalOnly.end(), ' '), "and reads back with the stones");
+    const QString tmfShrink = dir + "/ring-shrink.3mf";
+    check(d.export3mf(tmfShrink, false, &err, 1.02) && std::fabs(volumeOf(reread(tmfShrink)) / metalVol - 1.02 * 1.02 * 1.02) < 1e-3, "3MF shrinkage export is 2 % larger in each direction");
+    check(!d.export3mf(tmfShrink, false, &err, 3.0) && !empty.export3mf(dir + "/empty.3mf", false, &err) && !QFile::exists(dir + "/empty.3mf"), "3MF: absurd scale and empty design refused");
+    d.setParam(QString::fromStdString(d.nodes().front().id), "size", 11.0);
+    check(!d.export3mf(dir + "/stale.3mf", false, &err) && !QFile::exists(dir + "/stale.3mf"), "3MF refused while rebuilding");
+    check(Document::meshData3mf("not a zip", &why).empty() && !why.isEmpty(), "a file that is not 3MF is refused with a reason");
+    waitBuilt(d);
   }
 
   // ---- mesh import: binary STL whose free-text header starts with "solid", ASCII STL, OBJ, bad data ----
@@ -212,6 +237,44 @@ int main(int argc, char** argv) {
     Document d;
     d.addNodeWith("importedMesh", {{"data", fromSolidHeader}}, false);
     check(waitBuilt(d) && d.result().stats.watertight && std::fabs(d.result().stats.metalVolume - 1000.0 / 6) < 0.01, "imported tetrahedron is a 166.7 mm³ solid");
+  }
+
+  // ---- a decimal-comma locale (Qt applies the user's on macOS and Linux): imports, moves and files keep their numbers ----
+  {
+    const char* was = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string keep = was ? was : "C";
+    bool german = false;
+    for (const char* l : {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "German_Germany.1252", "de-DE"})
+      if (std::setlocale(LC_NUMERIC, l)) { german = true; break; }
+    char probe[16];
+    std::snprintf(probe, sizeof probe, "%.1f", 1.5);
+    german = german && std::string(probe) == "1,5";
+    std::printf("  (locale: %s)\n", german ? "German, decimal comma" : "no German locale on this machine: checked in the C locale only");
+    auto lowest = [](const Mesh& m) { float x = 1e30f; for (size_t i = 0; i < m.pos.size(); i += 3) x = std::min(x, m.pos[i]); return x; };
+    QString err;
+    const std::string data = Document::meshData("v 0 0 0\nv 10.5 0 0\nv 0 10.5 0\nv 0 0 10.5\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n", true, &err);
+    check(!data.empty() && data.find(',') == std::string::npos, "imported coordinates are written with a '.'");
+    Document d;
+    const QString id = d.addNodeWith("importedMesh", {{"data", data}}, false);
+    Frame f;
+    f.o = {2.5, 0, 0};
+    d.setParams(id, {{"_xf", xformString(f)}, {"_s", 1.0}}, false);
+    const double vol = 10.5 * 10.5 * 10.5 / 6;
+    check(waitBuilt(d) && std::fabs(d.result().stats.metalVolume - vol) < 0.01 && std::fabs(lowest(d.result().metalUnion) - 2.5) < 1e-4,
+          "a 10.5 mm imported tetrahedron moved 2.5 mm keeps both numbers");
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath("comma.facet");
+    Document back;
+    check(d.save(path, &err) && back.open(path, &err) && waitBuilt(back) && std::fabs(back.result().stats.metalVolume - vol) < 0.01 &&
+              std::fabs(lowest(back.result().metalUnion) - 2.5) < 1e-4,
+          "and keeps them through save and reopen");
+    // files older versions wrote under such a locale: "10,500000" and a move of "2,5"
+    Document old;
+    const QString oid = old.addNodeWith("importedMesh", {{"data", std::string("0,000000 0,000000 0,000000 10,500000 0,000000 0,000000 0,000000 10,500000 0,000000 0,000000 0,000000 10,500000 |0 2 1 0 1 3 0 3 2 1 2 3")}}, false);
+    old.setParams(oid, {{"_xf", std::string("1 0 0 0 1 0 0 0 1 2,5 0 0")}, {"_s", 1.0}}, false);
+    check(waitBuilt(old) && std::fabs(old.result().stats.metalVolume - vol) < 0.01 && std::fabs(lowest(old.result().metalUnion) - 2.5) < 1e-4,
+          "designs saved with decimal commas by older versions read correctly");
+    std::setlocale(LC_NUMERIC, keep.c_str());
   }
 
   // ---- undo keeps big imported data once and restores it exactly ----

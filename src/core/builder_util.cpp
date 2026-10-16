@@ -1,5 +1,7 @@
 #include "builder_util.h"
+#include "exchange.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <sstream>
 
@@ -295,8 +297,10 @@ Frame nodeXform(const Node& n, double& scale, bool& identity) {
   scale = n.p.count("_s") ? n.num("_s") : 1;
   if (scale <= 0) scale = 1;
   identity = std::fabs(scale - 1) < 1e-12;
-  const std::string& s = n.str("_xf");
+  std::string s = n.str("_xf");
   if (s.empty()) return f;
+  // older versions wrote "2,5" under a decimal-comma locale; numbers are separated by spaces, so a comma is a decimal point
+  std::replace(s.begin(), s.end(), ',', '.');
   double m[12];
   int k = 0;
   std::stringstream ss(s);
@@ -311,8 +315,9 @@ Frame nodeXform(const Node& n, double& scale, bool& identity) {
   return f;
 }
 std::string xformString(const Frame& f) {
-  char b[400];
-  std::snprintf(b, sizeof b, "%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g", f.x.x, f.y.x, f.z.x, f.x.y, f.y.y, f.z.y, f.x.z, f.y.z, f.z.z, f.o.x, f.o.y, f.o.z);
-  return b;
+  const double v[12] = {f.x.x, f.y.x, f.z.x, f.x.y, f.y.y, f.z.y, f.x.z, f.y.z, f.z.z, f.o.x, f.o.y, f.o.z};
+  std::string s;
+  for (int i = 0; i < 12; i++) s += (i ? " " : "") + numText(v[i], 9);  // '.' in every locale: read back with C++ streams
+  return s;
 }
 }  // namespace facet

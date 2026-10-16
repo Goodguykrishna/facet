@@ -3,7 +3,8 @@ legacy/dist
 legacy/release
 node_modules
 build-*/
-third_party/
+third_party/*
+!third_party/miniz/
 *.png
 !build/icon.png
 .DS_Store

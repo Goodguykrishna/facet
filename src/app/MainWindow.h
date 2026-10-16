@@ -95,7 +95,7 @@ class MainWindow : public QMainWindow {
   bool confirmDiscard();
   void openFile();
   bool saveFile(bool as);
-  void exportStl(bool withGems);
+  void exportStl(bool withGems, bool threeMf = false);  // threeMf: the same gate and scale, written as a 3MF package
   void exportObj();
   void importMesh();
   void saveImage();

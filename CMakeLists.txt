@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Facet VERSION 0.6.0 LANGUAGES CXX)
+project(Facet VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,12 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(manifold REQUIRED)
+
+# ---- zip / deflate for 3MF (third_party/miniz, MIT): in-memory only ----
+add_library(miniz STATIC third_party/miniz/miniz.c)
+target_include_directories(miniz PUBLIC third_party/miniz)
+target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+set_target_properties(miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- geometry kernel (no UI): the part that holds the IP ----
 add_library(facet_core STATIC
@@ -28,12 +34,14 @@ add_library(facet_core STATIC
   src/core/builders_model.cpp
   src/core/builders_more.cpp
   src/core/handles.cpp
-  src/core/analysis.cpp)
+  src/core/analysis.cpp
+  src/core/exchange.cpp)
 target_include_directories(facet_core PUBLIC src)
-target_link_libraries(facet_core PUBLIC manifold::manifold)
+target_link_libraries(facet_core PUBLIC manifold::manifold PRIVATE miniz)
 
 add_executable(core_test tests/core_test.cpp)
-target_link_libraries(core_test PRIVATE facet_core)
+target_link_libraries(core_test PRIVATE facet_core miniz)
+target_compile_definitions(core_test PRIVATE FACET_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 enable_testing()
 add_test(NAME core COMMAND core_test)
 

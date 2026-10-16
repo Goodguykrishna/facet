@@ -1,5 +1,6 @@
 // More MatrixGold-class commands: gems between curves, gem offset curve, pearl cup, prongs on surface, milgrain,
 // rope, objects on curve, curve on object, outside ring rail, bend, flow along curve, scoop, signet ring, imported mesh.
+#include <algorithm>
 #include <sstream>
 
 #include "builder_util.h"
@@ -486,7 +487,9 @@ BuilderDef importedMesh() {
     if (tokens(bar + 1, d.size()) > 3 * kMaxMeshTris || tokens(0, bar) > 9 * kMaxMeshTris)
       return fail("mesh has more than " + std::to_string(kMaxMeshTris / 1000000) + " million triangles: reduce it and re-import");
     Mesh m;
-    std::stringstream ps(d.substr(0, bar)), ts(d.substr(bar + 1));
+    std::string pd = d.substr(0, bar);
+    std::replace(pd.begin(), pd.end(), ',', '.');  // saved under a decimal-comma locale by older versions: spaces separate the numbers
+    std::stringstream ps(pd), ts(d.substr(bar + 1));
     for (float v; ps >> v;) m.pos.push_back(v);
     for (uint32_t v; ts >> v;) m.tri.push_back(v);
     if (m.tri.empty()) return fail("mesh has no triangles");

@@ -8,6 +8,7 @@
 
 #include "builder_util.h"
 #include "bvh.h"
+#include "exchange.h"
 #include "data.h"
 
 namespace facet {
@@ -103,7 +104,7 @@ static std::string digest(const std::string& s) {
 }
 
 static std::string valueStr(const Value& v) {
-  if (auto d = std::get_if<double>(&v)) { char b[32]; std::snprintf(b, sizeof b, "%.6g", *d); return b; }
+  if (auto d = std::get_if<double>(&v)) return numText(*d, 6);
   if (auto s = std::get_if<std::string>(&v)) return *s;
   return std::get<bool>(v) ? "1" : "0";
 }
