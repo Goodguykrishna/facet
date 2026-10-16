@@ -48,3 +48,4 @@ codesign --verify --deep release/Facet.app
 hdiutil create -volname Facet -srcfolder release/Facet.app -ov -format UDZO "release/Facet-$VER-arm64.dmg" >/dev/null 2>&1
 rm -rf /Applications/Facet.app && cp -R release/Facet.app /Applications/
 echo "LOCAL install only (runs on this macOS version). Share the CI build, not this DMG."; echo "Facet $VER: $(du -sh release/Facet.app | cut -f1) app, $(du -sh release/Facet-$VER-arm64.dmg | cut -f1) dmg, installed to /Applications"
+rm -rf release/Facet.app; touch build-rel/.metadata_never_index release/.metadata_never_index  # one Facet on this Mac: /Applications
