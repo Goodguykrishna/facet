@@ -30,9 +30,8 @@ static QThreadPool* evalPool() {
   return pool;
 }
 
-// Undo snapshots repeat the whole design, so a value this big (an imported mesh) is kept once and referenced.
-static constexpr size_t kBlobBytes = 64 << 10;
-static const std::string kBlobTag = "\x01" "blob:";
+// Undo snapshots repeat the whole design, so a value this big (an imported mesh) is kept beside the JSON and shared.
+static constexpr size_t kBigValueBytes = 64 << 10;
 static constexpr size_t kMaxUndoSteps = 500;
 
 Document::Document(QObject* parent) : QObject(parent) {
@@ -247,7 +246,7 @@ void Document::select(const QString& id) {
 
 void Document::commit() {
   if (!editing_.isEmpty()) return;  // a Dynamic Command session becomes one step when accepted
-  QByteArray snap = snapshot();
+  Snapshot snap = snapshot();
   if (pos_ >= 0 && history_[pos_] == snap) return;
   history_.resize(pos_ + 1);
   history_.push_back(snap);
@@ -267,6 +266,7 @@ void Document::beginEdit(const QString& id, bool created) {
 void Document::acceptEdit() {
   if (editing_.isEmpty()) return;
   editing_.clear();
+  editBase_ = {};  // only needed while the session is open: it may hold a large value nothing else uses
   commit();
   emit editChanged();
   emit structureChanged();
@@ -275,6 +275,7 @@ void Document::cancelEdit() {
   if (editing_.isEmpty()) return;
   editing_.clear();
   nodes_ = restore(editBase_);
+  editBase_ = {};
   if (!node(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
   emit editChanged();
   emit structureChanged();
@@ -311,7 +312,6 @@ void Document::reset(std::vector<Node> n, QString path) {
     if (ok && k >= 0 && k < 1000000000) nextId_ = std::max(nextId_, int(k) + 1);
   }
   history_.clear();
-  blobs_.clear();
   pos_ = -1;
   commit();
   selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.front().id);
@@ -333,13 +333,13 @@ Kind Document::kindOf(const Node& n) const {
   return d ? d->out : Kind::None;
 }
 
-static QJsonObject nodesJson(const std::vector<Node>& nodes, const std::function<QJsonValue(const std::string&)>& text) {
+QJsonObject Document::toJson(const std::vector<Node>& nodes) {
   QJsonArray arr;
   for (auto& n : nodes) {
     QJsonObject p;
     for (auto& [k, v] : n.p) {
       if (auto d = std::get_if<double>(&v)) p[QString::fromStdString(k)] = *d;
-      else if (auto s = std::get_if<std::string>(&v)) p[QString::fromStdString(k)] = text(*s);
+      else if (auto s = std::get_if<std::string>(&v)) p[QString::fromStdString(k)] = QString::fromStdString(*s);
       else p[QString::fromStdString(k)] = std::get<bool>(v);
     }
     arr.append(QJsonObject{{"id", QString::fromStdString(n.id)}, {"type", QString::fromStdString(n.type)}, {"name", QString::fromStdString(n.name)},
@@ -348,30 +348,48 @@ static QJsonObject nodesJson(const std::vector<Node>& nodes, const std::function
   return {{"app", "facet"}, {"version", 2}, {"units", "mm"}, {"nodes", arr}};
 }
 
-QJsonObject Document::toJson(const std::vector<Node>& nodes) {
-  return nodesJson(nodes, [](const std::string& s) { return QJsonValue(QString::fromStdString(s)); });
+bool Document::Snapshot::operator==(const Snapshot& o) const {
+  if (json != o.json || big.size() != o.big.size()) return false;
+  for (size_t i = 0; i < big.size(); i++)
+    if (big[i].node != o.big[i].node || big[i].key != o.big[i].key || (big[i].value != o.big[i].value && *big[i].value != *o.big[i].value)) return false;
+  return true;
 }
 
-QByteArray Document::snapshot() {
-  auto text = [this](const std::string& s) -> QJsonValue {
-    if (s.size() < kBlobBytes) return QString::fromStdString(s);
-    size_t i = 0;
-    while (i < blobs_.size() && *blobs_[i] != s) i++;
-    if (i == blobs_.size()) blobs_.push_back(std::make_shared<const std::string>(s));
-    return QString::fromStdString(kBlobTag + std::to_string(i));
-  };
-  return QJsonDocument(nodesJson(nodes_, text)).toJson(QJsonDocument::Compact);
+Document::Snapshot Document::snapshot() const {
+  Snapshot s;
+  // the previous step's values, to share one that didn't change instead of copying it again
+  const Snapshot* prev = pos_ >= 0 && pos_ < int(history_.size()) ? &history_[pos_] : nullptr;
+  std::vector<Node> lean = nodes_;
+  for (size_t i = 0; i < lean.size(); i++)
+    for (auto& [k, v] : lean[i].p) {
+      auto* str = std::get_if<std::string>(&v);
+      if (!str || str->size() < kBigValueBytes) continue;
+      std::shared_ptr<const std::string> value;
+      if (prev) for (auto& b : prev->big) if (b.value->size() == str->size() && *b.value == *str) { value = b.value; break; }
+      if (!value) value = std::make_shared<const std::string>(std::move(*str));
+      s.big.push_back({i, k, value});
+      str->clear();  // the JSON holds an empty string here; restore() puts the value back
+    }
+  s.json = QJsonDocument(toJson(lean)).toJson(QJsonDocument::Compact);
+  return s;
 }
 
-std::vector<Node> Document::restore(const QByteArray& s) const {
-  auto nodes = fromJson(QJsonDocument::fromJson(s).object());
-  for (auto& n : nodes)
-    for (auto& [k, v] : n.p)
-      if (auto* str = std::get_if<std::string>(&v); str && str->rfind(kBlobTag, 0) == 0) {
-        const size_t i = std::strtoul(str->c_str() + kBlobTag.size(), nullptr, 10);
-        if (i < blobs_.size()) *str = *blobs_[i];
-      }
+std::vector<Node> Document::restore(const Snapshot& s) const {
+  auto nodes = fromJson(QJsonDocument::fromJson(s.json).object());
+  for (auto& b : s.big) if (b.node < nodes.size()) nodes[b.node].p[b.key] = *b.value;
   return nodes;
+}
+
+size_t Document::historyBytes() const {
+  std::set<const std::string*> seen;  // a value shared by several steps counts once
+  size_t bytes = 0;
+  auto add = [&](const Snapshot& s) {
+    bytes += size_t(s.json.size());
+    for (auto& b : s.big) if (seen.insert(b.value.get()).second) bytes += b.value->size();
+  };
+  add(editBase_);
+  for (auto& h : history_) add(h);
+  return bytes;
 }
 
 std::vector<Node> Document::fromJson(const QJsonObject& o, QString* problem) {
@@ -390,13 +408,16 @@ std::vector<Node> Document::fromJson(const QJsonObject& o, QString* problem) {
     if (!ids.insert(n.id).second) return refuse("This file is damaged: two steps share the id " + QString::fromStdString(n.id) + ".");
     if (const BuilderDef* d = builder(n.type)) n.p = d->defaults;  // fill params added in newer versions
     QJsonObject p = j["p"].toObject();
+    std::set<std::string> stored;
     for (auto it = p.begin(); it != p.end(); ++it) {
       std::string k = it.key().toStdString();
+      stored.insert(k);
       if (it->isDouble()) n.p[k] = it->toDouble();
       else if (it->isBool()) n.p[k] = it->toBool();
       else n.p[k] = it->toString().toStdString();
     }
-    sanitize(n);  // values the UI could never have produced (wrong type, NaN, runaway counts)
+    upgrade(n, stored);  // older file formats
+    sanitize(n);         // values the UI could never have produced (wrong type, NaN, runaway counts)
     out.push_back(std::move(n));
   }
   return out;

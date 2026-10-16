@@ -40,8 +40,8 @@ BuilderDef gemsOnCurve() {
            pick("orient", "Orientation", {{"out", "Away from centre (ring, bangle)"}, {"up", "Plane normal (flat piece, necklace)"}, {"down", "Opposite normal"}, {"in", "Toward centre"}}),
            pick("place", "Placement", {{"girdle", "Girdle on curve"}, {"table", "Table on curve"}, {"culet", "Culet on curve"}}),
            num("offset", "Placement offset", -20, 20, 0.01, "mm", "Extra distance along the stone's axis"),
-           num("rows", "Rows", 1, 12, 1),
-           when(num("rowGap", "Row spacing", 0, 10, 0.01, "mm"), "rows!=1"),
+           num("lineRows", "Rows", 1, 12, 1, "", "Rows of stones side by side"),
+           when(num("rowGap", "Row spacing", 0, 10, 0.01, "mm"), "lineRows!=1"),
            num("rotation", "Rotation", -180, 180, 1, "°"),
            flag("autoSeat", "Cut seats in metal")})
     b.params.push_back(p);
@@ -49,7 +49,7 @@ BuilderDef gemsOnCurve() {
   b.defaults["L"] = 2.0;
   b.defaults["W"] = 2.0;
   b.defaults.insert({{"curve", std::string()}, {"endSize", 0.0}, {"midSize", 0.0}, {"start", 0.0}, {"end", 1.0}, {"gap", 0.25}, {"method", std::string("fit")},
-                     {"count", 10.0}, {"orient", std::string("up")}, {"place", std::string("girdle")}, {"offset", 0.0}, {"rows", 1.0}, {"rowGap", 0.25},
+                     {"count", 10.0}, {"orient", std::string("up")}, {"place", std::string("girdle")}, {"offset", 0.0}, {"lineRows", 1.0}, {"rowGap", 0.25},
                      {"rotation", 0.0}, {"autoSeat", true}});
   b.out = Kind::Gems;
   b.build = [](const Node& n, Ctx& c) {
@@ -125,7 +125,7 @@ BuilderDef gemsOnCurve() {
     o.kind = Kind::Gems;
     o.autoSeat = n.flag("autoSeat");
     o.loop = full;
-    const int rows = std::max(1, int(n.num("rows")));
+    const int rows = std::max(1, int(n.num("lineRows")));
     for (int r = 0; r < rows; r++)
       for (double s : pos) {
         double t = total > 0 ? s / total : 0, size = sizeAt(t);

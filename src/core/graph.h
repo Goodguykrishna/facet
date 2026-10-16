@@ -110,13 +110,21 @@ struct Result {
 
 std::vector<CtrlHandle> handlesFor(const Node& n, const Output& o);
 
-// Limits for designs that come from outside (files, the clipboard).
+// Limits for designs that come from outside (files, the clipboard). Builders enforce the data limits
+// themselves, so they hold however the data arrived (import, project file, paste).
 constexpr size_t kMaxNodes = 10000;
-constexpr int kMaxDepth = 256;  // backstop for recursion through inputs (evaluate() already builds inputs first)
+constexpr int kMaxDepth = 256;              // backstop for recursion through inputs (evaluate() already builds inputs first)
+constexpr size_t kMaxMeshTris = 2'000'000;  // imported meshes
+constexpr size_t kMaxPoints = 10'000;       // clicked / typed point lists (curves, stones and prongs on a surface)
+constexpr size_t kMaxTextChars = 500;       // Text builder
 /** Make an untrusted node safe to evaluate: values of the wrong type or not finite go back to the
     defaults, numbers stay within ±100 m, and counts (stones, copies, rows, sides…) within the range the
     UI allows. Returns how many values changed. */
 int sanitize(Node& n);
+/** Bring a node saved by an older Facet up to date. stored = the parameter keys present in the file.
+    Gems on Curve before 0.7 kept its number of stone rows in "rows", the key its stones also use for
+    facet rows; it is now "lineRows". */
+void upgrade(Node& n, const std::set<std::string>& stored);
 
 class Graph {
  public:

@@ -323,10 +323,10 @@ int main(int argc, char** argv) {
     for (auto& B : builders()) CHECK(untouched({mk("t", B.type, {})}), ("sanitize leaves defaults of " + B.type + " alone").c_str());
 
     // ... and bounds what a hostile file could ask for
-    Node h = mk("h", "gemsOnCurve", {{"curve", S("c")}, {"method", S("count")}, {"count", 1e12}, {"rows", 1e9}, {"L", std::nan("")}, {"gap", S("wide")},
-                                     {"autoSeat", 3.0}, {"_s", 1e9}, {"cx", 1e300}});
-    CHECK(sanitize(h) >= 6, "sanitize reports what it changed");
-    CHECK(h.num("count") == 2000 && h.num("rows") == 32, "stone counts clamped to the UI's range (rows: widest of its two uses)");
+    Node h = mk("h", "gemsOnCurve", {{"curve", S("c")}, {"method", S("count")}, {"count", 1e12}, {"lineRows", 1e9}, {"rows", 1e9}, {"L", std::nan("")},
+                                     {"gap", S("wide")}, {"autoSeat", 3.0}, {"_s", 1e9}, {"cx", 1e300}});
+    CHECK(sanitize(h) >= 7, "sanitize reports what it changed");
+    CHECK(h.num("count") == 2000 && h.num("lineRows") == 12 && h.num("rows") == 32, "stone counts clamped to the UI's range");
     CHECK(h.num("L") == std::get<double>(builder("gemsOnCurve")->defaults.at("L")), "NaN size back to default");
     CHECK(std::holds_alternative<double>(h.p["gap"]) && std::holds_alternative<bool>(h.p["autoSeat"]), "wrong types back to defaults");
     CHECK(h.num("_s") == 1000 && h.num("cx") == 1e5, "scale and coordinates bounded");
@@ -344,6 +344,57 @@ int main(int argc, char** argv) {
     Graph mg;
     Result mr = mg.evaluate({mk("m", "importedMesh", {{"data", S("0 0 0 1 0 0 0 1 0|0 1 99")}}), mk("m2", "importedMesh", {{"data", S("0 0 0 1 0|0 1 2")}})});
     CHECK(mr.stats.errors.size() == 2 && mr.stats.errors[0].find("damaged") != std::string::npos, "damaged mesh data refused");
+
+    // every builder declares each parameter key once (a shared key made two settings move together)
+    for (auto& B : builders()) {
+      std::set<std::string> keys;
+      for (auto& pd : B.params) CHECK(keys.insert(pd.key).second, ("duplicate parameter key " + pd.key + " in " + B.type).c_str());
+    }
+
+    // Gems on Curve files from before "lineRows": same stone rows, facet rows kept only where they applied
+    for (bool detail : {false, true}) {
+      Node old{"g", "gemsOnCurve", "g", true, builder("gemsOnCurve")->defaults};
+      old.p.erase("lineRows");
+      old.p["rows"] = 3.0;
+      old.p["detail"] = detail;
+      upgrade(old, {"curve", "rows", "detail"});
+      CHECK(old.num("lineRows") == 3 && old.num("rows") == (detail ? 3 : 0), "old Gems on Curve rows migrated");
+      Node again = old;
+      upgrade(again, {"curve", "rows", "detail", "lineRows"});
+      CHECK(again.p == old.p, "a migrated node is left alone the next time");
+    }
+    {
+      Graph rg;
+      auto line = [&](double lineRows, double facetRows) {
+        return rg.evaluate({mk("c", "circle", {{"d", 20.0}}),
+                            mk("g", "gemsOnCurve", {{"curve", S("c")}, {"lineRows", lineRows}, {"detail", true}, {"rows", facetRows}, {"cut", S("brilliant")}})});
+      };
+      Result a = line(1, 12), b = line(3, 12);
+      CHECK(b.stats.stones == 3 * a.stats.stones && std::fabs(b.stats.carats - 3 * a.stats.carats) < 1e-6, "stone rows no longer change the stones' facets");
+    }
+
+    // data embedded in a project obeys the same limits as the importer, refused before it is parsed
+    {
+      std::string big = "0 0 0 1 0 0 0 1 0|";
+      big.reserve(big.size() + 6 * kMaxMeshTris + 8);
+      for (size_t i = 0; i < 3 * kMaxMeshTris + 3; i++) big += "0 ";
+      Graph bg;
+      auto t0 = std::chrono::steady_clock::now();
+      Result br = bg.evaluate({mk("m", "importedMesh", {{"data", big}})});
+      double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      std::printf("over-limit embedded mesh refused in %.0f ms\n", ms);
+      CHECK(!br.stats.errors.empty() && br.stats.errors[0].find("million triangles") != std::string::npos, "embedded mesh over the triangle limit refused");
+      std::string pts;
+      for (size_t i = 0; i <= kMaxPoints; i++) pts += "0 0 0 0 0 1;";
+      Result pr2 = bg.evaluate({mk("bx", "box", {}), mk("gs", "gemsOnSurface", {{"points", pts}}), mk("ps", "prongsOnSurface", {{"points", pts}}), mk("dc", "drawnCurve", {{"points", pts}})});
+      int overLimit = 0;
+      for (auto& e : pr2.stats.errors) overLimit += e.find("more than " + std::to_string(kMaxPoints)) != std::string::npos;
+      CHECK(overLimit == 3, "point lists over the limit refused (stones, prongs, curve)");
+      setTextOutlines([](const std::string&, const std::string&, double, bool, double) { return std::vector<std::vector<V2>>{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}; });
+      Result tr2 = bg.evaluate({mk("tx", "text", {{"text", std::string(kMaxTextChars + 1, 'a')}})});
+      CHECK(!tr2.stats.errors.empty() && tr2.stats.errors[0].find("longer than") != std::string::npos, "text over the limit refused");
+      setTextOutlines({});
+    }
 
     // auto pavé over a huge region refuses instead of looping for hours
     Graph pg;
@@ -371,7 +422,7 @@ int main(int argc, char** argv) {
     CHECK(bad.metal.size() == 1 && bad.metal[0].a == "free", "only the unseated stone cuts metal");
     // dense pavé: 600 stones touching along a band
     Graph g3;
-    Result dense = g3.evaluate({mk("c", "circle", {{"d", 60.0}}), mk("row", "gemsOnCurve", {{"curve", S("c")}, {"L", 1.0}, {"W", 1.0}, {"gap", 0.0}, {"rows", 2.0}, {"rowGap", 0.0}})});
+    Result dense = g3.evaluate({mk("c", "circle", {{"d", 60.0}}), mk("row", "gemsOnCurve", {{"curve", S("c")}, {"L", 1.0}, {"W", 1.0}, {"gap", 0.0}, {"lineRows", 2.0}, {"rowGap", 0.0}})});
     auto t0 = std::chrono::steady_clock::now();
     ClashReport dr = findClashes(dense);
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

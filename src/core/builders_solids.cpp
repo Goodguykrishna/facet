@@ -92,6 +92,7 @@ BuilderDef textSolid() {
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx&) {
     if (!textOutlines()) return fail("text is not available in this build");
+    if (n.str("text").size() > kMaxTextChars) return fail("text is longer than " + std::to_string(kMaxTextChars) + " characters");
     auto polys = textOutlines()(n.str("text"), n.str("font"), n.num("size"), n.flag("bold"), n.num("spacing"));
     if (polys.empty()) return fail("type some text");
     manifold::Polygons pp;

@@ -11,7 +11,7 @@ namespace {
 std::vector<V3> parsePts(const std::string& txt, std::vector<V3>* normals) {
   std::vector<V3> pts;
   std::stringstream ss(txt);
-  for (std::string item; std::getline(ss, item, ';');) {
+  for (std::string item; pts.size() <= kMaxPoints && std::getline(ss, item, ';');) {  // one past the limit: callers refuse it
     std::stringstream is(item);
     double x, y, z, a, b, c;
     if (!(is >> x >> y >> z)) continue;
@@ -183,6 +183,7 @@ BuilderDef prongsOnSurface() {
     std::vector<V3> nrm;
     auto pts = parsePts(n.str("points"), &nrm);
     if (pts.empty()) return fail("click on the metal to place prongs");
+    if (pts.size() > kMaxPoints) return fail("more than " + std::to_string(kMaxPoints) + " prongs");
     std::vector<Manifold> parts;
     const double r = n.num("dia") / 2;
     for (size_t i = 0; i < pts.size(); i++) {
@@ -475,6 +476,14 @@ BuilderDef importedMesh() {
     const std::string& d = n.str("data");
     auto bar = d.find('|');
     if (bar == std::string::npos) return fail("no mesh data: re-import the file");
+    // a project file carries the mesh inline, so the import limit is enforced here too, before parsing anything
+    auto tokens = [&](size_t from, size_t to) {
+      size_t k = 0;
+      for (size_t i = from; i < to; i++) k += d[i] != ' ' && (i == from || d[i - 1] == ' ');
+      return k;
+    };
+    if (tokens(bar + 1, d.size()) > 3 * kMaxMeshTris || tokens(0, bar) > 9 * kMaxMeshTris)
+      return fail("mesh has more than " + std::to_string(kMaxMeshTris / 1000000) + " million triangles: reduce it and re-import");
     Mesh m;
     std::stringstream ps(d.substr(0, bar)), ts(d.substr(bar + 1));
     for (float v; ps >> v;) m.pos.push_back(v);

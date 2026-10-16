@@ -74,7 +74,7 @@ class Document : public QObject {
   bool exportStl(const QString& file, bool withGems, QString* err) const;
 
   static constexpr qint64 kMaxFileBytes = 256ll << 20;  // .facet and imported meshes
-  static constexpr size_t kMaxImportTris = 2'000'000;
+  static constexpr size_t kMaxImportTris = facet::kMaxMeshTris;
   /** STL (binary or ASCII) / OBJ file contents → an importedMesh node's "data" value. Empty + err on a problem. */
   static std::string meshData(const QByteArray& file, bool obj, QString* err);
   static QJsonObject toJson(const std::vector<facet::Node>& nodes);
@@ -92,20 +92,27 @@ class Document : public QObject {
  private:
   void rebuild();
   void reset(std::vector<facet::Node> n, QString path);
-  QByteArray snapshot();                                   // undo step: big values (imported meshes) stored once in blobs_
-  std::vector<facet::Node> restore(const QByteArray& s) const;
+  /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
+      inside it. Steps share a value that didn't change, and it is freed with the last step that uses it. */
+  struct Snapshot {
+    QByteArray json;
+    struct Big { size_t node; std::string key; std::shared_ptr<const std::string> value; };
+    std::vector<Big> big;
+    bool operator==(const Snapshot& o) const;
+  };
+  Snapshot snapshot() const;
+  std::vector<facet::Node> restore(const Snapshot& s) const;
   std::vector<facet::Node> nodes_;
   std::vector<Layer> layers_;
   QString currentLayer_;
   void defaultLayers();
   QString selected_, path_;
   bool dirty_ = false;
-  std::vector<QByteArray> history_;
-  std::vector<std::shared_ptr<const std::string>> blobs_;
+  std::vector<Snapshot> history_;
   int pos_ = -1;
   int nextId_ = 1;
   QString editing_;
-  QByteArray editBase_;
+  Snapshot editBase_;
 
   // The worker shares the engine instead of using this object, so closing a window mid-build is safe:
   // the build finishes on its own and its result is dropped.
@@ -117,4 +124,6 @@ class Document : public QObject {
   int rev_ = 0, runningRev_ = 0, builtRev_ = 0;
  public:
   bool resultMatchesNodes() const { return builtRev_ == rev_ && !busy_ && !pending_; }
+  /** Memory held by undo / redo: JSON plus each distinct big value once (for tests and the memory budget). */
+  size_t historyBytes() const;
 };

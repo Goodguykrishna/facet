@@ -90,7 +90,7 @@ BuilderDef splineCurve() {
                              {{"points", std::string("0 0; 8 6; 16 0; 24 6")}, {"closed", false}}, [](const Node& n) {
                                std::vector<V2> cp;
                                std::stringstream ss(n.str("points"));
-                               for (std::string item; std::getline(ss, item, ';');) {
+                               for (std::string item; cp.size() < kMaxPoints && std::getline(ss, item, ';');) {  // typed: extra points are ignored
                                  std::stringstream is(item);
                                  double x, y;
                                  if (is >> x >> y) cp.push_back({x, y});

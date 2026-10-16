@@ -207,6 +207,67 @@ int main(int argc, char** argv) {
     check(undos < 600 && undos >= 400, "undo history is bounded");
   }
 
+  // ---- undo: no in-band markers, and big values are freed with the last step that uses them ----
+  {
+    Document d;
+    const std::string marker = std::string("\x01") + "blob:0";  // what the old snapshot format used as a marker
+    std::string data = "0 0 0 10 0 0 0 10 0 0 0 10 ";
+    for (int i = 0; i < 300000; i++) data += "0.25 0.25 0.25 ";  // ~4.5 MB: well above the JSON of 500 small steps
+    data += "|0 2 1 0 1 3 0 3 2 1 2 3";
+    QString mesh = d.addNodeWith("importedMesh", {{"source", marker}, {"data", data}}, false);
+    d.acceptEdit();
+    QString box = d.addNodeWith("box", {}, false);
+    d.acceptEdit();
+    d.renameNode(box, "renamed");
+    d.undo();
+    const Node* m = d.node(mesh);
+    check(m && m->str("source") == marker && m->str("data") == data, "user text that looks like a marker survives undo exactly");
+    const size_t withMesh = d.historyBytes();
+    d.removeNode(mesh);
+    for (int i = 0; i < 520; i++) d.renameNode(box, QString("b%1").arg(i));  // push the mesh's steps out of the history
+    const size_t after = d.historyBytes();
+    std::printf("    undo memory: %zu KB with the mesh in history, %zu KB once its steps are gone\n", withMesh / 1024, after / 1024);
+    check(withMesh > data.size() && after < data.size() / 2, "a deleted mesh is freed once no undo step uses it");
+  }
+
+  // ---- files from before Gems on Curve had its own "lineRows" ----
+  {
+    const QString f = dir + "/old-rows.facet";
+    write(f, design({QJsonObject{{"id", "n1"}, {"type", "circle"}, {"p", QJsonObject{{"d", 20.0}}}},
+                     QJsonObject{{"id", "n2"}, {"type", "gemsOnCurve"}, {"p", QJsonObject{{"curve", "n1"}, {"rows", 3.0}, {"L", 1.5}, {"W", 1.5}}}}}));
+    Document d;
+    QString err;
+    check(d.open(f, &err), "old Gems on Curve file opens");
+    check(d.nodes()[1].num("lineRows") == 3 && d.nodes()[1].num("rows") == 0, "its rows become stone rows; facet rows back to default");
+    waitBuilt(d);
+    const int stones = d.result().stats.stones;
+    check(stones > 0 && stones % 3 == 0, "three rows of stones, as before");
+    const QString again = dir + "/old-rows-saved.facet";
+    check(d.save(again, &err), "saved in the current format");
+    Document e;
+    check(e.open(again, &err) && e.nodes()[1].num("lineRows") == 3 && waitBuilt(e) && e.result().stats.stones == stones, "reopens with the same stones");
+  }
+
+  // ---- data embedded in a project is held to the import limits, and the open design is not disturbed ----
+  {
+    Document d;
+    d.newFromTemplate("solitaire");
+    waitBuilt(d);
+    const size_t before = d.nodes().size();
+    std::string big = "0 0 0 1 0 0 0 1 0|";
+    for (size_t i = 0; i < 3 * kMaxMeshTris + 3; i++) big += "0 ";
+    const QString f = dir + "/embedded.facet";
+    write(f, design({QJsonObject{{"id", "n1"}, {"type", "importedMesh"}, {"p", QJsonObject{{"data", QString::fromStdString(big)}}}}}));
+    Document other;
+    QString err;
+    QElapsedTimer t;
+    t.start();
+    check(other.open(f, &err) && waitBuilt(other), "project with an oversized embedded mesh opens");
+    check(!other.result().stats.errors.empty() && QString::fromStdString(other.result().stats.errors[0]).contains("million triangles"), "its mesh is refused with the import limit");
+    std::printf("    opened and refused in %lld ms\n", (long long)t.elapsed());
+    check(d.nodes().size() == before && d.result().stats.watertight, "the other open design is untouched");
+  }
+
   // ---- closing during a long build ----
   {
     auto* d = new Document;

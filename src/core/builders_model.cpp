@@ -13,7 +13,7 @@ namespace {
 std::vector<V3> parsePoints3(const std::string& txt, std::vector<V3>* normals = nullptr) {
   std::vector<V3> pts;
   std::stringstream ss(txt);
-  for (std::string item; std::getline(ss, item, ';');) {
+  for (std::string item; pts.size() <= kMaxPoints && std::getline(ss, item, ';');) {  // one past the limit: callers refuse it
     std::stringstream is(item);
     double x, y, z;
     if (!(is >> x >> y >> z)) continue;
@@ -85,6 +85,7 @@ BuilderDef drawnCurve() {
   b.out = Kind::Curve;
   b.build = [](const Node& n, Ctx&) {
     auto cp = parsePoints3(n.str("points"));
+    if (cp.size() > kMaxPoints) return fail("more than " + std::to_string(kMaxPoints) + " points");
     bool closed = n.flag("closed") && cp.size() > 2;
     if (cp.size() < 2) return fail("needs at least 2 points");
     std::vector<V3> p;
@@ -317,6 +318,7 @@ BuilderDef gemsOnSurface() {
     std::vector<V3> normals;
     auto pts = parsePoints3(n.str("points"), &normals);
     if (pts.empty()) return fail("click on the metal to place stones");
+    if (pts.size() > kMaxPoints) return fail("more than " + std::to_string(kMaxPoints) + " stones");
     GemSpec s = specFrom(n);
     const GemTemplate& t = gemTemplate(s);
     double shift = placementShift(n, t);

@@ -41,9 +41,18 @@ const BuilderDef* builder(const std::string& type) {
   return nullptr;
 }
 
+void upgrade(Node& n, const std::set<std::string>& stored) {
+  if (n.type == "gemsOnCurve" && !stored.count("lineRows") && stored.count("rows")) {
+    // old files: "rows" was both the number of stone rows and (with detailed proportions) the facet rows.
+    // Keep both meanings: the same number of stone rows, and the same facet rows only where they applied.
+    n.p["lineRows"] = std::max(1.0, std::floor(n.num("rows")));
+    if (!n.flag("detail")) n.p["rows"] = 0.0;
+  }
+}
+
 int sanitize(Node& n) {
   // multipliers: work and memory grow with them, and the UI never sets them outside their range
-  static const std::set<std::string> counts = {"count", "rows", "sides", "segments", "strands", "prongs", "rails", "index"};
+  static const std::set<std::string> counts = {"count", "rows", "lineRows", "sides", "segments", "strands", "prongs", "rails", "index"};
   constexpr double kMaxMm = 1e5;  // ±100 m: far beyond any piece, well inside float range
   const BuilderDef* def = builder(n.type);
   int changed = 0;
@@ -61,9 +70,7 @@ int sanitize(Node& n) {
         auto* d = std::get_if<double>(&it->second);
         if (!d || !std::isfinite(*d)) { reset(pd.key); continue; }
         if (!counts.count(pd.key)) continue;
-        double lo = pd.min, hi = pd.max;  // a key declared twice (gem facet rows + line rows) keeps both ranges valid
-        for (auto& other : def->params) if (other.key == pd.key) { lo = std::min(lo, other.min); hi = std::max(hi, other.max); }
-        double c = std::clamp(*d, lo, hi);
+        const double c = std::clamp(*d, pd.min, pd.max);
         if (c != *d) { *d = c; changed++; }
       } else if (pd.kind == PKind::Bool) {
         if (!std::holds_alternative<bool>(it->second)) reset(pd.key);

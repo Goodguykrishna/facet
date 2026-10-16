@@ -38,7 +38,10 @@ enable_testing()
 add_test(NAME core COMMAND core_test)
 
 # ---- desktop app (Qt 6: Metal on macOS, Direct3D on Windows) ----
-find_package(Qt6 REQUIRED COMPONENTS Widgets Gui GuiPrivate Concurrent ShaderTools Svg PrintSupport)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Gui Concurrent ShaderTools Svg PrintSupport)
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.9)
+  find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)  # its own package from Qt 6.9; part of Gui before that
+endif()
 qt_standard_project_setup()
 
 # headless checks of the open design: atomic save, file limits, exports match the shown design, close mid-build

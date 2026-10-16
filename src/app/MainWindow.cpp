@@ -1349,7 +1349,7 @@ void MainWindow::refreshProperties() {
         }
         connect(f, &ScrubField::changed, this, [this, id, key = pd.key, later](double v, bool live) {
           doc_->setParam(id, key, v, live);
-          if (!live && (key == "rows")) later();
+          if (!live && key == "lineRows") later();  // shows / hides Row spacing
         });
         field = f;
         break;
