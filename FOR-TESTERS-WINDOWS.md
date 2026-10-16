@@ -9,7 +9,14 @@ test build. Tell us everything that feels wrong, slow or confusing.
 3. Windows will say **"Windows protected your PC"**. The test build isn't digitally signed yet.
    Click **More info → Run anyway**.
 4. Click Next through the installer. Facet appears in the Start menu, and `.facet` files open in it.
-   To remove it, use Settings → Apps → Facet → Uninstall.
+   To remove it, use Settings → Apps → Facet Jewellery CAD → Uninstall.
+
+## On a Mac instead
+1. Open **Facet-Mac-Installer.dmg**. A window shows Facet and an Applications folder: drag Facet onto Applications.
+   It runs on macOS 12 or newer, on Apple Silicon (M1–M4) and Intel Macs.
+2. The first time, macOS says it can't check Facet for malware (the test build isn't notarised by Apple yet).
+   Click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+   You only do this once.
 
 ## Five minutes with it
 1. **Start from a template:** File tab → Templates → *Halo engagement ring*.

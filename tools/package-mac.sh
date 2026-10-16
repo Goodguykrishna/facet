@@ -1,4 +1,7 @@
 #!/bin/sh
+# LOCAL ONLY: links against Homebrew Qt, so the app runs only on THIS Mac's macOS version (it once shipped a
+# macOS-27-only DMG to a tester). Installers for other people come from CI: GitHub Actions artifacts
+# Facet-macos (universal, macOS 12+) and Facet-windows.
 # Build a self-contained Facet.app + DMG and install it to /Applications.
 # Usage: tools/package-mac.sh            (run from the repo root)
 set -e
@@ -44,4 +47,4 @@ codesign --force --deep -s - release/Facet.app
 codesign --verify --deep release/Facet.app
 hdiutil create -volname Facet -srcfolder release/Facet.app -ov -format UDZO "release/Facet-$VER-arm64.dmg" >/dev/null 2>&1
 rm -rf /Applications/Facet.app && cp -R release/Facet.app /Applications/
-echo "Facet $VER: $(du -sh release/Facet.app | cut -f1) app, $(du -sh release/Facet-$VER-arm64.dmg | cut -f1) dmg, installed to /Applications"
+echo "LOCAL install only (runs on this macOS version). Share the CI build, not this DMG."; echo "Facet $VER: $(du -sh release/Facet.app | cut -f1) app, $(du -sh release/Facet-$VER-arm64.dmg | cut -f1) dmg, installed to /Applications"
