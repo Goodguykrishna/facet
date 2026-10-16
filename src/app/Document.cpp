@@ -536,9 +536,11 @@ QStringList Document::orphanedRecoveries(const QString& dir) {
 
 bool Document::openRecovery(const QString& file, QString* err) {
   if (!open(file, err)) return false;
-  QFile f(file);
-  f.open(QIODevice::ReadOnly);
-  const QString from = QJsonDocument::fromJson(f.readAll()).object()["recovery"].toObject()["path"].toString();
+  QString from;
+  {  // closed again before the remove below: Windows can't delete a file that is still open
+    QFile f(file);
+    if (f.open(QIODevice::ReadOnly)) from = QJsonDocument::fromJson(f.readAll()).object()["recovery"].toObject()["path"].toString();
+  }
   path_ = from.endsWith(".facet") ? from : QString();  // Save goes back to the design it came from
   dirty_ = true;                                        // the recovered changes are not saved yet
   emit structureChanged();

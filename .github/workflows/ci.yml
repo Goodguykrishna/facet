@@ -117,6 +117,7 @@ jobs:
   install-test:
     name: install-${{ matrix.name }}
     needs: build
+    if: ${{ !cancelled() }}  # each platform's package is tested even if another platform's build failed
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
