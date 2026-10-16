@@ -443,7 +443,7 @@ void MainWindow::defaultDocks(const QString& ws) {
   auto D = [this](const char* id) { return docks_.at(id); };
   auto put = [this](QDockWidget* d, Qt::DockWidgetArea area) { addDockWidget(area, d); d->show(); };
   auto tab = [this](QDockWidget* on, QDockWidget* d) { tabifyDockWidget(on, d); d->show(); };
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : 270;
+  const int side = ws == "Four Views" || ws == "Production" ? 330 : 250;  // 250: the main view keeps 70 % of a 1440x900 window with room to spare
   if (ws == "Production") {
     put(D("production"), Qt::RightDockWidgetArea);
     splitDockWidget(D("production"), D("properties"), Qt::Vertical);

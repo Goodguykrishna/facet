@@ -39,7 +39,7 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
   row->setContentsMargins(6, 0, 6, 6);
   auto* add = new QPushButton("New");
   auto* del = new QPushButton("Delete");
-  auto* assign = new QPushButton("Move selected here");
+  auto* assign = new QPushButton("Move Here");  // short: the panel column is 250 px by default
   del->setToolTip("Delete the highlighted layer: its objects go back to their default layer");
   assign->setToolTip("Put the selected object on the highlighted layer");
   row->addWidget(add);

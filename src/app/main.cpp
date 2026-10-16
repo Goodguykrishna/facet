@@ -29,6 +29,7 @@
 #include <QToolButton>
 #include <set>
 #include <QElapsedTimer>
+#include <QScreen>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QThread>
@@ -500,12 +501,34 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     // the "viewport-first" measure: the main view's share of the window, at two common window sizes
     const QSize was = w.size();
     for (QSize sz : {QSize(1440, 900), QSize(1920, 1080)}) {
+      if (w.isMaximized() || w.isFullScreen()) w.showNormal();  // a maximised window ignores resize
       w.resize(sz);
+      QElapsedTimer settle;  // the window manager applies the size later on some platforms; wait for it and the layout
+      settle.start();
+      QSize vs;
+      for (int still = 0; settle.elapsed() < 3000 && still < 3;) {
+        for (QElapsedTimer t; !t.isValid() || t.elapsed() < 50;) { if (!t.isValid()) t.start(); QApplication::processEvents(QEventLoop::AllEvents, 20); QThread::msleep(5); }
+        const QSize now = w.viewport()->size();
+        still = w.size() == sz && now == vs ? still + 1 : 0;
+        vs = now;
+      }
       waitIdle(w);
       const double share = w.mainViewShare();
-      std::printf("    main view %.1f %% of a %dx%d window (Model workspace, ribbon folded): %dx%d px\n", share * 100, sz.width(), sz.height(), w.viewport()->width(), w.viewport()->height());
+      std::printf("    main view %.1f %% of a %dx%d window (Model workspace, ribbon folded): %dx%d px\n", share * 100, w.width(), w.height(), w.viewport()->width(), w.viewport()->height());
       w.grab().save(shotDir + QString("/model-%1x%2.png").arg(sz.width()).arg(sz.height()));
-      check(share >= 0.70, "the main view takes at least 70 % of the window");
+      if (w.size() != sz) {  // e.g. a CI screen smaller than the window: say so rather than measure the wrong thing
+        const QRect avail = w.screen() ? w.screen()->availableGeometry() : QRect();
+        std::printf("    the window could not be made %dx%d (it is %dx%d; screen %dx%d available)\n", sz.width(), sz.height(), w.width(), w.height(), avail.width(), avail.height());
+      }
+      if (share < 0.70) {  // where the rest went
+        const QPoint vo = w.viewport()->mapTo(&w, QPoint());
+        std::printf("    view at %d,%d; ", vo.x(), vo.y());
+        for (auto* dk : w.findChildren<QDockWidget*>())
+          if (dk->isVisible() && !dk->isFloating())
+            std::printf("dock %s %dx%d (min %dx%d); ", qPrintable(dk->objectName()), dk->width(), dk->height(), dk->minimumSizeHint().width(), dk->minimumSizeHint().height());
+        std::printf("\n");
+      }
+      check(w.size() == sz && share >= 0.70, "the main view takes at least 70 % of the window");
     }
     w.resize(was);
     waitIdle(w);
