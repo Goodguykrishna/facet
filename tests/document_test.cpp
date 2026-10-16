@@ -54,14 +54,18 @@ static QByteArray design(const QJsonArray& nodes) {
 
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
-  if (argc == 3 && QString(argv[1]) == "--crash-after-edit") {  // child for the recovery test: edit, autosave, die
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the results printed before it
+  if (argc == 3 && QString(argv[1]) == "--crash-after-edit") {  // child for the recovery test: edit, let the timer autosave, die
     Document d;
-    d.enableRecovery(argv[2]);
+    d.enableRecovery(argv[2], 100);
     d.newFromTemplate("solitaire");
     QString err;
     d.save(QString(argv[2]) + "/ring.facet", &err);
     d.setParam(QString::fromStdString(d.nodes().front().id), "size", 9.0);
-    d.writeRecovery();
+    QElapsedTimer t;
+    t.start();
+    while (!QFile::exists(d.recoveryFile()) && t.elapsed() < 10000) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    if (!QFile::exists(d.recoveryFile())) return 7;  // the autosave timer never wrote (not 3: abort() exits with 3 on Windows)
     std::abort();  // no destructors, no cleanup: as if the app crashed
   }
   QTemporaryDir tmp;
@@ -161,6 +165,19 @@ int main(int argc, char** argv) {
     check(waitBuilt(d) && d.exportStl(stl, false, &err), "export once current");
     const size_t tris = d.result().metalUnion.tris();
     check(QFileInfo(stl).size() == qint64(84 + 50 * tris), "STL size matches the current metal");
+    // casting shrinkage: the same file scaled up about the origin
+    auto extent = [](const QString& f) {  // largest |coordinate| in a binary STL
+      QFile in(f);
+      in.open(QIODevice::ReadOnly);
+      const QByteArray b = in.readAll();
+      float most = 0;
+      for (qsizetype at = 84; at + 50 <= b.size(); at += 50)
+        for (int k = 3; k < 12; k++) { float v; std::memcpy(&v, b.constData() + at + k * 4, 4); most = std::max(most, std::fabs(v)); }
+      return double(most);
+    };
+    const QString shrink = dir + "/ring-shrink.stl";
+    check(d.exportStl(shrink, false, &err, 1.02) && std::fabs(extent(shrink) / extent(stl) - 1.02) < 1e-4, "shrinkage export is 2 % larger");
+    check(!d.exportStl(shrink, false, &err, 3.0), "an absurd scale is refused");
     Document empty;
     waitBuilt(empty);
     check(!empty.exportStl(dir + "/empty.stl", false, &err), "empty design: nothing to export");
@@ -283,7 +300,7 @@ int main(int argc, char** argv) {
   {
     const QString rdir = dir + "/recovery";
     const int code = QProcess::execute(QCoreApplication::applicationFilePath(), {"--crash-after-edit", rdir});
-    check(code != 0, "child process crashed after editing");
+    check(code != 0 && code != 7, "child process crashed after the timer autosaved its edit");
     const QStringList orphans = Document::orphanedRecoveries(rdir);
     check(orphans.size() == 1, "its autosave is found as an orphan");
     Document d;
@@ -295,8 +312,8 @@ int main(int argc, char** argv) {
     check(!QFile::exists(orphans.value(0)) && Document::orphanedRecoveries(rdir).isEmpty(), "the orphan is gone; this design's own autosave is not an orphan");
     check(QFile::exists(d.recoveryFile()), "and the recovered changes are protected again");
     check(d.save(d.path(), &err) && !QFile::exists(d.recoveryFile()), "saving removes the recovery file");
-    d.setParam(QString::fromStdString(d.nodes().front().id), "size", 10.0);
-    check(d.writeRecovery() && QFile::exists(d.recoveryFile()), "a new edit is autosaved");
+    if (!d.nodes().empty()) d.setParam(QString::fromStdString(d.nodes().front().id), "size", 10.0);
+    check(!d.nodes().empty() && d.writeRecovery() && QFile::exists(d.recoveryFile()), "a new edit is autosaved");
   }
   {
     const QString rdir = dir + "/recovery2";

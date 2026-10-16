@@ -105,7 +105,7 @@ ClashReport findClashes(const Result& r, double metalTol, double gemTol) {
 WallReport wallThickness(const Mesh& m, double limit, int samples) {
   WallReport w;
   const size_t n = m.tris();
-  if (!n || samples <= 0) return w;
+  if (!n || samples < 0) return w;
   std::vector<double> cum(n);
   std::vector<V3> nrm(n);
   double total = 0;
@@ -117,11 +117,13 @@ WallReport wallThickness(const Mesh& m, double limit, int samples) {
     nrm[t] = norm(c);  // outward: Manifold meshes wind counter-clockwise seen from outside
   }
   w.area = total;
+  if (samples == 0) samples = int(std::clamp(total * 60, 20000.0, 300000.0));
   const Bvh bvh(m);
   std::mt19937 rng(20261016);  // fixed seed: the same design always gives the same report
   std::uniform_real_distribution<double> U(0, 1);
   std::vector<double> thick(size_t(samples), std::numeric_limits<double>::infinity());
   std::vector<V3> at(static_cast<size_t>(samples));
+  std::vector<char> parallel(size_t(samples), 0);
   for (int k = 0; k < samples; k++) {
     const size_t t = std::min(n - 1, size_t(std::lower_bound(cum.begin(), cum.end(), U(rng) * total) - cum.begin()));
     double a = U(rng), b = U(rng);
@@ -129,7 +131,9 @@ WallReport wallThickness(const Mesh& m, double limit, int samples) {
     at[size_t(k)] = P(t, 0) + (P(t, 1) - P(t, 0)) * a + (P(t, 2) - P(t, 0)) * b;
     if (len(nrm[t]) < 0.5) continue;  // degenerate triangle
     const double eps = 1e-4;
-    thick[size_t(k)] = bvh.ray(at[size_t(k)] - nrm[t] * eps, -nrm[t], 1e-6) + eps;  // straight through to the opposite wall
+    uint32_t far = 0;
+    thick[size_t(k)] = bvh.ray(at[size_t(k)] - nrm[t] * eps, -nrm[t], 1e-6, &far) + eps;  // straight through to the opposite wall
+    if (std::isfinite(thick[size_t(k)])) parallel[size_t(k)] = dot(nrm[far], nrm[t]) < -0.866;  // far side faces back within 30°
   }
   w.samples = samples;
   std::vector<size_t> thinIdx;
@@ -153,7 +157,7 @@ WallReport wallThickness(const Mesh& m, double limit, int samples) {
     ThinSpot* best = nullptr;
     double bd = 1.5;
     for (auto& s : w.thin) if (double dd = len(s.at - at[k]); dd < bd) { bd = dd; best = &s; }
-    if (best) best->area += perSample;
+    if (best) best->area += perSample, best->wallArea += parallel[k] ? perSample : 0;
   }
   return w;
 }
@@ -199,24 +203,28 @@ ProductionReport productionCheck(const Result& r, const std::vector<Node>& nodes
     add("Steps", Check::Fail, std::to_string(r.stats.errors.size()) + " step(s) failed and are missing: " + r.stats.errors.front());
   else add("Steps", Check::Pass, "every step built");
 
-  // walls: a thin patch with real area is a thin wall; a small one is an edge or tip (prong notch, seat rim, bezel lip)
+  // walls: two nearly parallel surfaces too close together over a real area. Where surfaces meet at an angle the metal
+  // is only thin near where they meet: an edge, tip or feather (prong notch sides, seat rims): worth a look, not a failure.
   if (r.stats.hasMetal) {
     rep.wall = wallThickness(r.metalUnion, R.minWall);
     std::vector<V3> walls, edges;
     double wallArea = 0, wallMin = 1e9;
     for (auto& s : rep.wall.thin) {
-      if (s.area >= R.minThinArea) { walls.push_back(s.at); wallArea += s.area; wallMin = std::min(wallMin, s.thickness); }
+      if (s.wallArea >= R.minThinArea) { walls.push_back(s.at); wallArea += s.wallArea; wallMin = std::min(wallMin, s.thickness); }
       else edges.push_back(s.at);
     }
     char b[240];
-    if (walls.empty()) add("Wall thickness", Check::Pass, "no wall thinner than " + mm(R.minWall) + " over " + std::to_string(R.minThinArea).substr(0, 4) + " mm² or more");
-    else {
+    if (walls.empty()) {
+      std::snprintf(b, sizeof b, "no wall thinner than %.2f mm over %.2f mm² or more", R.minWall, R.minThinArea);
+      add("Wall thickness", Check::Pass, b);
+    } else {
       std::snprintf(b, sizeof b, "%zu thin wall(s) below %.2f mm, %.1f mm² in all; thinnest %.2f mm", walls.size(), R.minWall, wallArea, wallMin);
       add("Wall thickness", Check::Fail, b, walls);
     }
-    if (edges.empty()) add("Thin edges and tips", Check::Pass, "no small thin places");
+    if (edges.empty()) add("Thin edges and tips", Check::Pass, "no thin edges or tips");
     else {
-      std::snprintf(b, sizeof b, "%zu small place(s) thinner than %.2f mm (edges, tips, prong notches): check each is intended", edges.size(), R.minWall);
+      std::snprintf(b, sizeof b, "%zu place(s) thinner than %.2f mm where surfaces meet at an angle, or too small to count as a wall (notch sides, "
+                    "rims, tips): check each is intended", edges.size(), R.minWall);
       add("Thin edges and tips", Check::Warn, b, edges);
     }
   }

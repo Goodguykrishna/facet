@@ -45,6 +45,8 @@ std::vector<V2> gemOutline(const std::string& shape, double L, double W, int n =
  * Hug:  follows the crown so prong tips can lean over the stone: heads, halos.
  */
 enum class CutStyle { Open, Hug };
-const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up = 3, double hole = 1.5, double clear = 1.03);
+/** Seat cutter. up: clear space above the girdle; hole: depth of the hole below the culet; clear: scale for clearance;
+    holeRatio: hole radius as a fraction of the girdle radius. */
+const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up = 3, double hole = 1.5, double clear = 1.03, double holeRatio = 0.42);
 
 }  // namespace facet

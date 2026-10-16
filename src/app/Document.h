@@ -74,7 +74,8 @@ class Document : public QObject {
   bool open(const QString& file, QString* err);
   bool save(const QString& file, QString* err);
   /** Refuses (err set) while a rebuild is pending: what's written must be what the designer sees. */
-  bool exportStl(const QString& file, bool withGems, QString* err) const;
+  /** Binary STL of the printed metal (and the stones). scale > 1 enlarges it about the origin to make up for casting shrinkage. */
+  bool exportStl(const QString& file, bool withGems, QString* err, double scale = 1) const;
 
   // ---- crash recovery ----
   /** Autosave unsaved changes to <dir>/<id>.facet-recovery every intervalMs. The file is removed when the design is

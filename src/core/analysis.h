@@ -22,7 +22,13 @@ struct ClashReport {
 ClashReport findClashes(const Result& r, double metalTol = 0.01, double gemTol = 0.001);
 
 // ---- wall thickness ----
-struct ThinSpot { V3 at; double thickness; double area = 0; };  // area: thin surface around this spot (mm²)
+struct ThinSpot {
+  V3 at;                // thinnest sample of this spot
+  double thickness;     // there, mm
+  double area = 0;      // thin surface around this spot (mm²)
+  double wallArea = 0;  // the part of it where the far side runs nearly parallel (within 30°): a wall. The rest is where
+                        // two surfaces meet at an angle: an edge, a tip or a feather, thin only close to where they meet
+};
 struct WallReport {
   double min = 0;               // thinnest wall found, mm (0 when nothing was measured)
   double area = 0, thinArea = 0;  // surface area, and the part of it thinner than the limit (mm²)
@@ -30,8 +36,9 @@ struct WallReport {
   std::vector<ThinSpot> thin;   // thinnest places below the limit, at least 1 mm apart, thinnest first (≤ 50)
 };
 /** Wall thickness over the whole surface: area-weighted samples, each measured straight through the metal along the
-    inward normal to the opposite wall (deterministic). Needs a closed mesh. */
-WallReport wallThickness(const Mesh& metal, double limit, int samples = 20000);
+    inward normal to the opposite wall (deterministic). Needs a closed mesh. samples = 0: about 60 per mm² (at least
+    20 000, at most 300 000), so small features are resolved on large pieces too. */
+WallReport wallThickness(const Mesh& metal, double limit, int samples = 0);
 
 // ---- production check ----
 /** Limits for one way of making the piece. The defaults are common bench guidelines for lost-wax casting in gold:
@@ -40,7 +47,7 @@ struct ProductionRules {
   std::string process = "Cast gold / platinum";
   double minWall = 0.6;       // mm
   double minProng = 0.8;      // mm, prong Ø (heads, prong placers, halos, prongs on surface)
-  double minThinArea = 0.25;  // mm²: a thinner patch at least this big is a thin wall; smaller ones are edges and tips
+  double minThinArea = 0.25;  // mm²: a thin wall (parallel sides) at least this big fails; smaller ones, edges and tips are shown to review
   double minBead = 0.45;      // mm, pavé bead Ø
   double minStoneGap = 0.1;   // mm between neighbouring stones
   double maxStoneLift = 0.15; // mm: a stone further than this from all metal is not held

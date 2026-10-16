@@ -10,6 +10,8 @@
 
 #include "Document.h"
 
+namespace facet { class Bvh; }
+
 class Viewport : public QRhiWidget {
   Q_OBJECT
  public:
@@ -45,8 +47,15 @@ class Viewport : public QRhiWidget {
   /** For automated UI tests: screen position of a world point, and whether the GPU shows the latest result. */
   QPointF screenOf(const facet::V3& p) const { return project(p); }
   /** Camera / tool / display state, for the UI audit's "did this button do anything" check. */
-  QString stateKey() const { return QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(int(kind_)).arg(yaw_).arg(pitch_).arg(dist_).arg(int(tool_)).arg(int(shading_)).arg(target_.x() + 3 * target_.y() + 7 * target_.z()).arg(gumball_).arg(ortho_) + QString(" snap%1 os%2").arg(snap_).arg(osnap_); }
+  QString stateKey() const { return QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(int(kind_)).arg(yaw_).arg(pitch_).arg(dist_).arg(int(tool_)).arg(int(shading_)).arg(target_.x() + 3 * target_.y() + 7 * target_.z()).arg(gumball_).arg(ortho_) + QString(" snap%1 os%2 marks%3").arg(snap_).arg(osnap_).arg(markerCount()); }
   bool synced() const { return !dirty_ && shown_ == doc_->resultPtr(); }
+  /** Places to look at (production check findings): drawn through the metal until cleared. */
+  void setMarkers(const std::vector<facet::V3>& fails, const std::vector<facet::V3>& warnings) { markFail_ = fails; markWarn_ = warnings; update(); }
+  int markerCount() const { return int(markFail_.size() + markWarn_.size()); }
+  /** Centre the view on a point, closing in to see it (keeps the view direction). */
+  void focusOn(const facet::V3& p, float distance);
+  /** Wall-thickness tool warns below this (the production rules' minimum wall). */
+  void setWallLimit(double mm) { wallLimit_ = mm; }
   float gizmoLength() const { return dist_ * 0.1f; }
 
  signals:
@@ -106,6 +115,10 @@ class Viewport : public QRhiWidget {
   const facet::Result* snapFor_ = nullptr;
   QString snapLabel_;
   facet::V3 measureA_{}, measureB_{};
+  std::vector<facet::V3> markFail_, markWarn_;
+  double wallLimit_ = 0.6;
+  std::shared_ptr<const facet::Result> wallFor_;  // the printed metal the thickness tool's ray tree was built for
+  std::shared_ptr<const facet::Bvh> wallBvh_;
   bool hasMeasure_ = false;
   bool snapped_ = false;
   ViewKind kind_ = ViewKind::Perspective;

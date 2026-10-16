@@ -249,21 +249,43 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
     seatable = concat(ms);
   }
   const Bvh under(seatable);
+  struct Hole { double depth, ratio; };
   auto holeFor = [&](const GemInst& gi) {
     constexpr double kDefault = 1.5, kFloor = 0.8, kMin = 0.2;  // kFloor: metal left under a blind hole (silver's minimum wall)
     const GemTemplate& t = gemTemplate(gi.spec);
     const V3 culet = gi.frame.apply({0, 0, -(t.girdle / 2 + t.pav)});
     const auto h = under.hits(culet, -gi.frame.z, 1e-6);
     const double exit = h.empty() ? 1e9 : h.size() % 2 ? h[0] : h.size() > 1 ? h[1] : 1e9;  // inside: first crossing; above: far side of the slab
-    const double hole = exit >= kDefault + kFloor ? kDefault : exit >= kMin + kFloor ? exit - kFloor : exit + 0.5;  // too thin for a floor: go through
-    return std::round(hole * 10) / 10;  // 0.1 mm steps keep the number of distinct cutters small
+    double depth = exit >= kDefault + kFloor ? kDefault : exit >= kMin + kFloor ? exit - kFloor : exit + 0.5;  // too thin for a floor: go through
+    depth = std::round(depth * 10) / 10;  // 0.1 mm steps keep the number of distinct cutters small
+    // Its width against the sides of the metal around it (a narrow shank): either a full wall is left beside the hole,
+    // or the hole cuts cleanly through the side at 45° or more. In between, the hole grazes the side and leaves a
+    // knife-thin sliver. Room = distance from the hole's axis to the side of the metal, over its depth, per direction.
+    constexpr double kWall = 0.6, kDefaultRatio = 0.42, kCuletRatio = 0.15;  // kCuletRatio: still clears the culet tip
+    double narrowest = kDefaultRatio, widest = 0;  // the hole's radius as a share of the outline's, per constraint
+    for (int k = 0; k < 16; k++) {
+      const double a = 2 * PI * k / 16, reach = std::max(0.1, bu::outlineRadius(t.outline, a)) * 1.03;  // hole edge = outline × ratio
+      const V3 d = gi.frame.x * std::cos(a) + gi.frame.y * std::sin(a);
+      for (const double at : {-0.5 * t.pav, -t.pav, -t.pav - depth * 0.5, -t.pav - depth + 0.05}) {
+        const auto x = under.hits(gi.frame.apply({0, 0, -t.girdle / 2 + at}), d, 1e-6);
+        if (x.size() % 2 == 0) continue;  // not inside the metal here
+        const double room = x[0], inside = (room - kWall) / reach;
+        if (inside >= kCuletRatio) narrowest = std::min(narrowest, inside);
+        else widest = std::max(widest, std::min(1.0, room * 1.42 / reach));  // through the side: r ≥ √2 · room
+      }
+    }
+    const double ratio = widest > 0 ? std::ceil(widest * 50) / 50 : std::floor(narrowest * 50) / 50;  // 0.02 steps
+    return Hole{depth, ratio};
   };
   for (auto& n : nodes) {
     auto& o = outs[n.id];
     if (!o->error.empty()) { r.stats.errors.push_back(n.name + ": " + o->error); continue; }
     if (o->autoSeat && !o->gems.empty()) {
       std::vector<Manifold> ms;
-      for (auto& gi : o->gems) ms.push_back(toManifold(transform(gemCutter(gi.spec, CutStyle::Open, 12, holeFor(gi)), gi.frame)));
+      for (auto& gi : o->gems) {
+        const Hole hole = holeFor(gi);
+        ms.push_back(toManifold(transform(gemCutter(gi.spec, CutStyle::Open, 12, hole.depth, 1.03, hole.ratio), gi.frame)));
+      }
       cutters.push_back({n.id, Manifold::BatchBoolean(ms, manifold::OpType::Add)});
     }
   }

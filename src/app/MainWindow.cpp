@@ -54,6 +54,7 @@
 #include "GemLibrary.h"
 #include "Icons.h"
 #include "LayersPanel.h"
+#include "ProductionPanel.h"
 #include "ScrubField.h"
 #include "Viewport.h"
 #include "core/analysis.h"
@@ -268,12 +269,18 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   gvb->addWidget(csv);
   auto* metalDock = dock("Metal Weights", "metalweights", metalBox);
   auto* gemDock = dock("Gem Report", "gemreport", gemBox);
+  production_ = new ProductionPanel;
+  auto* prodScroll = new QScrollArea;
+  prodScroll->setWidgetResizable(true);
+  prodScroll->setWidget(production_);
+  prodDock_ = dock("Production Check", "production", prodScroll);
   addDockWidget(Qt::RightDockWidgetArea, histDock);
   splitDockWidget(histDock, propDock, Qt::Vertical);
   splitDockWidget(propDock, infoDock, Qt::Vertical);
   tabifyDockWidget(histDock, layerDock);
   tabifyDockWidget(infoDock, metalDock);
   tabifyDockWidget(metalDock, gemDock);
+  tabifyDockWidget(gemDock, prodDock_);
   histDock->raise();
   infoDock->raise();
   resizeDocks({histDock, propDock, infoDock}, {230, 520, 270}, Qt::Vertical);
@@ -363,7 +370,18 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     syncCombo(layerBox_, items);
     layerBox_->setCurrentIndex(std::max(0, layerBox_->findData(doc_->currentLayer())));
   });
+  connect(production_, &ProductionPanel::checkRequested, this, &MainWindow::productionCheck);
+  connect(production_, &ProductionPanel::showPlaces, this, [this](const std::vector<V3>& fails, const std::vector<V3>& warns) {
+    for (auto* v : views_) v->setMarkers(fails, warns);
+  });
+  connect(production_, &ProductionPanel::focusPlace, this, [this](const V3& at) {
+    for (auto* v : views_) v->focusOn(at, 12);
+    view_->setFocus();
+  });
+  connect(production_, &ProductionPanel::rulesChanged, this, [this] { for (auto* v : views_) v->setWallLimit(production_->rules().minWall); });
+  for (auto* v : views_) v->setWallLimit(production_->rules().minWall);
   connect(doc_, &Document::evaluated, this, [this] {
+    if (checkedFor_ && doc_->resultPtr() != checkedFor_) { checkedFor_.reset(); production_->markStale(); }
     refreshProduction();
     refreshStatus();
     refreshInfo();
@@ -433,7 +451,7 @@ void MainWindow::buildStatusBar() {
   statusBar()->addWidget(keys);
   status_ = new QLabel;
   status_->setObjectName("stats");
-  status_->setToolTip("Watertight: the printed metal is one closed, valid solid.\nNot checked yet: wall thickness, prong size, stone seating, casting limits.");
+  status_->setToolTip("Watertight: the printed metal is one closed, valid solid. That alone does not make it ready to cast or print:\nAnalyze ▸ Production Check measures walls, prongs, beads and stones against your process.");
   statusBar()->addPermanentWidget(status_);
 }
 
@@ -559,6 +577,8 @@ void MainWindow::buildCommands() {
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
   add("thickness", "Thickness", "thickness", "Analyze", "Measure", true, "Click any metal to read its wall thickness", [this] { cancelCommand(); setToolAll(Viewport::Tool::Thickness); setPrompt("Click on the metal to read its thickness"); });
+  add("prodcheck", "Production Check", "production", "Analyze", "Check", true,
+      "Walls, prongs, beads and stones against the limits for your casting or printing process", [this] { productionCheck(); }, true);
   add("clash", "Clash Check", "clash", "Analyze", "Check", true, "Stones touching metal or each other", [this] { clashCheck(); }, true);
   add("an_report", "Tech Report", "techReport", "Analyze", "Reports", true, "PDF for the bench and the client", [this] { techReport(); }, true);
   add("an_gems", "Gem Report", "gemReport", "Analyze", "Reports", false, "Show the stone list", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "gemreport") { d->show(); d->raise(); } });
@@ -1090,6 +1110,35 @@ void MainWindow::clashCheck() {
   box.exec();
 }
 
+std::optional<ProductionReport> MainWindow::runProductionCheck(const QString& purpose) {
+  if (!waitForCurrentResult(purpose)) return std::nullopt;
+  auto res = doc_->resultPtr();
+  std::vector<Node> nodes = doc_->nodes();
+  const ProductionRules rules = production_->rules();
+  QFutureWatcher<ProductionReport> watch;
+  QProgressDialog dlg("Checking walls, prongs and stones…", QString(), 0, 0, this);
+  dlg.setWindowModality(Qt::WindowModal);
+  dlg.setMinimumDuration(400);
+  QEventLoop loop;
+  connect(&watch, &QFutureWatcher<ProductionReport>::finished, &loop, &QEventLoop::quit);
+  watch.setFuture(QtConcurrent::run([res, nodes = std::move(nodes), rules] { return facet::productionCheck(*res, nodes, rules); }));
+  if (!watch.isFinished()) loop.exec();
+  dlg.reset();
+  ProductionReport rep = watch.result();
+  checkedFor_ = res;
+  production_->setReport(rep, rules);
+  refreshStatus();
+  return rep;
+}
+
+void MainWindow::productionCheck() {
+  prodDock_->show();
+  prodDock_->raise();
+  const auto rep = runProductionCheck("checking");
+  if (!rep) return;
+  statusBar()->showMessage(QString("Production check: %1 failed, %2 to review, %3 passed").arg(rep->fails()).arg(rep->warnings()).arg(int(rep->checks.size()) - rep->fails() - rep->warnings()), 6000);
+}
+
 /** One CSV field: quoted, quotes doubled, and text a spreadsheet would run as a formula made inert. */
 static QString csvField(QString v) {
   bool number = false;
@@ -1157,10 +1206,11 @@ void MainWindow::importMesh() {
 }
 
 void MainWindow::techReport() {
-  if (!waitForCurrentResult("writing the report")) return;
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Tech report", base + "-tech-report.pdf", "PDF (*.pdf)");
   if (f.isEmpty()) return;
+  const auto rep = runProductionCheck("writing the report");
+  if (!rep) return;
   const Result& r = doc_->result();
   QPdfWriter pdf(f);
   pdf.setPageSize(QPageSize(QPageSize::A4));
@@ -1174,6 +1224,7 @@ void MainWindow::techReport() {
     p.setFont(fnt);
     p.setPen(c);
     QRect br = p.boundingRect(QRect(0, y, W, 2000), Qt::TextWordWrap, s);
+    if (y + br.height() > pdf.height() && y > 0) { pdf.newPage(); y = 0; }  // the report runs over as many pages as it needs
     p.drawText(QRect(0, y, W, br.height()), Qt::TextWordWrap, s);
     y += br.height() + 6;
   };
@@ -1215,7 +1266,21 @@ void MainWindow::techReport() {
   else text(r.stats.watertight ? "Metal is a closed (watertight) solid." : "WARNING: the metal is not a closed (watertight) solid.", 10, true, r.stats.watertight ? ok : bad);
   if (!r.stats.errors.empty())
     text(QString("WARNING: %1 step(s) failed and are missing from the metal and stones above. First: %2").arg(r.stats.errors.size()).arg(qs(r.stats.errors.front())), 10, true, bad);
-  text("Not checked by Facet: minimum wall thickness, prong size and strength, stone seating and clearance, casting limits and shrinkage.", 9, false, QColor(110, 110, 110));
+  if (rep) {
+    y += 6;
+    const ProductionRules rules = production_->rules();
+    text(QString("Production check · %1").arg(qs(rules.process)), 13, true);
+    text(QString("Limits: wall %1 mm (thin wall from %2 mm²) · prong Ø %3 mm · bead Ø %4 mm · stones %5 mm apart, within %6 mm of metal · shrinkage %7 %")
+             .arg(rules.minWall, 0, 'f', 2).arg(rules.minThinArea, 0, 'f', 2).arg(rules.minProng, 0, 'f', 2).arg(rules.minBead, 0, 'f', 2)
+             .arg(rules.minStoneGap, 0, 'f', 2).arg(rules.maxStoneLift, 0, 'f', 2).arg(rules.shrinkage, 0, 'f', 1), 8, false, QColor(110, 110, 110));
+    const QColor warn(170, 110, 0);
+    for (auto& c : rep->checks)
+      text(QString("%1  %2: %3").arg(c.level == Check::Pass ? "PASS" : c.level == Check::Warn ? "REVIEW" : "FAIL", qs(c.name), qs(c.detail)), 9, c.level != Check::Pass,
+           c.level == Check::Pass ? ok : c.level == Check::Warn ? warn : bad);
+    QStringList nc;
+    for (auto& n : rep->notChecked) nc << qs(n);
+    text("Not checked by Facet (check at the bench): " + nc.join("; ") + ".", 9, false, QColor(110, 110, 110));
+  }
   p.end();
   statusBar()->showMessage("Tech report saved: " + f, 6000);
 }
@@ -1682,14 +1747,24 @@ void MainWindow::refreshStatus() {
             : s.watertight ? "<span style='color:#7fc97f'>✓ watertight metal</span>"
                            : "<span style='color:#e05a4a'>✗ not watertight</span>");
   if (!s.errors.empty()) parts << QString("<span style='color:#e0a83a'>⚠ %1</span>").arg(qs(s.errors.front()).toHtmlEscaped());
+  if (production_ && production_->hasCurrentReport()) {
+    const auto& rep = *production_->report();
+    parts << (rep.fails()      ? QString("<span style='color:#e05a4a'>production: %1 failed</span>").arg(rep.fails())
+              : rep.warnings() ? QString("<span style='color:#e0a83a'>production: %1 to review</span>").arg(rep.warnings())
+                               : QString("<span style='color:#7fc97f'>production checks passed</span>"));
+  }
   status_->setText(parts.join("   ·   "));
 }
 
 void MainWindow::refreshTitle() {
   QString name = doc_->path().isEmpty() ? "Untitled" : QFileInfo(doc_->path()).completeBaseName();
-  setWindowTitle(name + (doc_->dirty() ? " •" : "") + " — Facet");
-  setWindowFilePath(doc_->path());
+#ifdef Q_OS_MACOS
+  setWindowTitle(name + "[*] — Facet");  // unsaved changes: the dot in the window's close button
   setWindowModified(doc_->dirty());
+#else
+  setWindowTitle(name + (doc_->dirty() ? " •" : "") + " — Facet");
+#endif
+  setWindowFilePath(doc_->path());
 }
 
 bool MainWindow::confirmDiscard() {
@@ -1718,16 +1793,44 @@ void MainWindow::exportStl(bool withGems) {
   if (!waitForCurrentResult("exporting")) return;
   const Stats& s = doc_->result().stats;
   if (!s.hasMetal && !(withGems && s.stones)) { QMessageBox::information(this, "Facet", "There is no metal to export yet."); return; }
-  QStringList issues;
-  if (!s.errors.empty()) issues << QString("%1 step(s) failed and will be missing from the file. First: %2").arg(s.errors.size()).arg(qs(s.errors.front()));
-  if (s.hasMetal && !s.watertight) issues << "The metal is not one watertight solid yet.";
-  if (!issues.isEmpty() && QMessageBox::warning(this, "Facet", issues.join("\n\n") + "\n\nExport anyway?", QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
+  double scale = 1;
+  QString checked;
+  if (withGems) {  // for rendering and presentation: only what would make the file wrong
+    QStringList issues;
+    if (!s.errors.empty()) issues << QString("%1 step(s) failed and will be missing from the file. First: %2").arg(s.errors.size()).arg(qs(s.errors.front()));
+    if (s.hasMetal && !s.watertight) issues << "The metal is not one watertight solid yet.";
+    if (!issues.isEmpty() && QMessageBox::warning(this, "Facet", issues.join("\n\n") + "\n\nExport anyway?", QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
+  } else {  // for the printer or caster: the production check comes first, and its findings before the file
+    const auto rep = runProductionCheck("exporting");
+    if (!rep) return;
+    const ProductionRules rules = production_->rules();
+    if (rep->fails() || rep->warnings()) {
+      QString list;
+      for (auto& c : rep->checks)
+        if (c.level != Check::Pass)
+          list += QString("<li><b>%1%2</b>: %3</li>").arg(c.level == Check::Fail ? "✗ " : "⚠ ", qs(c.name).toHtmlEscaped(), qs(c.detail).toHtmlEscaped());
+      QMessageBox box(rep->fails() ? QMessageBox::Warning : QMessageBox::Information, "Export STL for Printing",
+                      QString("Production check for <b>%1</b>: %2 failed, %3 to review.<ul>%4</ul>")
+                          .arg(qs(rules.process).toHtmlEscaped()).arg(rep->fails()).arg(rep->warnings()).arg(list),
+                      QMessageBox::Yes | QMessageBox::No, this);
+      box.button(QMessageBox::Yes)->setText(rep->fails() ? "Export Anyway" : "Export");
+      box.button(QMessageBox::No)->setText("Cancel");
+      QAbstractButton* review = box.addButton("Show in Views", QMessageBox::ActionRole);
+      box.setDefaultButton(rep->fails() ? QMessageBox::No : QMessageBox::Yes);
+      box.exec();
+      if (box.clickedButton() == review) { prodDock_->show(); prodDock_->raise(); return; }
+      if (box.clickedButton() != box.button(QMessageBox::Yes)) return;
+    }
+    scale = 1 + rules.shrinkage / 100;
+    checked = rep->fails() ? QString(" · exported with %1 failed check(s)").arg(rep->fails()) : QString(" · production check: %1 to review, rest passed").arg(rep->warnings());
+    if (rules.shrinkage > 0) checked += QString(" · scaled +%1 % for shrinkage").arg(rules.shrinkage, 0, 'f', 1);
+  }
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Export STL", base + (withGems ? "-with-stones.stl" : ".stl"), "STL mesh (*.stl)");
   if (f.isEmpty()) return;
   QString err;
-  if (!doc_->exportStl(f, withGems, &err)) QMessageBox::warning(this, "Facet", err);
-  else statusBar()->showMessage("Exported " + f, 4000);
+  if (!doc_->exportStl(f, withGems, &err, scale)) QMessageBox::warning(this, "Facet", err);
+  else statusBar()->showMessage("Exported " + f + checked, 8000);
 }
 void MainWindow::saveImage() {
   QString f = QFileDialog::getSaveFileName(this, "Save image", "render.png", "PNG image (*.png)");

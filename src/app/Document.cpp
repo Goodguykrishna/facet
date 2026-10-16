@@ -45,6 +45,7 @@ Document::Document(QObject* parent) : QObject(parent) {
     emit evaluated();
     if (pending_) { pending_ = false; rebuild(); }
   });
+  connect(&recoveryTimer_, &QTimer::timeout, this, [this] { writeRecovery(); });  // runs once enableRecovery() starts it
   newDesign();
 }
 
@@ -497,7 +498,6 @@ void Document::enableRecovery(const QString& dir, int intervalMs) {
   recoveryLock_->setStaleLockTime(0);  // stale only when the process that holds it is gone, never by age
   if (!recoveryLock_->tryLock(0)) { recoveryLock_.reset(); recoveryFile_.clear(); return; }
   recoveryTimer_.setInterval(intervalMs);
-  connect(&recoveryTimer_, &QTimer::timeout, this, [this] { writeRecovery(); }, Qt::UniqueConnection);
   recoveryTimer_.start();
 }
 
@@ -549,14 +549,19 @@ bool Document::openRecovery(const QString& file, QString* err) {
   return true;
 }
 
-bool Document::exportStl(const QString& file, bool withGems, QString* err) const {
+bool Document::exportStl(const QString& file, bool withGems, QString* errOut, double scale) const {
+  QString ignored;
+  QString* err = errOut ? errOut : &ignored;
   if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
+  if (!(scale > 0.5 && scale < 2)) { *err = "The export scale is out of range."; return false; }
   std::vector<Mesh> meshes{result_->metalUnion};
   if (withGems)
     for (auto& p : result_->parts)
       if (p.role == Part::Gem) for (auto& f : p.frames) meshes.push_back(transform(p.mesh, f));
   Mesh m = concat(meshes);
   if (m.tri.empty()) { *err = "There is nothing to export."; return false; }
+  if (scale != 1)
+    for (float& c : m.pos) c = float(c * scale);
   QByteArray out;
   out.reserve(84 + qsizetype(m.tris()) * 50);
   char header[80] = "Facet STL - units: millimetres";

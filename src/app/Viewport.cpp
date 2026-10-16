@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "core/builder_util.h"
+#include "core/bvh.h"
 #include "core/data.h"
 
 using namespace facet;
@@ -547,6 +548,22 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       seg(tip, tip - d * (L * 0.7) - p1 * (L * 0.4), c);
     }
   }
+  // production check findings: a ring facing the camera and a cross, so they read from any side
+  if (!markFail_.empty() || !markWarn_.empty()) {
+    const QVector3D e = eye();
+    for (int pass = 0; pass < 2; pass++) {
+      const QVector4D c = pass ? QVector4D(1.0f, 0.3f, 0.25f, 1) : QVector4D(1.0f, 0.75f, 0.2f, 0.95f);  // fails drawn last, on top
+      for (const V3& at : pass ? markFail_ : markWarn_) {
+        V3 toEye = norm(V3{e.x() - at.x, e.y() - at.y, e.z() - at.z});
+        if (parallel_) { const QVector3D f = (e - target_).normalized(); toEye = {f.x(), f.y(), f.z()}; }
+        V3 x = norm(facet::cross(std::fabs(toEye.z) < 0.95 ? V3{0, 0, 1} : V3{0, 1, 0}, toEye)), y = facet::cross(toEye, x);
+        const double r = k * 1.2;
+        loop(at, x, y, r, r, c, 24);
+        seg(at - x * (r * 0.5), at + x * (r * 0.5), c);
+        seg(at - y * (r * 0.5), at + y * (r * 0.5), c);
+      }
+    }
+  }
   // gumball
   V3 lo, hi;
   if (tool_ == Tool::Select && gumball_ && selectionBounds(lo, hi)) {
@@ -706,6 +723,12 @@ Viewport::Handle Viewport::handleAt(QPointF p) const {
 }
 
 // ---------------- camera + picking ----------------
+
+void Viewport::focusOn(const V3& p, float distance) {
+  target_ = QVector3D(float(p.x), float(p.y), float(p.z));
+  dist_ = std::max(2.0f, distance);
+  update();
+}
 
 void Viewport::frameAll() {
   QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
@@ -970,31 +993,17 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
       V3 h, n;
       QString id;
       if (!pickHit(e->position(), true, &id, &h, &n)) break;
-      // shoot inward and find the far side of the metal
+      // measure the metal as printed (all parts joined): enter just outside the surface, find the far side
+      if (shown_ && shown_ != wallFor_) { wallFor_ = shown_; wallBvh_ = std::make_shared<Bvh>(shown_->metalUnion); }
       double best = -1;
-      for (auto& d : draws_) {
-        if (!d.part || d.nodeId != id) continue;
-        const Mesh& m = d.part->mesh;
-        V3 o = h - n * 0.001, dir = -n;
-        for (size_t t = 0; t < m.tri.size(); t += 3) {
-          auto P = [&](uint32_t i) { return V3{m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]}; };
-          V3 v0 = P(m.tri[t]), e1 = P(m.tri[t + 1]) - v0, e2 = P(m.tri[t + 2]) - v0, pv = facet::cross(dir, e2);
-          double det = dot(e1, pv);
-          if (std::fabs(det) < 1e-14) continue;
-          V3 tv = o - v0;
-          double uu = dot(tv, pv) / det;
-          if (uu < 0 || uu > 1) continue;
-          V3 qv = facet::cross(tv, e1);
-          double vv = dot(dir, qv) / det;
-          if (vv < 0 || uu + vv > 1) continue;
-          double tt = dot(e2, qv) / det;
-          if (tt > 1e-4 && (best < 0 || tt < best)) best = tt;
-        }
+      measureA_ = measureB_ = h;
+      if (wallBvh_) {
+        const V3 from = h + n * 0.01;
+        const auto cross = wallBvh_->hits(from, -n, 0);
+        if (cross.size() >= 2 && cross[0] < 0.03) best = cross[1] - cross[0], measureA_ = from - n * cross[0], measureB_ = from - n * cross[1];
       }
-      measureA_ = h;
-      measureB_ = best > 0 ? h - n * best : h;
       hasMeasure_ = best > 0;
-      emit measured(best > 0 ? QString("Thickness here: <b>%1 mm</b>%2").arg(best, 0, 'f', 3).arg(best < 0.6 ? "  <span style='color:#ff8a7a'>⚠ thinner than 0.6 mm: risky to cast</span>" : "")
+      emit measured(best > 0 ? QString("Thickness here: <b>%1 mm</b>%2").arg(best, 0, 'f', 3).arg(best < wallLimit_ ? QString("  <span style='color:#ff8a7a'>⚠ thinner than the %1 mm minimum wall set in Production Check</span>").arg(wallLimit_, 0, 'f', 2) : QString())
                              : QString("Couldn't find the other side of the metal here"));
       update();
       break;

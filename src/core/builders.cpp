@@ -69,9 +69,10 @@ const std::vector<Template>& templates() {
       {"eternity", "Eternity band", "Full circle of shared-prong stones on a flat band", [] {
          return std::vector<Node>{
              make("n1", "ringRail", "Ring Rail", {{"size", 6.5}}),
-             make("n2", "profilePlacer", "Profile", {{"rail", S("n1")}, {"profile", S("flat")}, {"width", 2.6}, {"height", 1.9}}),
+             // shared-prong: girdles just above the band (a seat cut into its top), held by the prongs between stones
+             make("n2", "profilePlacer", "Profile", {{"rail", S("n1")}, {"profile", S("flat")}, {"width", 2.2}, {"height", 1.7}}),
              make("n3", "sweep1", "Band", {{"rail", S("n1")}, {"profiles", S("n2")}, {"metal", S("au18w")}}),
-             make("n4", "gemsOnCurve", "Stones", {{"curve", S("n1")}, {"L", 2.2}, {"W", 2.2}, {"orient", S("out")}, {"place", S("table")}, {"offset", 1.85}, {"gap", 0.2}}),
+             make("n4", "gemsOnCurve", "Stones", {{"curve", S("n1")}, {"L", 2.2}, {"W", 2.2}, {"orient", S("out")}, {"place", S("girdle")}, {"offset", 1.9}, {"gap", 0.2}}),
              make("n5", "prongPlacer", "Shared prongs", {{"gems", S("n4")}, {"dia", 0.8}, {"above", 0.35}, {"below", 1.3}}),
          };
        }},

@@ -26,6 +26,12 @@ Found by testing that asks "what breaks it?". Each entry: symptom, root cause, f
 | 20 | Clash check froze the UI; 1,504 stones took 5.4 s | Synchronous; all n² stone pairs within 30 mm intersected | Background thread + progress; box sweep for pairs; metal cut per 4 mm cell; all cores. 1.8–5× faster, same results | core_test, benchmark below |
 | 21 | Gem CSV: a quote in a name broke the row; "=…" ran as a formula in Excel | No escaping | Quotes doubled, formula-leading text prefixed with ' | — |
 | 22 | Undo kept a full copy of an imported mesh per step, with no limit | Whole-design JSON snapshots | Big values stored once and referenced; 500 steps | document_test |
+| 23 | Crash-recovery autosave never ran on its timer (only explicit writes worked) | The timer was connected to a lambda with `Qt::UniqueConnection`, which Qt refuses at run time with only a log warning | Connected once in the constructor. Automated runs (self-test, smoke, audit) now fail on any connection Qt refuses | document_test: the child process now crashes after the *timer* autosaved (old code: 8 failures); `countRefused` in main.cpp |
+| 24 | Production check failed every template on "thin walls" that were notch sides, seat rims and hole edges | Thin places told apart by patch area only; any acute edge reads close to 0 mm at its tip | A thin wall is a far side within 30° of parallel over ≥ 0.25 mm²; where surfaces meet at an angle it is an edge to review | core_test: 60° prism → edges; 0.4 mm fin on a block → wall |
+| 25 | Seat holes left 0.14 mm walls beside the hole in a 3.4 mm bar; in narrow shanks the hole grazed the sides | Hole radius fixed at 0.42 × girdle radius | Hole sized from the metal around it: a 0.6 mm wall beside it, or through the side at 45° or more | core_test: 6 mm stone in 6 / 3.4 / 2.4 / 1.9 mm bars (old code fails at 3.4) |
+| 26 | Self-test screenshots were never written | The output folder wasn't created | Created by the self-test | CI artifact `selftest-*` |
+| 27 | Eternity template: 0.17 mm metal beside every stone | Stones buried with their tables just under the top of a band only 0.4 mm wider than them | Shared-prong layout: 2.2 × 1.7 mm band, girdles 0.2 mm above it, 0.8 mm shared prongs | Production check: no thin walls (edges at prong notches to review) |
+| 28 | Tech report cut off at the bottom of page 1 | One page, no page breaks | Runs over as many pages as needed | Audit renders it; checked by eye |
 
 Clash check, original vs now (4 cores): 376 loose stones 1010 → 267 ms · 1,504 loose stones 5364 → 1284 ms ·
 162 / 324 seated pavé stones 3080 → 1744 / 8715 → 2443 ms · 324 unseated stones in metal 2258 → 448 ms. Same clashes found in every case.
@@ -33,10 +39,9 @@ Clash check, original vs now (4 cores): 376 loose stones 1010 → 267 ms · 1,50
 ## Known, not fixed yet
 - **Fancy-shape brilliants are a warped round layout.** Facets bend out of plane: oval 8 × 6 by 53 µm, cushion 108 µm, princess 203 µm, marquise 209 µm, pear 295 µm, heart 611 µm (round: 1.3 µm). Real cuts need shape-specific facet design.
 - **Brilliant defaults are steep.** Table 57 %, crown 14.5 %, depth 61.5 % give a 37.1° crown and 42.0° pavilion (shown in the Gem Library), not the 34.5° / 40.75° often quoted as ideal. Not yet checked against a cutter's reference stones.
-- **Gems on Curve uses the key "rows" twice:** the stones' facet rows (detailed proportions) and the number of stone rows. With detailed proportions on, changing one changes the other.
 - India, Japan and China ring sizes have no published formula; they are labelled "approx." Check against the client's gauge.
-- Windows: the one POSIX-only include is now optional, but no MSVC build has been run.
-- The thickness tool measures one clicked point against a fixed 0.6 mm; there is no whole-model minimum-wall check.
+- **Templates that fail the production check** (default cast-gold limits): Halo (0.55 mm shared prongs; 0.1 mm webs where both neighbouring seats cut a prong between stones 0.12 mm apart), Pear pendant and Pendant on chain (bezel rim), Stud (post not attached to the basket; 0.7 mm basket base; prongs meeting at the base), Cluster (0.6 mm prongs), Tennis (0.75 mm prongs; two separate pieces). Solitaire and Eternity pass with edges to review. Micro-pavé rules (prong vs bead minimum below ~2 mm stones, pre-cut seats in prongs) need a jeweller's decision.
+- Narrow gaps between metal surfaces (investment that can break off in casting) are not checked.
 - About 175 "qt.accessibility.table … out of bounds" log lines per full audit (was 430). Qt's macOS accessibility cache lags row inserts in tree views. Invisible to users; revisit with the next Qt update.
 - Scoop takes ~5–6 s on a full band; arrays of hundreds of band copies take 12–60 s (background thread, the UI stays live).
 - Native file dialogs can't be driven by the audit (it uses Qt's own dialogs); the native path is verified by hand only.

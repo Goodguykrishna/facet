@@ -8,6 +8,7 @@
 
 #include "Ribbon.h"
 #include "Viewport.h"
+#include "core/analysis.h"
 #include "core/graph.h"
 
 class Document;
@@ -25,6 +26,7 @@ class QToolButton;
 class QGridLayout;
 class QLineEdit;
 class QPushButton;
+class ProductionPanel;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -43,6 +45,7 @@ class MainWindow : public QMainWindow {
   void escape();          // Esc: stop the tool, or cancel the open Dynamic Command, or clear the selection
   void editSelected();    // F5 / Edit: reopen the selected object's Dynamic Command
   void maximizeView(int index);  // -1 = four views
+  ProductionPanel* productionPanel() const { return production_; }
 
  protected:
   friend int runAudit(MainWindow& w, const QString& dir);  // main.cpp: presses every command
@@ -74,6 +77,10 @@ class MainWindow : public QMainWindow {
   void saveImage();
   void techReport();
   void clashCheck();
+  /** Analyze ▸ Production Check: run it on the current design and show the panel and the markers. */
+  void productionCheck();
+  /** The check on the design as it is now, off the UI thread. Empty = cancelled while waiting for a rebuild. */
+  std::optional<facet::ProductionReport> runProductionCheck(const QString& purpose);
   void exportGemCsv();
   /** Exports, reports and checks use the design as shown: wait for a rebuild in progress. False = cancelled. */
   bool waitForCurrentResult(const QString& purpose);
@@ -103,6 +110,9 @@ class MainWindow : public QMainWindow {
   GemLibrary* library_;
   LayersPanel* layers_;
   QDockWidget* libDock_;
+  ProductionPanel* production_ = nullptr;
+  QDockWidget* prodDock_ = nullptr;
+  std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on
   QTreeWidget* history_;
   QScrollArea* props_;
   QTextBrowser* info_;

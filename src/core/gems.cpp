@@ -333,10 +333,10 @@ const GemTemplate& gemTemplate(const GemSpec& s) {
   return cache.emplace(s.key(), std::move(t)).first->second;
 }
 
-const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, double clear) {
+const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, double clear, double holeRatio) {
   static std::map<std::string, Mesh> cache;
-  char k[64];
-  std::snprintf(k, sizeof k, "|%d|%.3f|%.3f|%.3f", int(style), up, hole, clear);
+  char k[80];
+  std::snprintf(k, sizeof k, "|%d|%.3f|%.3f|%.3f|%.3f", int(style), up, hole, clear, holeRatio);
   const std::string key = s.key() + k;
   {
     std::lock_guard<std::mutex> lock(cacheMu);
@@ -361,7 +361,7 @@ const Mesh& gemCutter(const GemSpec& s, CutStyle style, double up, double hole, 
   if (t.pav > 0) { auto cone = ring(0.32, -gz - t.pav * 0.92); pts.insert(pts.end(), cone.begin(), cone.end()); }
   Manifold body = hull(pts);
   if (hole > 0 && t.pav > 0) {
-    auto a = ring(0.42, -gz - t.pav * 0.5), b = ring(0.42, -gz - t.pav - hole);
+    auto a = ring(holeRatio, -gz - t.pav * 0.5), b = ring(holeRatio, -gz - t.pav - hole);
     a.insert(a.end(), b.begin(), b.end());
     body = body + hull(a);
   }

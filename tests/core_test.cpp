@@ -485,6 +485,23 @@ int main(int argc, char** argv) {
     CHECK(checkNamed(br, "Separate pieces")->level == Check::Warn, "two unconnected pieces are flagged");
     CHECK(br.fails() >= 3, "the failures are counted");
 
+    // a thin wall is two nearly parallel surfaces; where surfaces meet at an angle, metal is thin only along the edge
+    Result ridge = metalOf({mk("tri", "polygon", {{"sides", 3.0}, {"d", 8.0}}), mk("x", "extrude", {{"curve", S("tri")}, {"height", 6.0}})});
+    ProductionReport rr = productionCheck(ridge, {}, rules);
+    CHECK(checkNamed(rr, "Wall thickness")->level == Check::Pass && checkNamed(rr, "Thin edges and tips")->level == Check::Warn,
+          "a 60° prism's corners are edges to review, not thin walls");
+    Result fin = metalOf({mk("base", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 3.0}}), mk("fin", "box", {{"sx", 8.0}, {"sy", 0.4}, {"sz", 1.2}, {"z", 2.0}})});
+    const ProductionReport fr = productionCheck(fin, {}, rules);
+    CHECK(checkNamed(fr, "Wall thickness")->level == Check::Fail, "a 0.4 mm fin 1.1 mm tall on a thick base is a thin wall");
+    // seat holes in bars of every width leave a full wall beside them or cut cleanly through: never a sliver
+    for (double w : {6.0, 3.4, 2.4, 1.9}) {
+      Result sb = metalOf({mk("bar", "box", {{"sx", 20.0}, {"sy", w}, {"sz", 3.0}}), mk("g", "gem", {{"L", 6.0}, {"W", 6.0}, {"z", 1.8}})});
+      const ProductionReport sr = productionCheck(sb, {}, rules);
+      const Check* wc = checkNamed(sr, "Wall thickness");
+      std::printf("seat in a %.1f mm bar: %s\n", w, wc->detail.c_str());
+      CHECK(wc->level == Check::Pass, ("a 6 mm stone seated in a " + std::to_string(w).substr(0, 3) + " mm bar leaves no thin wall").c_str());
+    }
+
     // speed on the heaviest template
     for (auto& t : templates()) {
       if (t.key != "halo" && t.key != "tennis") continue;

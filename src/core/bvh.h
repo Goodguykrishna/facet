@@ -23,8 +23,8 @@ class Bvh {
     nodes_.reserve(n / 2 + 1);
     if (n) build(0, uint32_t(n));
   }
-  /** Distance to the nearest triangle along o + t·d with t > tmin; infinity if none. */
-  double ray(V3 o, V3 d, double tmin) const {
+  /** Distance to the nearest triangle along o + t·d with t > tmin; infinity if none. hitTri: that triangle. */
+  double ray(V3 o, V3 d, double tmin, uint32_t* hitTri = nullptr) const {
     double best = std::numeric_limits<double>::infinity();
     if (nodes_.empty()) return best;
     const double dir[3] = {d.x, d.y, d.z}, inv[3] = {1 / d.x, 1 / d.y, 1 / d.z}, org[3] = {o.x, o.y, o.z};
@@ -47,7 +47,7 @@ class Bvh {
       if (nd.count) {
         for (uint32_t i = nd.start; i < nd.start + nd.count; i++) {
           const double t = rayTri(o, d, order_[i]);
-          if (t > tmin && t < best) best = t;
+          if (t > tmin && t < best) { best = t; if (hitTri) *hitTri = order_[i]; }
         }
       } else if (sp + 2 <= 128) {
         stack[sp++] = nd.right;

@@ -17,6 +17,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QAbstractButton>
 #include <QMenu>
@@ -36,6 +38,7 @@
 #include "Document.h"
 #include "GemLibrary.h"
 #include "MainWindow.h"
+#include "ProductionPanel.h"
 #include "Ribbon.h"
 #include "ScrubField.h"
 #include "Viewport.h"
@@ -205,6 +208,7 @@ static void dragFrom(QWidget* v, QPointF a, QPointF b) {
 }
 static int selftest(MainWindow& w, const QString& shotDir) {
   using namespace facet;
+  QDir().mkpath(shotDir);
   int fails = 0;
   auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "  ✓" : "  ✗", what); fails += !ok; };
   Document* d = w.document();
@@ -418,6 +422,56 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     check(!v->gridOn(), "F7 toggles the grid");
     press(Qt::Key_F7);
   }
+  {  // production check in a second window (this design stays as it is for the screenshot)
+    MainWindow* pw = MainWindow::newWindow();
+    Document* pd = pw->document();
+    pd->newFromTemplate("solitaire");
+    waitIdle(*pw);
+    pw->runCommand("prodcheck");
+    ProductionPanel* pp = pw->productionPanel();
+    check(pp->hasCurrentReport() && pp->rowCount() >= 8, "Production Check lists its checks");
+    size_t places = 0;
+    for (auto& c : pp->report()->checks) if (c.level != Check::Pass) places += c.where.size();
+    check(!pp->report()->notChecked.empty(), "and what Facet cannot check");
+    std::printf("    production: %d failed, %d to review, %zu places marked\n", pp->report()->fails(), pp->report()->warnings(), places);
+    check(pw->viewport()->markerCount() == int(places), "every finding with a place is marked in the views");
+    pw->maximizeView(1);
+    waitIdle(*pw);
+    pw->grab().save(shotDir + "/production.png");
+    pw->maximizeView(-1);
+    ProductionRules r = pp->rules();
+    r.minWall += 0.1;
+    pp->setRules(r);
+    check(!pp->hasCurrentReport() && pw->viewport()->markerCount() == 0, "changing a limit puts the check out of date and clears the marks");
+    pw->runCommand("prodcheck");
+    check(pp->hasCurrentReport(), "checking again");
+    // the thickness tool measures the printed metal and warns against the panel's minimum wall
+    Viewport* pv = pw->viewport();
+    pv->viewFrom({0, -1, 0});
+    waitIdle(*pw);
+    const Mesh& m = pd->result().metalUnion;
+    double zmin = 1e9, front = 1e9;  // the bottom of the shank, and its face towards the camera there
+    for (size_t i = 2; i < m.pos.size(); i += 3) zmin = std::min(zmin, double(m.pos[i]));
+    for (size_t i = 2; i < m.pos.size(); i += 3) if (m.pos[i] < zmin + 0.6) front = std::min(front, double(m.pos[i - 1]));
+    QString read;
+    QObject::connect(pv, &Viewport::measured, pw, [&](const QString& t) { read = t; });
+    r.minWall = 4.9;
+    pp->setRules(r);
+    pv->setTool(Viewport::Tool::Thickness);
+    click(pv, pv->screenOf({0, front, zmin + 0.3}));
+    static const QRegularExpression num("<b>([0-9.]+) mm</b>");
+    const double t = num.match(read).captured(1).toDouble();
+    std::printf("    thickness tool: %s\n", qPrintable(QString(read).remove(QRegularExpression("<[^>]*>"))));
+    check(t > 0.3 && t < 8 && read.contains("4.90 mm minimum wall"), "Thickness reads the band and warns against the set minimum wall");
+    pv->setTool(Viewport::Tool::Select);
+    pd->setParam(QString::fromStdString(pd->nodes().front().id), "size", 8.0);
+    waitIdle(*pw);
+    check(!pp->hasCurrentReport(), "editing the design puts the check out of date");
+    pp->setRules(productionPresets().front());
+    pw->hide();
+    pw->deleteLater();
+    QApplication::processEvents();
+  }
   d->select(QString::fromStdString(ring.id));
   w.editSelected();
   v->viewFrom({0.3f, -1, 0.35f});
@@ -444,6 +498,8 @@ int runAudit(MainWindow& w, const QString& dir) {
   for (auto* dk : w.findChildren<QDockWidget*>()) g << "dock " + dk->objectName() + ":" + (dk->isVisible() ? "1" : "0");
   g << QString("windows:%1").arg(MainWindow::windows().size());
   g << QString("dwt:%1").arg(w.dwt_);
+  if (auto* pp = w.productionPanel())
+    g << QString("production:%1 rows %2").arg(pp->hasCurrentReport() ? pp->report()->fails() * 1000 + pp->report()->warnings() : -1).arg(pp->rowCount());
   QString lib;
   for (auto& [k, v] : w.library_->params()) lib += QString::fromStdString(k) + "=" + std::visit([](auto&& x) { if constexpr (std::is_same_v<std::decay_t<decltype(x)>, std::string>) return QString::fromStdString(x); else return QString::number(double(x)); }, v) + ";";
   g << "library:" + lib;
@@ -747,6 +803,20 @@ class FileOpenFilter : public QObject {
   }
 };
 
+// Automated runs fail on a signal connection Qt refused: it fails silently at run time (an autosave timer
+// connected that way never fired).
+static int gRefusedConnections = 0;
+static QtMessageHandler gPrevHandler = nullptr;
+static void countRefused(QtMsgType t, const QMessageLogContext& c, const QString& m) {
+  if (m.contains("QObject::connect") || (c.category && QByteArray(c.category) == "qt.core.qobject.connect")) gRefusedConnections++;
+  if (gPrevHandler) gPrevHandler(t, c, m);
+  else std::fprintf(stderr, "%s\n", qPrintable(m));
+}
+static int withRefused(int failures) {
+  if (gRefusedConnections) std::printf("✗ %d signal connection(s) refused by Qt (see the warnings above)\n", gRefusedConnections);
+  return failures + gRefusedConnections;
+}
+
 int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("FACET_TRACE_WARNING"))  // debug: stack of whoever triggers a matching Qt warning
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
@@ -814,6 +884,13 @@ int main(int argc, char** argv) {
   cli.addOption(smokeOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
+  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt);
+  QTemporaryDir settingsDir;
+  if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    gPrevHandler = qInstallMessageHandler(countRefused);
+  }
 
   MainWindow w;
   app.installEventFilter(new FileOpenFilter(&app));
@@ -823,7 +900,6 @@ int main(int argc, char** argv) {
   if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
   // Facet stopped unexpectedly last time: offer what it autosaved (not in the automated modes)
-  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt);
   if (const QStringList orphans = Document::orphanedRecoveries(Document::defaultRecoveryDir()); !orphans.isEmpty() && !automated) {
     QMessageBox box(QMessageBox::Warning, "Facet",
                     orphans.size() == 1 ? "Facet closed unexpectedly. Recover the design that had unsaved changes?"
@@ -844,15 +920,15 @@ int main(int argc, char** argv) {
       for (const QString& f : orphans) QFile::remove(f);
     }
   }
-  if (cli.isSet(selftestOpt)) return selftest(w, cli.value(selftestOpt));
+  if (cli.isSet(selftestOpt)) return withRefused(selftest(w, cli.value(selftestOpt)));
   if (cli.isSet(smokeOpt)) {
     waitIdle(w);
-    return smoke(w, cli.value(smokeOpt), cli.positionalArguments());
+    return withRefused(smoke(w, cli.value(smokeOpt), cli.positionalArguments()));
   }
   if (cli.isSet(auditOpt)) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     waitIdle(w);
-    return runAudit(w, cli.value(auditOpt)) ? 1 : 0;
+    return withRefused(runAudit(w, cli.value(auditOpt)) ? 1 : 0);
   }
 
   if (cli.isSet(shot)) {
@@ -863,6 +939,13 @@ int main(int argc, char** argv) {
       if ((!w.viewport()->ready() || !w.document()->resultMatchesNodes()) && ++ticks < 400) return;
       timer->stop();
       w.viewport()->frameAll();
+      // close-ups for reviews: FACET_SHOT_FOCUS="x,y,z,distance", FACET_SHOT_DIR="dx,dy,dz" (view direction), one big view
+      if (const QStringList f = qEnvironmentVariable("FACET_SHOT_FOCUS").split(','); f.size() == 4) {
+        w.maximizeView(1);
+        if (const QStringList d = qEnvironmentVariable("FACET_SHOT_DIR").split(','); d.size() == 3)
+          w.viewport()->viewFrom({d[0].toFloat(), d[1].toFloat(), d[2].toFloat()});
+        w.viewport()->focusOn({f[0].toDouble(), f[1].toDouble(), f[2].toDouble()}, f[3].toFloat());
+      }
       QTimer::singleShot(900, &w, [&w, out] {
         w.grab().save(out);
         const auto& s = w.document()->result().stats;
