@@ -128,24 +128,30 @@ if(APPLE)
 elseif(WIN32)
   set(CPACK_GENERATOR NSIS)
   set(CPACK_PACKAGE_FILE_NAME Facet-${PROJECT_VERSION}-Windows-x64)
-  set(CPACK_NSIS_DISPLAY_NAME Facet)
   set(CPACK_NSIS_PACKAGE_NAME Facet)
   set(CPACK_NSIS_MUI_ICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
   set(CPACK_NSIS_MUI_UNIICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
   set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\Facet.exe")
   set(CPACK_CREATE_DESKTOP_LINKS Facet)                # desktop shortcut as well as the Start menu entry
+  # A unique registry key: the default ("Facet", from the install directory) collided on a tester's PC with another
+  # product registered as "Facet", and the installer offered to uninstall *that* program.
+  set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "FacetJewelleryCAD")
+  set(CPACK_PACKAGE_INSTALL_DIRECTORY "Facet Jewellery CAD")
+  set(CPACK_NSIS_DISPLAY_NAME "Facet Jewellery CAD")
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)  # installing a new version replaces the old one
   # .facet opens in Facet; removed again on uninstall. (Backslashes and quotes are escaped twice: CMake, then CPack.)
   set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
-    WriteRegStr HKCR '.facet' '' 'Facet.Design'
-    WriteRegStr HKCR 'Facet.Design' '' 'Facet design'
-    WriteRegStr HKCR 'Facet.Design\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\Facet.exe,0'
-    WriteRegStr HKCR 'Facet.Design\\\\shell\\\\open\\\\command' '' '\\\"$INSTDIR\\\\bin\\\\Facet.exe\\\" \\\"%1\\\"'
+    WriteRegStr HKCR '.facet' '' 'FacetJewelleryCAD.Design'
+    WriteRegStr HKCR 'FacetJewelleryCAD.Design' '' 'Facet design'
+    WriteRegStr HKCR 'FacetJewelleryCAD.Design\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\Facet.exe,0'
+    WriteRegStr HKCR 'FacetJewelleryCAD.Design\\\\shell\\\\open\\\\command' '' '\\\"$INSTDIR\\\\bin\\\\Facet.exe\\\" \\\"%1\\\"'
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ")
   set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
+    ReadRegStr $0 HKCR '.facet' ''
+    StrCmp $0 'FacetJewelleryCAD.Design' 0 +2
     DeleteRegKey HKCR '.facet'
-    DeleteRegKey HKCR 'Facet.Design'
+    DeleteRegKey HKCR 'FacetJewelleryCAD.Design'
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ")
 endif()
