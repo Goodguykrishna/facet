@@ -747,6 +747,16 @@ void Viewport::frameAll() {
   dist_ = r / std::sin(qDegreesToRadians(15.f)) * 1.1f;
   update();
 }
+QString Viewport::graphics(bool* software) const {
+  if (!rhi_) { if (software) *software = false; return "not started"; }
+  const QRhiDriverInfo info = rhi_->driverInfo();
+  const QString device = QString::fromUtf8(info.deviceName), d = device.toLower();
+  if (software)
+    *software = info.deviceType == QRhiDriverInfo::CpuDevice || d.contains("llvmpipe") || d.contains("swiftshader") || d.contains("basic render") ||
+                d.contains("warp") || d.contains("paravirtual") || d.contains("software");
+  return QString::fromLatin1(rhi_->backendName()) + " · " + device;
+}
+
 void Viewport::viewFrom(QVector3D d) {
   d.normalize();
   parallel_ = false;

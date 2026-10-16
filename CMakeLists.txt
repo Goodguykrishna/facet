@@ -77,10 +77,12 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/LayersPanel.cpp
   src/app/ProductionPanel.cpp
   src/app/Areas.cpp
+  src/app/Perf.cpp
   src/app/Ribbon.cpp
   ${APP_ICON})
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon
+  target_link_libraries(Facet PRIVATE psapi)      # memory figures for --perf
 endif()
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)

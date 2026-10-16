@@ -24,6 +24,8 @@ class Viewport : public QRhiWidget {
   void frameAll();
   void viewFrom(QVector3D dir);
   bool ready() const { return uploadedOnce_; }
+  /** Graphics API and device, e.g. "Metal · Apple M1"; software: a CPU rasteriser or a virtual GPU (CI machines). */
+  QString graphics(bool* software = nullptr) const;
 
   void setTool(Tool t);
   Tool tool() const { return tool_; }

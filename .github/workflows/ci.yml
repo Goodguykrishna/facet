@@ -91,6 +91,12 @@ jobs:
             macOS) echo "exe=./build-ci/Facet.app/Contents/MacOS/Facet" >> "$GITHUB_OUTPUT" ;;
             Windows) echo "exe=./build-ci/Facet.exe" >> "$GITHUB_OUTPUT" ;;
           esac
+      - name: Screen 1920x1080 (Windows runners start at 1024x768, too small for the 1440x900 layout check)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-Table Name, CurrentHorizontalResolution, CurrentVerticalResolution
       - name: UI self-test
         run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --selftest "$RUNNER_TEMP/selftest"
       - name: Smoke check (save, reopen, export, PDF, PNG)
@@ -105,6 +111,15 @@ jobs:
         run: |
           python -m pip install --quiet lib3mf==2.5.0
           python tools/check-3mf.py "$RUNNER_TEMP/smoke/smoke.3mf" 2
+      - name: Performance (PERFORMANCE.md targets; CI machines have no GPU)
+        run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --perf "$RUNNER_TEMP/perf"
+      - name: Performance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.name }}
+          path: ${{ runner.temp }}/perf/perf.json
+          if-no-files-found: ignore
       - name: Self-test screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -174,6 +189,12 @@ jobs:
           rm -rf "$app"
           test ! -e "$app"
 
+      - name: Screen 1920x1080 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-Table Name, CurrentHorizontalResolution, CurrentVerticalResolution
       - name: Install, check, run, uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

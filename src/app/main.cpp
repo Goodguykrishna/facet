@@ -43,6 +43,7 @@
 #include "GemLibrary.h"
 #include "Areas.h"
 #include "MainWindow.h"
+#include "Perf.h"
 #include "ProductionPanel.h"
 #include "Ribbon.h"
 #include "ScrubField.h"
@@ -500,6 +501,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     }
     // the "viewport-first" measure: the main view's share of the window, at two common window sizes
     const QSize was = w.size();
+    bool measured1440 = false;
     for (QSize sz : {QSize(1440, 900), QSize(1920, 1080)}) {
       if (w.isMaximized() || w.isFullScreen()) w.showNormal();  // a maximised window ignores resize
       w.resize(sz);
@@ -516,10 +518,13 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       const double share = w.mainViewShare();
       std::printf("    main view %.1f %% of a %dx%d window (Model workspace, ribbon folded): %dx%d px\n", share * 100, w.width(), w.height(), w.viewport()->width(), w.viewport()->height());
       w.grab().save(shotDir + QString("/model-%1x%2.png").arg(sz.width()).arg(sz.height()));
-      if (w.size() != sz) {  // e.g. a CI screen smaller than the window: say so rather than measure the wrong thing
+      if (w.size() != sz) {  // a screen too small for this window (CI machines): say so rather than measure the wrong thing
         const QRect avail = w.screen() ? w.screen()->availableGeometry() : QRect();
-        std::printf("    the window could not be made %dx%d (it is %dx%d; screen %dx%d available)\n", sz.width(), sz.height(), w.width(), w.height(), avail.width(), avail.height());
+        std::printf("    not measured: the window could not be made %dx%d on this screen (it is %dx%d; %dx%d available)\n", sz.width(), sz.height(), w.width(),
+                    w.height(), avail.width(), avail.height());
+        continue;
       }
+      measured1440 = measured1440 || sz == QSize(1440, 900);
       if (share < 0.70) {  // where the rest went
         const QPoint vo = w.viewport()->mapTo(&w, QPoint());
         std::printf("    view at %d,%d; ", vo.x(), vo.y());
@@ -528,8 +533,9 @@ static int selftest(MainWindow& w, const QString& shotDir) {
             std::printf("dock %s %dx%d (min %dx%d); ", qPrintable(dk->objectName()), dk->width(), dk->height(), dk->minimumSizeHint().width(), dk->minimumSizeHint().height());
         std::printf("\n");
       }
-      check(w.size() == sz && share >= 0.70, "the main view takes at least 70 % of the window");
+      check(share >= 0.70, "the main view takes at least 70 % of the window");
     }
+    check(measured1440, "the main view's share was measured in a 1440x900 window");
     w.resize(was);
     waitIdle(w);
     v = w.viewport();  // switching workspaces made and retired views
@@ -1006,9 +1012,11 @@ int main(int argc, char** argv) {
   cli.addOption(tabOpt);
   QCommandLineOption smokeOpt("smoke", "Installed-app check: save, reopen, export, re-import, PDF, PNG into <dir>; exit code = failures.", "dir");
   cli.addOption(smokeOpt);
+  QCommandLineOption perfOpt("perf", "Measure open, save, rebuild, UI stalls, frame times and memory against PERFORMANCE.md; writes <dir>/perf.json.", "dir");
+  cli.addOption(perfOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
-  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt);
+  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt) || cli.isSet(perfOpt);
   QTemporaryDir settingsDir;
   if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the results printed before it
@@ -1046,6 +1054,11 @@ int main(int argc, char** argv) {
     }
   }
   if (cli.isSet(selftestOpt)) return withRefused(selftest(w, cli.value(selftestOpt)));
+  if (cli.isSet(perfOpt)) {
+    w.resize(1440, 900);
+    waitIdle(w);
+    return withRefused(runPerf(w, cli.value(perfOpt)));
+  }
   if (cli.isSet(smokeOpt)) {
     waitIdle(w);
     return withRefused(smoke(w, cli.value(smokeOpt), cli.positionalArguments()));
