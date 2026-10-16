@@ -133,6 +133,7 @@ elseif(WIN32)
   set(CPACK_NSIS_MUI_ICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
   set(CPACK_NSIS_MUI_UNIICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
   set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\Facet.exe")
+  set(CPACK_CREATE_DESKTOP_LINKS Facet)                # desktop shortcut as well as the Start menu entry
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)  # installing a new version replaces the old one
   # .facet opens in Facet; removed again on uninstall. (Backslashes and quotes are escaped twice: CMake, then CPack.)
   set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
