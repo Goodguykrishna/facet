@@ -24,6 +24,8 @@
 #include "Viewport.h"
 
 #if defined(Q_OS_WIN)
+#define NOMINMAX  // windows.h min/max macros would break std::min / std::max below
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
 #elif defined(Q_OS_MACOS)
