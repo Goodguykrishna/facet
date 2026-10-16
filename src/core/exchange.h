@@ -29,4 +29,10 @@ std::string write3mf(const std::vector<ExportObject>& objects, double scale = 1)
     maxTris triangles, whatever its zip headers claim. */
 Mesh read3mf(const std::string& package, std::string& err, size_t maxXmlBytes, size_t maxTris);
 
+/** A Rhino .3dm (openNURBS) in millimetres: one named mesh per entry, on a "Metal" or "Gems" layer. Empty on failure
+    (err says why, also when this build has no openNURBS). */
+std::string write3dm(const std::vector<ExportObject>& objects, double scale, std::string& err);
+/** Every mesh in a .3dm joined into one (surfaces are skipped: Facet reads meshes). Untrusted input, bounded by maxTris. */
+Mesh read3dm(const std::string& data, std::string& err, size_t maxTris);
+
 }  // namespace facet

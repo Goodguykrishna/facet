@@ -71,6 +71,11 @@ jobs:
           cmake --build "$RUNNER_TEMP/manifold-build" --parallel
           cmake --install "$RUNNER_TEMP/manifold-build"
 
+      - name: openNURBS (Rhino .3dm, pinned)
+        if: runner.os != 'Linux'
+        run: |
+          git clone --quiet https://github.com/mcneel/opennurbs.git third_party/opennurbs
+          git -C third_party/opennurbs checkout --quiet eb92af3
       - name: Configure
         run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/deps" -DQT_NO_PRIVATE_MODULE_WARNING=ON ${{ matrix.cmake_extra }}
       - name: Build

@@ -35,9 +35,21 @@ add_library(facet_core STATIC
   src/core/builders_more.cpp
   src/core/handles.cpp
   src/core/analysis.cpp
-  src/core/exchange.cpp)
+  src/core/exchange.cpp
+  src/core/exchange3dm.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold PRIVATE miniz)
+# Rhino .3dm (openNURBS, MIT) when its source is in third_party/opennurbs (CI clones a pinned commit)
+set(FACET_OPENNURBS_DIR ${CMAKE_SOURCE_DIR}/third_party/opennurbs)
+if(EXISTS ${FACET_OPENNURBS_DIR}/opennurbs_public.h)
+  add_subdirectory(${FACET_OPENNURBS_DIR} ${CMAKE_BINARY_DIR}/opennurbs EXCLUDE_FROM_ALL)
+  target_include_directories(facet_core PRIVATE ${FACET_OPENNURBS_DIR})
+  target_compile_definitions(facet_core PRIVATE FACET_HAVE_OPENNURBS)
+  target_link_libraries(facet_core PRIVATE opennurbsStatic)
+  message(STATUS "Facet: .3dm support from ${FACET_OPENNURBS_DIR}")
+else()
+  message(STATUS "Facet: no third_party/opennurbs, .3dm export disabled")
+endif()
 
 add_executable(core_test tests/core_test.cpp)
 target_link_libraries(core_test PRIVATE facet_core miniz)

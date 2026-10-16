@@ -11,6 +11,7 @@
 #include <mutex>
 #include <vector>
 
+#include "core/exchange.h"
 #include "core/graph.h"
 
 /** Rhino/Matrix-style layer: organise, colour-code, hide, lock. */
@@ -79,6 +80,10 @@ class Document : public QObject {
   /** The same as a 3MF package (millimetres, written in full or not at all): the metal as one object named for its
       metal, and with stones, one object per stone material, each with its display colour. */
   bool export3mf(const QString& file, bool withGems, QString* err, double scale = 1) const;
+  /** Rhino / MatrixGold .3dm: metal and stones as named meshes on Metal / Gems layers, millimetres. */
+  bool export3dm(const QString& file, bool withGems, QString* err, double scale = 1) const;
+  static std::string meshData3dm(const QByteArray& data, QString* err);
+  std::vector<facet::ExportObject> exportObjects(bool withGems) const;
 
   // ---- crash recovery ----
   /** Autosave unsaved changes to <dir>/<id>.facet-recovery every intervalMs. The file is removed when the design is

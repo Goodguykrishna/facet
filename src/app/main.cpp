@@ -104,7 +104,8 @@ QWidget#viewHead { background: #222226; }
 QToolButton#viewTitle { color: #c4c4ca; font-size: 11px; font-weight: 600; padding: 3px 8px; min-width: 0; }
 QToolButton#viewTitle::menu-indicator { image: none; width: 0; }
 QToolButton#viewTitle:hover { color: #fff; background: #34343a; }
-QWidget#promptBar { background: #2d2a20; border-bottom: 1px solid #141416; }
+QWidget#promptBar { background: #222226; border-bottom: 1px solid #18181b; }
+QWidget#promptBar[active="true"] { background: #2d2a20; }
 QLabel#prompt { color: #f0d690; padding: 3px 8px; font-size: 13px; }
 QPushButton#promptBtn { background: #3d3826; color: #f0d690; border: 1px solid #5b5236; border-radius: 11px; padding: 3px 12px; }
 QPushButton#promptBtn:hover { background: #4d4630; }
@@ -113,10 +114,11 @@ QPushButton#promptBtn:hover { background: #4d4630; }
 QWidget#dcBar { background: #2a2a2f; border-radius: 5px; }
 QWidget#dcBarOn { background: #3a3320; border: 1px solid #8a7330; border-radius: 5px; }
 QLabel#dcLive { color: #f0d690; font-weight: 700; font-size: 11px; letter-spacing: 0.5px; }
-QPushButton#dcAccept { background: #3d7a3a; color: #fff; font-weight: 700; border: 0; padding: 4px 12px; }
+QPushButton#dcAccept { background: #3d7a3a; color: #fff; font-weight: 700; border: 0; padding: 3px 10px; min-width: 24px; }
 QPushButton#dcAccept:hover { background: #4a9046; }
-QPushButton#dcCancel { background: #5a3030; color: #fff; border: 0; padding: 4px 10px; }
-QPushButton#dcEdit { background: #4772b3; color: #fff; font-weight: 700; border: 0; padding: 4px 14px; }
+QPushButton#dcCancel { background: #4a2c2c; color: #fff; border: 0; padding: 3px 9px; min-width: 22px; }
+QPushButton#dcEdit { background: #3a3a40; color: #e8e8ea; font-weight: 600; border: 0; padding: 3px 14px; }
+QPushButton#dcEdit:hover { background: #4772b3; color: #fff; }
 QPushButton#dcBtn { padding: 4px 10px; }
 QLineEdit#cmdLine { background: #1b1b1e; border: 1px solid #3a3a40; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 12px; padding: 3px 8px; }
 QLineEdit#cmdLine:focus { border-color: #d4b35a; }
@@ -143,7 +145,17 @@ QComboBox { background: #2f2f34; color: #e2e2e5; border: 1px solid #1b1b1e; bord
 QComboBox:hover { border-color: #4a4a52; }
 QComboBox QAbstractItemView { background: #232327; selection-background-color: #4772b3; border: 1px solid #111; }
 QCheckBox::indicator { width: 15px; height: 15px; }
-QLabel#propTitle { font-size: 15px; font-weight: 600; color: #fff; padding-top: 2px; }
+QLabel#propTitle { font-size: 13px; font-weight: 600; color: #f0f0f2; }
+QWidget#propHead { background: #2a2a2f; border-radius: 6px; }
+QWidget#propHeadOn { background: #2f2b20; border: 1px solid #6e5d2b; border-radius: 6px; }
+QToolButton#propHelp { color: #8f8f97; border: 1px solid #45454c; border-radius: 9px; min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; padding: 0; font-size: 10px; font-weight: 700; }
+QToolButton#propHelp:hover { color: #fff; border-color: #8f8f97; }
+QToolButton#dcBtn { padding: 3px 8px; min-width: 0; }
+QPushButton#foldHead { background: transparent; color: #b4b4ba; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-align: left; padding: 5px 4px; border: 0; border-bottom: 1px solid #333338; border-radius: 0; min-width: 0; }
+QPushButton#foldHead:hover { color: #fff; }
+QPushButton#foldHead:checked { background: transparent; color: #d8d8dc; }
+QWidget#propsPage QLabel { color: #a9a9b0; }
+QWidget#propsPage QLabel#propTitle { color: #f0f0f2; }
 QLabel#hint { color: #8f8f97; }
 QListWidget#gemLib { background: #1f1f23; border-radius: 6px; }
 QListWidget#gemLib::item { color: #cfcfd3; border-radius: 6px; padding: 2px; }
@@ -173,7 +185,7 @@ QStatusBar QLabel { padding: 0 6px; }
 QLabel#coords { color: #b9b9bf; font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 0 10px; }
 QLabel#units { color: #85858d; }
 QLabel#stats { color: #c9c9ce; padding-right: 10px; }
-QToolButton#statusToggle { color: #85858d; font-size: 11px; font-weight: 600; padding: 1px 9px; border-radius: 4px; min-width: 0; }
+QToolButton#statusToggle { padding: 2px 5px; border-radius: 4px; min-width: 0; }
 QComboBox#statusCombo { padding-top: 1px; padding-bottom: 1px; font-size: 11px; }
 QToolButton#statusToggle:checked { color: #fff; background: #34405a; }
 QToolButton#statusToggle:hover { background: #3c3c43; }
@@ -384,6 +396,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
   if (w.isActiveWindow()) {
     auto press = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier, const QString& txt = {}) {
       QWindow* win = w.windowHandle();
+      if (qEnvironmentVariableIsSet("FACET_KEYDEBUG")) { QWidget* f = QApplication::focusWidget(); std::printf("    key %x focus=%s/%s parentWin=%s activeWin=%d\n", k, f ? f->metaObject()->className() : "none", f ? qPrintable(f->objectName()) : "", f && f->window() ? f->window()->metaObject()->className() : "-", int(w.isActiveWindow())); }
       if (!QWindowSystemInterface::handleShortcutEvent(win, 0, k, m, 0, 0, 0, txt))
         QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(win, QEvent::KeyPress, k, m, txt);
       QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(win, QEvent::KeyRelease, k, m, txt);
@@ -896,6 +909,20 @@ static int smoke(MainWindow& w, const QString& dir, const QStringList& files) {
   check(d->export3mf(tmf, true, &err), "export 3MF with stones");
   QFile in3(tmf);
   check(in3.open(QIODevice::ReadOnly) && !Document::meshData3mf(in3.readAll(), &err).empty(), "the exported 3MF imports again");
+  {  // Rhino / MatrixGold: write with openNURBS, read back with openNURBS, and every triangle must survive
+    const QString rh = dir + "/smoke.3dm";
+    const bool wrote = d->export3dm(rh, true, &err);
+    if (!wrote && err.contains("no .3dm support")) { std::printf("  - .3dm checks SKIPPED: this build has no openNURBS\n"); goto after3dm; }
+    check(wrote, "export Rhino .3dm with stones" + (wrote ? QString() : " (" + err + ")"));
+    QFile in4(rh);
+    const std::string back = in4.open(QIODevice::ReadOnly) ? Document::meshData3dm(in4.readAll(), &err) : std::string();
+    size_t want = d->result().metalUnion.tri.size() / 3;
+    for (auto& p : d->result().parts) if (p.role == facet::Part::Gem) want += p.frames.size() * p.mesh.tri.size() / 3;
+    const size_t got = back.empty() ? 0 : size_t(std::count(back.begin() + back.find('|') + 1, back.end(), ' ')) / 3;
+    std::printf("    .3dm: %zu of %zu triangles read back\n", got, want);
+    check(got == want && want > 0, "the .3dm reads back with every triangle (openNURBS)");
+  }
+after3dm:
   {
     QPdfWriter pdf(dir + "/smoke.pdf");
     QPainter p(&pdf);

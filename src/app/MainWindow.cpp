@@ -47,6 +47,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <array>
@@ -153,7 +154,8 @@ void MainWindow::wireViewport(Viewport* v) {
   connect(v, &Viewport::cancelTool, this, &MainWindow::escape);
   connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
   connect(v, &Viewport::modalInfo, this, [this](const QString& t) { setPrompt(t); });
-  connect(v, &Viewport::cursorMoved, this, [this](const V3& p, const QString& plane, const QString& snap) {
+  connect(v, &Viewport::cursorMoved, this, [this, v](const V3& p, const QString& plane, const QString& snap) {
+    coords_->setVisible(v->tool() != Viewport::Tool::Select && v->tool() != Viewport::Tool::Pick);  // coordinates only while drawing
     coords_->setText(QString("x %1   y %2   z %3   ·   %4%5").arg(p.x, 0, 'f', 3).arg(p.y, 0, 'f', 3).arg(p.z, 0, 'f', 3).arg(plane[0].toUpper() + plane.mid(1))
                          .arg(snap.isEmpty() ? QString() : QString("   ·   <span style='color:#ffd84a'>%1</span>").arg(snap)));
   });
@@ -252,6 +254,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   auto* layerDock = dock("Layers", "layers", layers_);
   props_ = new QScrollArea;
   props_->setWidgetResizable(true);
+  props_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // the panel fits its width; never scroll sideways
   auto* propDock = dock("Properties", "properties", props_);
   info_ = new QTextBrowser;
   auto* infoDock = dock("Info", "info", info_);
@@ -422,7 +425,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 1;
+constexpr int kDockStateVersion = 3;  // 2: wider side panel for the cleaner Properties
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -443,7 +446,7 @@ void MainWindow::defaultDocks(const QString& ws) {
   auto D = [this](const char* id) { return docks_.at(id); };
   auto put = [this](QDockWidget* d, Qt::DockWidgetArea area) { addDockWidget(area, d); d->show(); };
   auto tab = [this](QDockWidget* on, QDockWidget* d) { tabifyDockWidget(on, d); d->show(); };
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : 250;  // 250: the main view keeps 70 % of a 1440x900 window with room to spare
+  const int side = ws == "Four Views" || ws == "Production" ? 330 : 260;  // the main view keeps > 70 % of a 1440x900 window (290 gave 68.9 %)
   if (ws == "Production") {
     put(D("production"), Qt::RightDockWidgetArea);
     splitDockWidget(D("production"), D("properties"), Qt::Vertical);
@@ -568,35 +571,47 @@ void MainWindow::buildStatusBar() {
   coords_ = new QLabel("x 0.000   y 0.000   z 0.000");
   coords_->setObjectName("coords");
   coords_->setTextFormat(Qt::RichText);
-  coords_->setMinimumWidth(330);
+  coords_->setToolTip("Cursor position in millimetres");
+  coords_->hide();  // only while drawing (see cursorMoved): the bar stays quiet otherwise
   statusBar()->addWidget(coords_);
-  auto* units = new QLabel("Millimetres");
-  units->setObjectName("units");
-  statusBar()->addWidget(units);
-  layerBox_ = new QComboBox;
-  layerBox_->setObjectName("statusCombo");
-  connect(layerBox_, &QComboBox::activated, this, [this](int) { doc_->setCurrentLayer(layerBox_->currentData().toString()); });
-  statusBar()->addWidget(layerBox_);
-  auto toggle = [this](const QString& text, bool on, const QString& tip) {
+  layerBox_ = new QComboBox(this);  // current layer lives in the Layers panel (★); kept for the layer list sync
+  layerBox_->hide();
+  // Blender's calm status bar: key hints on the left, modelling aids as small icon toggles on the right
+  auto* keys = new QLabel("<b>G</b> move  <b>R</b> rotate  <b>S</b> scale  <b>Tab</b> edit  <b>⇧A</b> add  <b>F3</b> search");
+  keys->setObjectName("keyHints");
+  keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  keys->setToolTip("Also: Z shading · ` views · H hide · 1 3 7 5 views · F6 menu");
+  statusBar()->addWidget(keys, 1);
+  auto* aids = new QWidget;
+  aids->setObjectName("aids");
+  auto* al = new QHBoxLayout(aids);
+  al->setContentsMargins(0, 0, 8, 0);
+  al->setSpacing(2);
+  auto toggle = [al](const QString& text, const char* icon, bool on, const QString& tip) {
     auto* b = new QToolButton;
     b->setText(text);
+    b->setIcon(svgIcon(icon));
+    b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    b->setIconSize(QSize(15, 15));
     b->setCheckable(true);
     b->setChecked(on);
     b->setObjectName("statusToggle");
-    b->setToolTip(tip);
-    b->setMinimumWidth(b->sizeHint().width());
-    statusBar()->addWidget(b);
+    b->setToolTip("<b>" + text + "</b><br>" + tip);
+    al->addWidget(b);
     return b;
   };
-  snapBtn_ = toggle("Grid Snap", true, "Snap drawing and moving to the grid (Alt = ignore)");
-  orthoBtn_ = toggle("Ortho", false, "Draw at 90° steps from the last point");
-  osnapBtn_ = toggle("Osnap", true, "Snap to curve ends, mid points, centres, quadrants, stones");
-  gumballBtn_ = toggle("Gumball", true, "Move / rotate / scale handles on the selection");
+  snapBtn_ = toggle("Grid Snap", "magnet", true, "Snap drawing and moving to the grid (Alt = ignore)");
   auto* snapSize = new QComboBox;
   snapSize->setObjectName("statusCombo");
+  snapSize->setToolTip("Grid snap step");
   snapSize->addItems({"0.05 mm", "0.1 mm", "0.25 mm", "0.5 mm", "1 mm"});
   snapSize->setCurrentIndex(2);
-  statusBar()->addWidget(snapSize);
+  al->addWidget(snapSize);
+  al->addSpacing(6);
+  osnapBtn_ = toggle("Osnap", "crosshair", true, "Snap to curve ends, mid points, centres, quadrants, stones");
+  orthoBtn_ = toggle("Ortho", "border-corners", false, "Draw at 90° steps from the last point");
+  gumballBtn_ = toggle("Gumball", "arrows-move", true, "Move / rotate / scale handles on the selection");
+  statusBar()->addPermanentWidget(aids);
   auto applySnap = [this, snapSize] {
     double v = snapBtn_->isChecked() ? snapSize->currentText().split(' ')[0].toDouble() : 0;
     for (auto* w : views_) w->setSnap(v);
@@ -617,11 +632,6 @@ void MainWindow::buildStatusBar() {
   osnapBtn_->setMenu(osMenu);
   osnapBtn_->setPopupMode(QToolButton::MenuButtonPopup);
   connect(osnapBtn_, &QToolButton::toggled, this, [this, mask](bool on) { for (auto* w : views_) w->setOsnap(on ? *mask : 0); });
-  auto* keys = new QLabel("<b>G</b> move  <b>R</b> rotate  <b>S</b> scale  <b>Tab</b> edit  <b>⇧A</b> add  <b>F3</b> search  <b>Z</b> shading  <b>`</b> views");
-  keys->setObjectName("keyHints");
-  keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // only the room left over: the toggles never shrink to "…"
-  keys->setToolTip(keys->text());
-  statusBar()->addWidget(keys, 1);
   status_ = new QLabel;
   status_->setObjectName("stats");
   status_->setToolTip("Watertight: the printed metal is one closed, valid solid. That alone does not make it ready to cast or print:\nAnalyze ▸ Production Check measures walls, prongs, beads and stones against your process.");
@@ -652,6 +662,15 @@ void MainWindow::buildCommands() {
   add("exportstlgems", "STL with Stones", "export", "File", "Exchange", false, "Metal plus stones in one STL", [this] { exportStl(true); }, true);
   add("export3mf", "3MF for Printing", "export", "File", "Exchange", false, "The metal as a 3MF package (mm, named and coloured for its metal), after the production check", [this] { exportStl(false, true); }, true);
   add("export3mfgems", "3MF with Stones", "export", "File", "Exchange", false, "Metal plus one object per stone material, each named and coloured", [this] { exportStl(true, true); }, true);
+  add("export3dm", "Rhino / MatrixGold (.3dm)", "export", "File", "Exchange", false, "Metal and stones as named meshes on Metal / Gems layers (mm): opens in Rhino and MatrixGold", [this] {
+    if (!waitForCurrentResult("exporting")) return;
+    const QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
+    const QString f = QFileDialog::getSaveFileName(this, "Export for Rhino / MatrixGold", base + ".3dm", "Rhino 3D model (*.3dm)");
+    if (f.isEmpty()) return;
+    QString err;
+    if (!doc_->export3dm(f, true, &err)) QMessageBox::warning(this, "Facet", err);
+    else statusBar()->showMessage("Exported " + f, 5000);
+  }, true);
   add("exportobj", "OBJ for KeyShot / Blender", "export", "File", "Exchange", false, "Named objects per metal and stone so render materials auto-assign", [this] { exportObj(); }, true);
   add("image", "Save Image", "image", "File", "Exchange", false, "Save the active viewport as PNG", [this] { saveImage(); }, true);
   add("techreport", "Tech Report (PDF)", "techReport", "File", "Report", true, "Views, sizes, stones and weights in every alloy for the bench", [this] { techReport(); }, true);
@@ -804,10 +823,13 @@ void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QStr
   QString t = text;
   if (t.isEmpty()) {
     Node* e = doc_->node(doc_->editing());
-    t = e ? QString("<b>%1</b>  ·  adjust it in the panel or the view, then <b>Enter</b> to accept  ·  <b>Esc</b> to cancel").arg(qs(e->name))
-          : QString("Command:  pick a tool, or select an object and press <b>F5</b> to edit it");
+    t = e ? QString("<b>%1</b>  ·  adjust it in the panel or the view, then <b>Enter</b> to accept  ·  <b>Esc</b> to cancel").arg(qs(e->name)) : QString();
   }
-  promptLabel_->setText("▶  " + t);
+  promptLabel_->setText(t.isEmpty() ? QString() : "▶  " + t);
+  // quiet when idle (Blender's header shows nothing), gold only while a command needs you
+  promptBar_->setProperty("active", !t.isEmpty());
+  promptBar_->style()->unpolish(promptBar_);
+  promptBar_->style()->polish(promptBar_);
   for (auto& [label, cmd] : suggestions) {
     auto* b = new QPushButton(label);
     b->setObjectName("promptBtn");
@@ -1093,11 +1115,17 @@ void MainWindow::buildToolbar() {
   tb->setIconSize(QSize(18, 18));
   tb->setMovable(false);
   addToolBar(Qt::LeftToolBarArea, tb);
-  for (const char* id : {"select", "|", "drawnCurve", "polyline", "line", "circle", "arc", "ellipse", "rectangle", "polygon", "offsetCurve", "|", "ringFromCurve", "extrude", "revolve",
-                         "loft", "pipe", "sweep1", "|", "sphere", "box", "cylinder", "torus", "text", "|", "union", "difference", "intersection", "|", "mirror", "polarArray", "bend", "|",
-                         "library", "gemsOnSurface", "|", "measure", "thickness"}) {
+  // Blender's tool shelf: the handful of tools used all day. Everything else: the ribbon, Shift+A, F3.
+  for (const char* id : {"select", "move", "rotate", "scale", "|", "drawnCurve", "circle", "|", "ringFromCurve", "|", "library", "gemsOnSurface", "|", "measure"}) {
     if (std::string(id) == "|") { tb->addSeparator(); continue; }
-    if (std::string(id) == "select") { tb->addAction(commandIcon("select"), "Select (Esc)", this, [this] { cancelCommand(); })->setToolTip("Select (Esc)"); continue; }
+    if (std::string(id) == "select") { tb->addAction(commandIcon("select"), "Select (Esc)", this, [this] { cancelCommand(); })->setToolTip("<b>Select</b>  Esc"); continue; }
+    static const std::map<std::string, std::pair<const char*, char>> modal = {{"move", {"arrows-move", 'G'}}, {"rotate", {"rotate", 'R'}}, {"scale", {"resize", 'S'}}};
+    if (auto m = modal.find(id); m != modal.end()) {
+      const char k = m->second.second;
+      tb->addAction(svgIcon(m->second.first), id, this, [this, k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first"); })
+          ->setToolTip(QString("<b>%1</b>  %2<br>X / Y / Z lock an axis · type a value · Enter").arg(QString(id).replace(0, 1, QString(id)[0].toUpper())).arg(k));
+      continue;
+    }
     for (auto& c : cmds_)
       if (c.id == id) { tb->addAction(c.icon, c.label, this, [this, cid = c.id] { runCommand(cid); })->setToolTip(QString("<b>%1</b><br>%2").arg(c.label, c.tip)); break; }
   }
@@ -1412,14 +1440,15 @@ void MainWindow::exportObj() {
 }
 
 void MainWindow::importMesh() {
-  QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj *.3mf)");
+  QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj *.3mf *.3dm)");
   if (f.isEmpty()) return;
   QFile file(f);
   if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
   if (file.size() > Document::kMaxFileBytes) { QMessageBox::warning(this, "Facet", QString("%1 is too large to import (the limit is %2 MB).").arg(QFileInfo(f).fileName()).arg(Document::kMaxFileBytes >> 20)); return; }
   QString err;
-  const std::string data = f.endsWith(".3mf", Qt::CaseInsensitive) ? Document::meshData3mf(file.readAll(), &err)
-                                                                    : Document::meshData(file.readAll(), f.endsWith(".obj", Qt::CaseInsensitive), &err);
+  const std::string data = f.endsWith(".3mf", Qt::CaseInsensitive)   ? Document::meshData3mf(file.readAll(), &err)
+                           : f.endsWith(".3dm", Qt::CaseInsensitive) ? Document::meshData3dm(file.readAll(), &err)
+                                                                     : Document::meshData(file.readAll(), f.endsWith(".obj", Qt::CaseInsensitive), &err);
   if (data.empty()) { QMessageBox::warning(this, "Facet", QFileInfo(f).fileName() + ": " + err); return; }
   QString id = doc_->addNodeWith("importedMesh", {{"source", QFileInfo(f).fileName().toStdString()}, {"data", data}}, false);
   doc_->renameNode(id, QFileInfo(f).completeBaseName());
@@ -1547,44 +1576,82 @@ void MainWindow::refreshHistory() {
   refreshingHistory_ = false;
 }
 
+// Blender-style foldable panel: a header line with ▾/▸, the body below. Open/closed is remembered per title.
+static QWidget* foldSection(const QString& title, QLayout* body, bool openByDefault) {
+  auto* box = new QWidget;
+  box->setObjectName("fold");
+  auto* v = new QVBoxLayout(box);
+  v->setContentsMargins(0, 0, 0, 0);
+  v->setSpacing(0);
+  auto* head = new QPushButton;  // QPushButton: honours text-align: left (QToolButton centres)
+  head->setObjectName("foldHead");
+  head->setCheckable(true);
+  head->setFlat(true);
+  head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  auto* inner = new QWidget;
+  inner->setObjectName("foldBody");
+  inner->setLayout(body);
+  body->setContentsMargins(8, 6, 4, 10);
+  const QString key = "ui/fold/" + title;
+  const bool open = QSettings().value(key, openByDefault).toBool();
+  auto apply = [head, inner, title](bool on) { head->setText(QString(on ? "▾  " : "▸  ") + title); inner->setVisible(on); };
+  // parent first, then show: a parentless widget made visible becomes its own window and steals focus
+  v->addWidget(head);
+  v->addWidget(inner);
+  head->setChecked(open);
+  apply(open);
+  QObject::connect(head, &QPushButton::toggled, head, [apply, key](bool on) { apply(on); QSettings().setValue(key, on); });
+  return box;
+}
+
 void MainWindow::refreshProperties() {
   auto* page = new QWidget;
-  auto* form = new QFormLayout(page);
-  form->setLabelAlignment(Qt::AlignRight);
-  form->setContentsMargins(10, 10, 10, 10);
-  form->setVerticalSpacing(5);
+  page->setObjectName("propsPage");
+  auto* pv = new QVBoxLayout(page);
+  pv->setContentsMargins(10, 8, 10, 10);
+  pv->setSpacing(8);
+  auto* form = new QFormLayout;
+  form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setHorizontalSpacing(10);
+  form->setVerticalSpacing(6);
   Node* n = doc_->node(doc_->selected());
   const BuilderDef* def = n ? builder(n->type) : nullptr;
   if (!n || !def) {
-    auto* hint = new QLabel("Pick a tool from the ribbon (Rings, Gems, Settings, Curves, Findings, Solids, Transform) or start from a template (top right).\n\n"
-                            "Every tool stays editable in History. Drag a value to scrub it live, click to type, Shift for fine steps, ⌘Z to undo.");
+    auto* hint = new QLabel("Nothing selected.\n\nClick an object, or press Shift+A to add one.");
     hint->setWordWrap(true);
     hint->setObjectName("hint");
-    form->addRow(hint);
+    hint->setAlignment(Qt::AlignCenter);
+    pv->addStretch();
+    pv->addWidget(hint);
+    pv->addStretch(2);
     props_->setWidget(page);
     return;
   }
   const QString id = qs(n->id);
-  auto* title = new QLabel(qs(def->label));
-  title->setObjectName("propTitle");
-  form->addRow(title);
-  auto* prompt = new QLabel(qs(def->prompt));
-  prompt->setObjectName("hint");
-  prompt->setWordWrap(true);
-  form->addRow(prompt);
-  // Dynamic Command bar: values change only while the command is open (Edit / F5), Enter accepts, Esc cancels
   const bool editing = doc_->editing() == id;
-  auto* bar = new QWidget;
-  bar->setObjectName(editing ? "dcBarOn" : "dcBar");
+  auto* bar = new QWidget;  // header: name · ? · Edit (or Style / Accept / Cancel while the command is open)
+  bar->setObjectName(editing ? "propHeadOn" : "propHead");
   auto* bl = new QHBoxLayout(bar);
-  bl->setContentsMargins(6, 4, 6, 4);
-  bl->setSpacing(4);
+  bl->setContentsMargins(8, 6, 6, 6);
+  bl->setSpacing(6);
+  auto* title = new QLabel(qs(n->name));
+  title->setObjectName("propTitle");
+  title->setToolTip(qs(def->label));
+  title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  bl->addWidget(title, 1);
+  auto* help = new QToolButton;
+  help->setObjectName("propHelp");
+  help->setText("?");
+  help->setToolTip("<b>" + qs(def->label) + "</b><br>" + qs(def->prompt).toHtmlEscaped());
+  connect(help, &QToolButton::clicked, help, [help] { QToolTip::showText(help->mapToGlobal(QPoint(0, help->height())), help->toolTip(), help); });
+  bl->addWidget(help);
   if (editing) {
-    auto* live = new QLabel("● EDITING");
-    live->setObjectName("dcLive");
-    bl->addWidget(live, 1);
-    auto* style = new QPushButton("Style ▾");
+    auto* style = new QToolButton;
     style->setObjectName("dcBtn");
+    style->setText("Style");
+    style->setToolTip("Save these settings as a style, or apply a saved one");
+    style->setPopupMode(QToolButton::InstantPopup);
     auto* sm = new QMenu(style);
     connect(sm, &QMenu::aboutToShow, this, [this, sm, id, type = n->type] {
       sm->clear();
@@ -1597,7 +1664,7 @@ void MainWindow::refreshProperties() {
     });
     style->setMenu(sm);
     bl->addWidget(style);
-    auto* ok = new QPushButton("✓  Accept");
+    auto* ok = new QPushButton("✓");
     ok->setObjectName("dcAccept");
     ok->setToolTip("Accept (Enter)");
     connect(ok, &QPushButton::clicked, this, [this] { doc_->acceptEdit(); });
@@ -1608,16 +1675,13 @@ void MainWindow::refreshProperties() {
     connect(no, &QPushButton::clicked, this, [this] { escape(); });
     bl->addWidget(no);
   } else {
-    auto* lbl = new QLabel("Parametric history kept");
-    lbl->setObjectName("hint");
-    lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // gives way in a narrow panel
-    bl->addWidget(lbl, 1);
-    auto* ed = new QPushButton("Edit   F5");
+    auto* ed = new QPushButton("Edit");
     ed->setObjectName("dcEdit");
+    ed->setToolTip("Edit this object's settings (F5 or Tab)");
     connect(ed, &QPushButton::clicked, this, &MainWindow::editSelected);
     bl->addWidget(ed);
   }
-  form->addRow(bar);
+  pv->addWidget(bar);
   auto later = [this] { QTimer::singleShot(0, this, &MainWindow::refreshProperties); };
 
   const bool hasGem = n->p.count("cut") && n->p.count("shape");
@@ -1773,14 +1837,18 @@ void MainWindow::refreshProperties() {
   if (!editing)  // Matrix: parameters are changed inside the open Dynamic Command (Edit / F5), not by accident
     for (int r = 0; r < form->rowCount(); r++)
       if (auto* it = form->itemAt(r, QFormLayout::FieldRole); it && it->widget() && it->widget() != bar) it->widget()->setEnabled(false);
-  // ---- placement: the gumball's values, editable exactly + layer (every object, Rhino-style)
+  pv->addWidget(foldSection("Settings", form, true));
+  // ---- placement: the gumball's values, editable exactly + layer (every object, Rhino-style); folded by default
+  auto* xf = new QFormLayout;
+  xf->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  xf->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  xf->setHorizontalSpacing(10);
+  xf->setVerticalSpacing(6);
   {
     double sc;
     bool ident;
     Frame f = nodeXform(*n, sc, ident);
-    auto* sec = new QLabel("POSITION · ROTATION · SCALE");
-    sec->setObjectName("section");
-    form->addRow(sec);
+
     auto vals = std::make_shared<std::array<double, 7>>(std::array<double, 7>{f.o.x, f.o.y, f.o.z, std::atan2(f.y.z, f.z.z) / DEG,
                                                                               std::asin(std::clamp(-f.x.z, -1.0, 1.0)) / DEG, std::atan2(f.x.y, f.x.x) / DEG, sc});
     const char* labels[7] = {"Move X", "Move Y", "Move Z", "Rotate X", "Rotate Y", "Rotate Z", "Scale"};
@@ -1792,14 +1860,16 @@ void MainWindow::refreshProperties() {
         Frame g = placement({(*vals)[0], (*vals)[1], (*vals)[2]}, (*vals)[3], (*vals)[4], (*vals)[5]);
         doc_->setParams(id, {{"_xf", xformString(g)}, {"_s", (*vals)[6]}}, live);
       });
-      form->addRow(labels[i], fld);
+      xf->addRow(labels[i], fld);
     }
     auto* layer = new QComboBox;
     for (auto& l : doc_->layers()) layer->addItem(l.name, l.id);
     layer->setCurrentIndex(std::max(0, layer->findData(doc_->layerOf(*n))));
     connect(layer, &QComboBox::activated, this, [this, id, layer](int) { doc_->assignLayer(id, layer->currentData().toString()); });
-    form->addRow("Layer", layer);
+    xf->addRow("Layer", layer);
   }
+  pv->addWidget(foldSection("Placement", xf, false));
+  pv->addStretch();
   // fields fit the panel's width instead of the longest choice in a list (no sideways scrolling in a narrow panel)
   for (auto* cb : page->findChildren<QComboBox*>()) {
     cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);

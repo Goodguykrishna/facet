@@ -583,11 +583,9 @@ bool Document::exportStl(const QString& file, bool withGems, QString* errOut, do
   return true;
 }
 
-bool Document::export3mf(const QString& file, bool withGems, QString* errOut, double scale) const {
-  QString ignored;
-  QString* err = errOut ? errOut : &ignored;
-  if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
-  if (!(scale > 0.5 && scale < 2)) { *err = "The export scale is out of range."; return false; }
+static std::string meshText(const std::vector<float>& pos, const std::vector<uint32_t>& tri);
+
+std::vector<ExportObject> Document::exportObjects(bool withGems) const {
   std::vector<ExportObject> objects;
   if (!result_->metalUnion.tri.empty()) {
     std::set<std::string> kinds;
@@ -610,6 +608,40 @@ bool Document::export3mf(const QString& file, bool withGems, QString* errOut, do
       objects.push_back({st.label + " stones", concat(meshes), st.label, st.color});
     }
   }
+  return objects;
+}
+
+bool Document::export3dm(const QString& file, bool withGems, QString* errOut, double scale) const {
+  QString ignored;
+  QString* err = errOut ? errOut : &ignored;
+  if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
+  if (!(scale > 0.5 && scale < 2)) { *err = "The export scale is out of range."; return false; }
+  const std::vector<ExportObject> objects = exportObjects(withGems);
+  if (objects.empty()) { *err = "There is nothing to export."; return false; }
+  std::string why;
+  const std::string data = write3dm(objects, scale, why);
+  if (data.empty()) { *err = "Could not write the .3dm: " + QString::fromStdString(why); return false; }
+  QSaveFile f(file);  // complete file or none
+  if (!f.open(QIODevice::WriteOnly) || f.write(data.data(), qint64(data.size())) != qint64(data.size()) || !f.commit()) {
+    *err = "Could not write " + file + ": " + f.errorString();
+    return false;
+  }
+  return true;
+}
+
+std::string Document::meshData3dm(const QByteArray& data, QString* err) {
+  std::string why;
+  const Mesh m = read3dm(data.toStdString(), why, kMaxImportTris);
+  if (m.tri.empty()) { *err = QString::fromStdString(why.empty() ? "no meshes found." : why + "."); return {}; }
+  return meshText(m.pos, m.tri);
+}
+
+bool Document::export3mf(const QString& file, bool withGems, QString* errOut, double scale) const {
+  QString ignored;
+  QString* err = errOut ? errOut : &ignored;
+  if (!resultMatchesNodes()) { *err = "The design is still rebuilding. Export again once it has finished."; return false; }
+  if (!(scale > 0.5 && scale < 2)) { *err = "The export scale is out of range."; return false; }
+  const std::vector<ExportObject> objects = exportObjects(withGems);
   if (objects.empty()) { *err = "There is nothing to export."; return false; }
   const std::string pkg = write3mf(objects, scale);
   if (pkg.empty()) { *err = "Could not pack the 3MF file (out of memory?)."; return false; }

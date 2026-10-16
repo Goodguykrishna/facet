@@ -5,7 +5,7 @@ test build. Tell us everything that feels wrong, slow or confusing.
 
 ## Install
 1. You need Windows 10 or 11 (64-bit) and a graphics card or chip with DirectX 11. Almost any PC from the last 10 years has one.
-2. Run `Facet-…-Windows-x64.exe`.
+2. Run **`Facet-Setup-FIXED-v2.exe`**. Delete any older `Facet-0.6.0-Windows-x64.exe` first: that one is broken.
 3. Windows will say **"Windows protected your PC"**. The test build isn't digitally signed yet.
    Click **More info → Run anyway**.
 4. Click Next through the installer. Facet appears in the Start menu, and `.facet` files open in it.
@@ -17,6 +17,9 @@ test build. Tell us everything that feels wrong, slow or confusing.
 2. The first time, macOS says it can't check Facet for malware (the test build isn't notarised by Apple yet).
    Click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
    You only do this once.
+3. If macOS still refuses, open **Terminal** and paste:
+   `xattr -dr com.apple.quarantine /Applications/Facet.app`
+   then open Facet again.
 
 ## Five minutes with it
 1. **Start from a template:** File tab → Templates → *Halo engagement ring*.
