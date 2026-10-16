@@ -151,6 +151,11 @@ std::shared_ptr<const Output> Ctx::eval(const Node& n) {
     Frame xf = nodeXform(n, sc, ident);
     if (!ident && o.error.empty()) o = bu::transformOutput(o, xf, sc, false);  // gumball move/rotate/scale
   } catch (const std::exception& e) { o = Output{}; o.error = e.what(); }
+  if (o.error.empty() && (o.solid.tris() > kMaxStepTris || o.gems.size() > kMaxStepGems)) {  // backstop for every builder
+    o = Output{};
+    o.error = "too large: this step makes more than " + std::to_string(kMaxStepTris / 1000000) + " million triangles or " + std::to_string(kMaxStepGems) +
+              " stones";
+  }
   if (o.error.empty() && ((o.kind == Kind::Solid && o.solid.pos.empty()) || (o.kind == Kind::Gems && o.gems.empty()))) {
     static const std::map<std::string, std::string> why = {
         {"boolean", "nothing is left: the solids don't overlap"},

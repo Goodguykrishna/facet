@@ -2,6 +2,7 @@
 // exports match what's shown, and closing during a build is safe. Runs headless (no window).
 #include <QCoreApplication>
 #include <QDir>
+#include <QProcess>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -53,6 +54,16 @@ static QByteArray design(const QJsonArray& nodes) {
 
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
+  if (argc == 3 && QString(argv[1]) == "--crash-after-edit") {  // child for the recovery test: edit, autosave, die
+    Document d;
+    d.enableRecovery(argv[2]);
+    d.newFromTemplate("solitaire");
+    QString err;
+    d.save(QString(argv[2]) + "/ring.facet", &err);
+    d.setParam(QString::fromStdString(d.nodes().front().id), "size", 9.0);
+    d.writeRecovery();
+    std::abort();  // no destructors, no cleanup: as if the app crashed
+  }
   QTemporaryDir tmp;
   const QString dir = tmp.path();
 
@@ -266,6 +277,41 @@ int main(int argc, char** argv) {
     check(!other.result().stats.errors.empty() && QString::fromStdString(other.result().stats.errors[0]).contains("million triangles"), "its mesh is refused with the import limit");
     std::printf("    opened and refused in %lld ms\n", (long long)t.elapsed());
     check(d.nodes().size() == before && d.result().stats.watertight, "the other open design is untouched");
+  }
+
+  // ---- crash recovery ----
+  {
+    const QString rdir = dir + "/recovery";
+    const int code = QProcess::execute(QCoreApplication::applicationFilePath(), {"--crash-after-edit", rdir});
+    check(code != 0, "child process crashed after editing");
+    const QStringList orphans = Document::orphanedRecoveries(rdir);
+    check(orphans.size() == 1, "its autosave is found as an orphan");
+    Document d;
+    d.enableRecovery(rdir);
+    QString err;
+    check(!orphans.isEmpty() && d.openRecovery(orphans.first(), &err), "the orphan opens");
+    check(d.nodes().size() > 1 && d.nodes().front().num("size") == 9.0, "the unsaved edit (size 9) is back");
+    check(d.dirty() && d.path() == rdir + "/ring.facet", "as unsaved changes to the file it came from");
+    check(!QFile::exists(orphans.value(0)) && Document::orphanedRecoveries(rdir).isEmpty(), "the orphan is gone; this design's own autosave is not an orphan");
+    check(QFile::exists(d.recoveryFile()), "and the recovered changes are protected again");
+    check(d.save(d.path(), &err) && !QFile::exists(d.recoveryFile()), "saving removes the recovery file");
+    d.setParam(QString::fromStdString(d.nodes().front().id), "size", 10.0);
+    check(d.writeRecovery() && QFile::exists(d.recoveryFile()), "a new edit is autosaved");
+  }
+  {
+    const QString rdir = dir + "/recovery2";
+    QString file;
+    {
+      Document d;
+      d.enableRecovery(rdir);
+      d.newFromTemplate("stud");
+      check(d.writeRecovery() && !QFile::exists(d.recoveryFile()), "nothing unsaved: no recovery file");
+      d.setParam(QString::fromStdString(d.nodes().front().id), "L", 5.0);
+      d.writeRecovery();
+      file = d.recoveryFile();
+      check(QFile::exists(file), "unsaved edit autosaved");
+    }
+    check(!QFile::exists(file) && Document::orphanedRecoveries(rdir).isEmpty(), "closing normally (discard) removes it");
   }
 
   // ---- closing during a long build ----

@@ -264,6 +264,7 @@ BuilderDef objectsOnCurve() {
     if (!obj || !cur) return fail("pick an object and a curve (" + err + ")");
     const Curve& cv = *cur->curve;
     int k = std::max(1, int(n.num("count")));
+    if (auto why = tooManyCopies(k, *obj); !why.empty()) return fail(why);
     Output o = *obj;
     o.solid = {};
     o.gems.clear();

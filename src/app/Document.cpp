@@ -3,6 +3,9 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QStandardPaths>
+#include <QUuid>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -44,6 +47,8 @@ Document::Document(QObject* parent) : QObject(parent) {
   });
   newDesign();
 }
+
+Document::~Document() { dropRecovery(); }  // closed normally (saved or discarded): nothing to recover
 
 Node* Document::node(const QString& id) {
   for (auto& n : nodes_) if (QString::fromStdString(n.id) == id) return &n;
@@ -452,23 +457,93 @@ bool Document::open(const QString& file, QString* err) {
   return true;
 }
 
+QByteArray Document::serialize(const QJsonObject& extra) const {
+  QJsonObject doc = toJson(nodes_);
+  QJsonArray ls;
+  for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
+  doc["layers"] = ls;
+  for (auto it = extra.begin(); it != extra.end(); ++it) doc[it.key()] = it.value();
+  return QJsonDocument(doc).toJson();
+}
+
 bool Document::save(const QString& file, QString* err) {
   // QSaveFile writes a new, uniquely named file beside the design and swaps it in only once every byte is written:
   // a full disk, a crash or a failed swap leaves the previous save untouched.
   QSaveFile f(file);
   if (!f.open(QIODevice::WriteOnly)) { *err = "Could not save " + file + ": " + f.errorString(); return false; }
-  QJsonObject doc = toJson(nodes_);
-  QJsonArray ls;
-  for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
-  doc["layers"] = ls;
-  const QByteArray data = QJsonDocument(doc).toJson();
+  const QByteArray data = serialize();
   if (f.write(data) != data.size() || !f.commit()) {
     *err = "Could not save " + file + " (" + f.errorString() + ").\nCheck there is free disk space and the folder can be written to. The previous version of the file is unchanged.";
     return false;
   }
   path_ = file;
   dirty_ = false;
+  if (!recoveryFile_.isEmpty()) { QFile::remove(recoveryFile_); recoveryWritten_.clear(); }  // saved: nothing left to recover
   emit structureChanged();
+  return true;
+}
+
+// ---------------------------------------------------------------- crash recovery
+
+QString Document::defaultRecoveryDir() {
+  const QString env = qEnvironmentVariable("FACET_RECOVERY_DIR");  // tests and CI keep theirs apart
+  return !env.isEmpty() ? env : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/recovery";
+}
+
+void Document::enableRecovery(const QString& dir, int intervalMs) {
+  if (!QDir().mkpath(dir)) return;
+  recoveryFile_ = dir + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".facet-recovery";
+  recoveryLock_ = std::make_unique<QLockFile>(recoveryFile_ + ".lock");
+  recoveryLock_->setStaleLockTime(0);  // stale only when the process that holds it is gone, never by age
+  if (!recoveryLock_->tryLock(0)) { recoveryLock_.reset(); recoveryFile_.clear(); return; }
+  recoveryTimer_.setInterval(intervalMs);
+  connect(&recoveryTimer_, &QTimer::timeout, this, [this] { writeRecovery(); }, Qt::UniqueConnection);
+  recoveryTimer_.start();
+}
+
+bool Document::writeRecovery() {
+  if (recoveryFile_.isEmpty()) return false;
+  if (!dirty_) {  // nothing unsaved
+    if (!recoveryWritten_.isEmpty()) { QFile::remove(recoveryFile_); recoveryWritten_.clear(); }
+    return true;
+  }
+  const QByteArray design = serialize();
+  if (design == recoveryWritten_) return true;  // unchanged since the last autosave
+  const QByteArray data = serialize(QJsonObject{{"recovery", QJsonObject{{"path", path_}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}}}});
+  QSaveFile f(recoveryFile_);
+  if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) return false;
+  recoveryWritten_ = design;
+  return true;
+}
+
+void Document::dropRecovery() {
+  recoveryTimer_.stop();
+  if (!recoveryFile_.isEmpty()) QFile::remove(recoveryFile_);
+  recoveryLock_.reset();  // unlocks and removes the lock file
+  recoveryFile_.clear();
+  recoveryWritten_.clear();
+}
+
+QStringList Document::orphanedRecoveries(const QString& dir) {
+  QStringList out;
+  for (const QFileInfo& fi : QDir(dir).entryInfoList({"*.facet-recovery"}, QDir::Files, QDir::Time)) {
+    QLockFile lock(fi.filePath() + ".lock");
+    lock.setStaleLockTime(0);
+    if (lock.tryLock(0)) { lock.unlock(); out << fi.filePath(); }  // its Facet is no longer running
+  }
+  return out;
+}
+
+bool Document::openRecovery(const QString& file, QString* err) {
+  if (!open(file, err)) return false;
+  QFile f(file);
+  f.open(QIODevice::ReadOnly);
+  const QString from = QJsonDocument::fromJson(f.readAll()).object()["recovery"].toObject()["path"].toString();
+  path_ = from.endsWith(".facet") ? from : QString();  // Save goes back to the design it came from
+  dirty_ = true;                                        // the recovered changes are not saved yet
+  emit structureChanged();
+  writeRecovery();  // now protected by this design's own recovery file
+  QFile::remove(file);
   return true;
 }
 

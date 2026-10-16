@@ -7,11 +7,13 @@ using namespace bu;
 namespace {
 Output combine(std::vector<Output> parts) {
   Output o = parts.front();
+  std::vector<Mesh> solids;  // one concatenation: growing the result copy by copy was quadratic
+  for (auto& p : parts) solids.push_back(std::move(p.solid));
   for (size_t i = 1; i < parts.size(); i++) {
-    o.solid = concat({o.solid, parts[i].solid});
     o.gems.insert(o.gems.end(), parts[i].gems.begin(), parts[i].gems.end());
     o.lines.insert(o.lines.end(), parts[i].lines.begin(), parts[i].lines.end());
   }
+  o.solid = concat(solids);
   o.loop = false;
   return o;
 }
@@ -73,6 +75,7 @@ BuilderDef polarArray() {
             {num("count", "Copies", 2, 200, 1), num("angle", "Total angle", 1, 360, 1, "°"), pick("axis", "Axis", {{"z", "Z (Top view)"}, {"y", "Y (Front view)"}, {"x", "X (Right view)"}})},
             {{"count", 6.0}, {"angle", 360.0}, {"axis", std::string("z")}}, [](const Output& in, const Node& n) {
               int k = int(n.num("count"));
+              if (auto why = tooManyCopies(k, in); !why.empty()) return fail(why);
               double span = n.num("angle"), step = span >= 359.999 ? span / k : span / std::max(1, k - 1);
               std::vector<Output> parts;
               for (int i = 0; i < k; i++) {
@@ -87,6 +90,7 @@ BuilderDef linearArray() {
   return op("linearArray", "Linear Array", "Pick an object: evenly spaced copies in a line",
             {num("count", "Copies", 2, 500, 1), num("dx", "Step X", -100, 100, 0.05, "mm"), num("dy", "Step Y", -100, 100, 0.05, "mm"), num("dz", "Step Z", -100, 100, 0.05, "mm")},
             {{"count", 3.0}, {"dx", 5.0}, {"dy", 0.0}, {"dz", 0.0}}, [](const Output& in, const Node& n) {
+              if (auto why = tooManyCopies(size_t(n.num("count")), in); !why.empty()) return fail(why);
               std::vector<Output> parts;
               for (int i = 0; i < int(n.num("count")); i++) parts.push_back(transformOutput(in, Frame{{n.num("dx") * i, n.num("dy") * i, n.num("dz") * i}}, 1, false));
               return combine(parts);

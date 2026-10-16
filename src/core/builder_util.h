@@ -44,6 +44,14 @@ inline ParamDef flag(std::string k, std::string l, std::string tip = "") {
 inline ParamDef text(std::string k, std::string l) { return ParamDef{k, l, PKind::Text}; }
 inline ParamDef when(ParamDef p, std::string cond) { p.showIf = std::move(cond); return p; }
 inline Output fail(std::string e) { Output o; o.error = std::move(e); return o; }
+/** Copies of `in` would exceed what one step may hold: the reason, else empty. Checked before building the copies. */
+inline std::string tooManyCopies(size_t copies, const Output& in) {
+  if (copies * in.solid.tris() > kMaxStepTris)
+    return std::to_string(copies) + " copies would make " + std::to_string(copies * in.solid.tris() / 1000000) + " million triangles (limit " +
+           std::to_string(kMaxStepTris / 1000000) + " million): use fewer copies or a simpler object";
+  if (copies * in.gems.size() > kMaxStepGems) return std::to_string(copies * in.gems.size()) + " stones in one step (limit " + std::to_string(kMaxStepGems) + ")";
+  return {};
+}
 inline ParamDef metalParam() { return pick("metal", "Metal", opts(metals())); }
 
 double outlineRadius(const std::vector<V2>& o, double phi);

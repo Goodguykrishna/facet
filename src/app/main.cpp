@@ -6,6 +6,7 @@
 #define FACET_BACKTRACE 1
 #endif
 #include <QDir>
+#include <QFileInfo>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QIcon>
@@ -341,11 +342,13 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     check(gh != d->result().handles.end() && !gh->second.empty() && gh->second[0].key == "L", "a gem shows its size handle");
     if (gh != d->result().handles.end() && !gh->second.empty()) {
       const double L0 = d->node(gid)->num("L");
-      QPointF a = v->screenOf(gh->second[0].at), b = v->screenOf(gh->second[0].at + gh->second[0].dir * 0.5);
-      dragFrom(v, a, a + (b - a));
+      // drag at least 24 px whatever the screen size (small CI screens make 0.5 mm only a few pixels: a click, not a drag)
+      const QPointF a = v->screenOf(gh->second[0].at), perMm = v->screenOf(gh->second[0].at + gh->second[0].dir) - a;
+      const double mm = std::max(0.5, 24.0 / std::max(1e-6, std::hypot(perMm.x(), perMm.y())));
+      dragFrom(v, a, a + perMm * mm);
       waitIdle(w);
-      std::printf("    gem L: %.2f → %.2f\n", L0, d->node(gid)->num("L"));
-      check(std::fabs(d->node(gid)->num("L") - (L0 + 1.0)) < 0.05, "dragging the gem handle 0.5 mm grows the stone 1 mm");
+      std::printf("    gem L: %.2f → %.2f (handle dragged %.2f mm)\n", L0, d->node(gid)->num("L"), mm);
+      check(std::fabs(d->node(gid)->num("L") - (L0 + 2 * mm)) < 0.05 + 0.02 * mm, "dragging the gem handle grows the stone by twice the drag (both sides)");
     }
     QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QApplication::sendEvent(&w, &esc);
@@ -755,6 +758,28 @@ int main(int argc, char** argv) {
   if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
   if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
+  // Facet stopped unexpectedly last time: offer what it autosaved (not in the automated modes)
+  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot);
+  if (const QStringList orphans = Document::orphanedRecoveries(Document::defaultRecoveryDir()); !orphans.isEmpty() && !automated) {
+    QMessageBox box(QMessageBox::Warning, "Facet",
+                    orphans.size() == 1 ? "Facet closed unexpectedly. Recover the design that had unsaved changes?"
+                                        : QString("Facet closed unexpectedly. Recover the %1 designs that had unsaved changes?").arg(orphans.size()),
+                    QMessageBox::NoButton, &w);
+    auto* recover = box.addButton("Recover", QMessageBox::AcceptRole);
+    box.addButton("Not Now", QMessageBox::RejectRole);  // kept: offered again next launch
+    auto* discard = box.addButton("Delete", QMessageBox::DestructiveRole);
+    box.setDefaultButton(recover);
+    box.exec();
+    if (box.clickedButton() == recover) {
+      for (const QString& f : orphans) {
+        MainWindow* target = w.document()->nodes().empty() && !w.document()->dirty() ? &w : MainWindow::newWindow();
+        QString err;
+        if (!target->document()->openRecovery(f, &err)) QMessageBox::warning(target, "Facet", "Could not recover " + QFileInfo(f).fileName() + ": " + err);
+      }
+    } else if (box.clickedButton() == discard) {
+      for (const QString& f : orphans) QFile::remove(f);
+    }
+  }
   if (cli.isSet(selftestOpt)) return selftest(w, cli.value(selftestOpt));
   if (cli.isSet(auditOpt)) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);

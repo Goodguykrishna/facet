@@ -117,6 +117,8 @@ constexpr int kMaxDepth = 256;              // backstop for recursion through in
 constexpr size_t kMaxMeshTris = 2'000'000;  // imported meshes
 constexpr size_t kMaxPoints = 10'000;       // clicked / typed point lists (curves, stones and prongs on a surface)
 constexpr size_t kMaxTextChars = 500;       // Text builder
+constexpr size_t kMaxStepTris = 4'000'000;  // one step's solid: about 1 GB inside the kernel, far above any piece of jewellery
+constexpr size_t kMaxStepGems = 50'000;     // one step's stones
 /** Make an untrusted node safe to evaluate: values of the wrong type or not finite go back to the
     defaults, numbers stay within ±100 m, and counts (stones, copies, rows, sides…) within the range the
     UI allows. Returns how many values changed. */

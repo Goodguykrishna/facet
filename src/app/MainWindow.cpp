@@ -185,6 +185,7 @@ void MainWindow::maximizeView(int index) {
 
 MainWindow::MainWindow() : doc_(new Document(this)) {
   windows().append(this);
+  doc_->enableRecovery(Document::defaultRecoveryDir());  // unsaved work survives a crash
   setWindowTitle("Facet");
   resize(1760, 1080);
   setDockNestingEnabled(true);

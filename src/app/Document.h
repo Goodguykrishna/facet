@@ -2,6 +2,8 @@
 #pragma once
 #include <QFutureWatcher>
 #include <QColor>
+#include <QLockFile>
+#include <QTimer>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -22,6 +24,7 @@ class Document : public QObject {
   Q_OBJECT
  public:
   explicit Document(QObject* parent = nullptr);
+  ~Document() override;
 
   const std::vector<facet::Node>& nodes() const { return nodes_; }
   facet::Node* node(const QString& id);
@@ -73,6 +76,19 @@ class Document : public QObject {
   /** Refuses (err set) while a rebuild is pending: what's written must be what the designer sees. */
   bool exportStl(const QString& file, bool withGems, QString* err) const;
 
+  // ---- crash recovery ----
+  /** Autosave unsaved changes to <dir>/<id>.facet-recovery every intervalMs. The file is removed when the design is
+      saved, closed or discarded, so one left behind means Facet stopped unexpectedly. A lock beside it marks it as
+      owned by a running Facet. */
+  void enableRecovery(const QString& dir, int intervalMs = 60000);
+  bool writeRecovery();  // now (the timer calls it); false if it could not be written
+  QString recoveryFile() const { return recoveryFile_; }
+  /** Recovery files whose Facet is no longer running. */
+  static QStringList orphanedRecoveries(const QString& dir);
+  /** Open a recovery file as unsaved changes to the design it came from; the orphan is then deleted. */
+  bool openRecovery(const QString& file, QString* err);
+  static QString defaultRecoveryDir();
+
   static constexpr qint64 kMaxFileBytes = 256ll << 20;  // .facet and imported meshes
   static constexpr size_t kMaxImportTris = facet::kMaxMeshTris;
   /** STL (binary or ASCII) / OBJ file contents → an importedMesh node's "data" value. Empty + err on a problem. */
@@ -90,6 +106,12 @@ class Document : public QObject {
   void editChanged();
 
  private:
+  QByteArray serialize(const QJsonObject& extra = {}) const;  // the .facet file contents
+  void dropRecovery();                                         // nothing unsaved: no recovery file
+  QString recoveryFile_;
+  std::unique_ptr<QLockFile> recoveryLock_;
+  QTimer recoveryTimer_;
+  QByteArray recoveryWritten_;
   void rebuild();
   void reset(std::vector<facet::Node> n, QString path);
   /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
