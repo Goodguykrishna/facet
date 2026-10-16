@@ -1,4 +1,6 @@
-# Build and test Facet on Linux, macOS and Windows: core tests, document tests and the app's own UI self-test.
+# Build and test Facet on Linux, macOS and Windows; package the macOS .dmg and the Windows installer; then install
+# each package on a fresh runner (no Qt, no build tools) and check it: launch, file association, save/open/export,
+# the UI self-test, and uninstall.
 name: CI
 on:
   push:
@@ -13,18 +15,20 @@ env:
   QT_VERSION: 6.8.3
 jobs:
   build:
-    name: ${{ matrix.name }}
+    name: build-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: macos, os: macos-14 }
-          - { name: windows, os: windows-2022 }
+          - { name: linux, os: ubuntu-24.04, cmake_extra: '' }
+          - { name: macos, os: macos-14, cmake_extra: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0' }
+          - { name: windows, os: windows-2022, cmake_extra: '' }
     defaults:
       run:
         shell: bash
+    env:
+      FACET_RECOVERY_DIR: ${{ github.workspace }}/recovery-ci
     steps:
       - uses: actions/checkout@v4
 
@@ -54,19 +58,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/deps
-          key: manifold-${{ env.MANIFOLD_REF }}-static-${{ matrix.os }}-1
+          key: manifold-${{ env.MANIFOLD_REF }}-static-${{ matrix.os }}-2
       - name: Manifold (build)
         if: steps.manifold-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "$MANIFOLD_REF" https://github.com/elalish/manifold.git "$RUNNER_TEMP/manifold"
           cmake -S "$RUNNER_TEMP/manifold" -B "$RUNNER_TEMP/manifold-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMANIFOLD_TEST=OFF -DMANIFOLD_CBIND=OFF -DMANIFOLD_PAR=OFF -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/deps"
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/deps" ${{ matrix.cmake_extra }}
           cmake --build "$RUNNER_TEMP/manifold-build" --parallel
           cmake --install "$RUNNER_TEMP/manifold-build"
 
       - name: Configure
-        run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/deps" -DQT_NO_PRIVATE_MODULE_WARNING=ON
+        run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/deps" -DQT_NO_PRIVATE_MODULE_WARNING=ON ${{ matrix.cmake_extra }}
       - name: Build
         run: cmake --build build-ci --parallel
 
@@ -77,15 +81,18 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ./build-ci/document_test
 
-      - name: UI self-test (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" ./build-ci/Facet --selftest "$RUNNER_TEMP/selftest"
-      - name: UI self-test (macOS)
-        if: runner.os == 'macOS'
-        run: ./build-ci/Facet.app/Contents/MacOS/Facet --selftest "$RUNNER_TEMP/selftest"
-      - name: UI self-test (Windows)
-        if: runner.os == 'Windows'
-        run: ./build-ci/Facet.exe --selftest "$RUNNER_TEMP/selftest"
+      - name: App (path)
+        id: app
+        run: |
+          case "$RUNNER_OS" in
+            Linux) echo "exe=./build-ci/Facet" >> "$GITHUB_OUTPUT"; echo "run=xvfb-run -a -s '-screen 0 1600x1000x24'" >> "$GITHUB_OUTPUT" ;;
+            macOS) echo "exe=./build-ci/Facet.app/Contents/MacOS/Facet" >> "$GITHUB_OUTPUT" ;;
+            Windows) echo "exe=./build-ci/Facet.exe" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: UI self-test
+        run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --selftest "$RUNNER_TEMP/selftest"
+      - name: Smoke check (save, reopen, export, PDF, PNG)
+        run: ${{ steps.app.outputs.run }} ${{ steps.app.outputs.exe }} --smoke "$RUNNER_TEMP/smoke"
       - name: Self-test screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -93,3 +100,91 @@ jobs:
           name: selftest-${{ matrix.name }}
           path: ${{ runner.temp }}/selftest
           if-no-files-found: ignore
+
+      - name: Package
+        if: runner.os != 'Linux'
+        run: cd build-ci && cpack -B "$GITHUB_WORKSPACE/dist"
+      - name: Upload package
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Facet-${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+          if-no-files-found: error
+
+  install-test:
+    name: install-${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, os: macos-14 }
+          - { name: windows, os: windows-2022 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Facet-${{ matrix.name }}
+          path: dist
+
+      - name: Install, check, run, uninstall (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          dmg=$(ls dist/*.dmg | head -1)
+          hdiutil attach "$dmg" -nobrowse -mountpoint /Volumes/FacetInstall
+          cp -R /Volumes/FacetInstall/Facet.app /Applications/
+          hdiutil detach /Volumes/FacetInstall
+          app=/Applications/Facet.app
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/Facet" | tee archs.txt
+          grep -q arm64 archs.txt && grep -q x86_64 archs.txt
+          # nothing may point outside the bundle except the system
+          if otool -arch arm64 -L "$app/Contents/MacOS/Facet" | tail -n +2 | grep -v -E '@rpath|@executable_path|/System/|/usr/lib/'; then
+            echo "links to a library outside the bundle"; exit 1
+          fi
+          plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$app/Contents/Info.plist" | grep -q in.facet.design
+          # Launch Services: a .facet file opens with Facet
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          mkdir -p "$RUNNER_TEMP/assoc" && echo '{}' > "$RUNNER_TEMP/assoc/test.facet"
+          echo 'import AppKit; print(NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: CommandLine.arguments[1]))?.path ?? "none")' > handler.swift
+          swift handler.swift "$RUNNER_TEMP/assoc/test.facet" | tee handler.txt
+          grep -q "Facet.app" handler.txt
+          export FACET_RECOVERY_DIR="$RUNNER_TEMP/recovery"
+          "$app/Contents/MacOS/Facet" --smoke "$RUNNER_TEMP/smoke"
+          "$app/Contents/MacOS/Facet" --smoke "$RUNNER_TEMP/smoke2" "$RUNNER_TEMP/smoke/smoke.facet"
+          "$app/Contents/MacOS/Facet" --selftest "$RUNNER_TEMP/selftest"
+          rm -rf "$app"
+          test ! -e "$app"
+
+      - name: Install, check, run, uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = (Get-ChildItem dist\*.exe | Select-Object -First 1).FullName
+          Start-Process $inst -ArgumentList '/S', '/D=C:\FacetTest' -Wait
+          if (!(Test-Path C:\FacetTest\bin\Facet.exe)) { throw 'Facet.exe not installed' }
+          $ext = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\.facet').'(default)'
+          $cmd = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\Facet.Design\shell\open\command').'(default)'
+          Write-Host ".facet -> $ext ; open -> $cmd"
+          if ($ext -ne 'Facet.Design' -or $cmd -notlike '*C:\FacetTest\bin\Facet.exe*') { throw 'file association missing' }
+          $env:FACET_RECOVERY_DIR = "$env:RUNNER_TEMP\recovery"
+          function Run($argList) {
+            $p = Start-Process C:\FacetTest\bin\Facet.exe -ArgumentList $argList -Wait -PassThru -NoNewWindow -RedirectStandardOutput out.txt
+            Get-Content out.txt
+            if ($p.ExitCode -ne 0) { throw "Facet $argList failed ($($p.ExitCode))" }
+          }
+          Run @('--smoke', "$env:RUNNER_TEMP\smoke")
+          # the association's command line: Facet.exe "<file>"
+          Run @('--smoke', "$env:RUNNER_TEMP\smoke2", "$env:RUNNER_TEMP\smoke\smoke.facet")
+          Run @('--selftest', "$env:RUNNER_TEMP\selftest")
+          Start-Process C:\FacetTest\Uninstall.exe -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path C:\FacetTest\bin\Facet.exe); $i++) { Start-Sleep 1 }
+          if (Test-Path C:\FacetTest\bin\Facet.exe) { throw 'uninstall left Facet.exe' }
+          if (Test-Path 'Registry::HKEY_CLASSES_ROOT\Facet.Design') { throw 'uninstall left the file association' }
+          Write-Host 'installed, ran, uninstalled cleanly'

@@ -69,6 +69,9 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/LayersPanel.cpp
   src/app/Ribbon.cpp
   ${APP_ICON})
+if(WIN32)
+  target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon
+endif()
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
@@ -77,8 +80,61 @@ qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/line.vert src/app/shaders/line.frag
   src/app/shaders/overlay.vert src/app/shaders/overlay.frag)
 set_target_properties(Facet PROPERTIES
+  MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/cmake/Info.plist.in  # declares .facet documents
   MACOSX_BUNDLE_GUI_IDENTIFIER in.facet.cad
   MACOSX_BUNDLE_BUNDLE_NAME Facet
   MACOSX_BUNDLE_ICON_FILE Facet.icns
   MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
   MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
+
+# ---- install and packages: macOS .dmg and Windows installer, with Qt deployed inside ----
+# (Linux is a developer platform only: its deployment would copy system libraries such as glibc)
+if(APPLE OR WIN32)
+include(GNUInstallDirs)
+install(TARGETS Facet BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+qt_generate_deploy_app_script(TARGET Facet OUTPUT_SCRIPT FACET_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
+install(SCRIPT ${FACET_DEPLOY_SCRIPT})
+if(APPLE)
+  # deployment rewrites the binaries; Apple silicon runs nothing unsigned, so sign the finished bundle (ad hoc until a
+  # Developer ID certificate is available: see REQUIREMENTS.md D5)
+  install(CODE "execute_process(COMMAND codesign --force --deep --sign - \"\${CMAKE_INSTALL_PREFIX}/Facet.app\" COMMAND_ERROR_IS_FATAL ANY)")
+endif()
+if(WIN32)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})  # MSVC runtime beside Facet.exe
+  include(InstallRequiredSystemLibraries)
+endif()
+
+set(CPACK_PACKAGE_NAME Facet)
+set(CPACK_PACKAGE_VENDOR Facet)
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Parametric jewellery CAD")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY Facet)
+set(CPACK_PACKAGE_EXECUTABLES Facet Facet)
+if(APPLE)
+  set(CPACK_GENERATOR DragNDrop)
+  set(CPACK_DMG_VOLUME_NAME Facet)
+  set(CPACK_PACKAGE_FILE_NAME Facet-${PROJECT_VERSION}-macOS)
+elseif(WIN32)
+  set(CPACK_GENERATOR NSIS)
+  set(CPACK_PACKAGE_FILE_NAME Facet-${PROJECT_VERSION}-Windows-x64)
+  set(CPACK_NSIS_DISPLAY_NAME Facet)
+  set(CPACK_NSIS_PACKAGE_NAME Facet)
+  set(CPACK_NSIS_MUI_ICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
+  set(CPACK_NSIS_MUI_UNIICON ${CMAKE_SOURCE_DIR}/src/app/facet.ico)
+  set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\Facet.exe")
+  set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)  # installing a new version replaces the old one
+  # .facet opens in Facet; removed again on uninstall. (Backslashes and quotes are escaped twice: CMake, then CPack.)
+  set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
+    WriteRegStr HKCR '.facet' '' 'Facet.Design'
+    WriteRegStr HKCR 'Facet.Design' '' 'Facet design'
+    WriteRegStr HKCR 'Facet.Design\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\Facet.exe,0'
+    WriteRegStr HKCR 'Facet.Design\\\\shell\\\\open\\\\command' '' '\\\"$INSTDIR\\\\bin\\\\Facet.exe\\\" \\\"%1\\\"'
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ")
+  set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
+    DeleteRegKey HKCR '.facet'
+    DeleteRegKey HKCR 'Facet.Design'
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ")
+endif()
+include(CPack)
+endif()

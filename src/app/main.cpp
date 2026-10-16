@@ -6,6 +6,9 @@
 #define FACET_BACKTRACE 1
 #endif
 #include <QDir>
+#include <QPdfWriter>
+#include <QPainter>
+#include <QFileOpenEvent>
 #include <QFileInfo>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -683,6 +686,67 @@ int runAudit(MainWindow& w, const QString& dir) {
   return bad;
 }
 
+/** Installed-app check: save, reopen, export, re-import, PDF and PNG, and a design given on the command line.
+    Exercises the deployed plugins (print support, image formats) on a machine without Qt. Exit code = failures. */
+static int smoke(MainWindow& w, const QString& dir, const QStringList& files) {
+  int fails = 0;
+  auto check = [&](bool ok, const QString& what) { std::printf("%s %s\n", ok ? "✓" : "✗", qPrintable(what)); std::fflush(stdout); fails += !ok; };
+  QDir().mkpath(dir);
+  for (const QString& f : files) {  // what the Windows association and the macOS Finder hand over
+    bool found = false;
+    for (auto& x : MainWindow::windows())
+      if (x && QFileInfo(x->document()->path()).absoluteFilePath() == QFileInfo(f).absoluteFilePath()) found = !x->document()->nodes().empty();
+    check(found, "opened " + QFileInfo(f).fileName() + " from the command line");
+  }
+  Document* d = w.document();
+  d->newFromTemplate("solitaire");
+  check(waitIdle(w, 60000) && d->result().stats.watertight, "solitaire template builds a watertight solid");
+  QString err;
+  const QString facet = dir + "/smoke.facet", stl = dir + "/smoke.stl";
+  check(d->save(facet, &err), "save " + facet + (err.isEmpty() ? QString() : " (" + err + ")"));
+  Document again;
+  check(again.open(facet, &err) && Document::toJson(again.nodes()) == Document::toJson(d->nodes()), "reopen gives the same design");
+  check(d->exportStl(stl, true, &err), "export STL with stones");
+  QFile in(stl);
+  const std::string data = in.open(QIODevice::ReadOnly) ? Document::meshData(in.readAll(), false, &err) : std::string();
+  check(!data.empty(), "the exported STL imports again");
+  {
+    QPdfWriter pdf(dir + "/smoke.pdf");
+    QPainter p(&pdf);
+    p.drawText(100, 100, "Facet smoke test");
+  }
+  check(QFileInfo(dir + "/smoke.pdf").size() > 500, "PDF written (print support deployed)");
+  check(w.grab().save(dir + "/smoke.png") && QFileInfo(dir + "/smoke.png").size() > 1000, "PNG written (image formats deployed)");
+  std::printf("smoke: %d failure(s)\n", fails);
+  return fails;
+}
+
+/** Open a design from the Finder / Explorer or the command line: in the window that already has it, else an empty
+    untouched window, else a new one. Problems are shown, not swallowed. */
+static void openDesign(const QString& file) {
+  const QString want = QFileInfo(file).absoluteFilePath();
+  for (auto& w : MainWindow::windows())
+    if (w && !w->document()->path().isEmpty() && QFileInfo(w->document()->path()).absoluteFilePath() == want) { w->raise(); w->activateWindow(); return; }
+  MainWindow* target = nullptr;
+  for (auto& w : MainWindow::windows())
+    if (w && w->document()->nodes().empty() && !w->document()->dirty() && w->document()->path().isEmpty()) { target = w; break; }
+  if (!target) target = MainWindow::newWindow();
+  QString err;
+  if (!target->document()->open(file, &err)) QMessageBox::warning(target, "Facet", QFileInfo(file).fileName() + ": " + err);
+  target->raise();
+  target->activateWindow();
+}
+
+/** macOS hands over a double-clicked .facet as an event, not a command-line argument. */
+class FileOpenFilter : public QObject {
+ public:
+  using QObject::QObject;
+  bool eventFilter(QObject* o, QEvent* e) override {
+    if (e->type() == QEvent::FileOpen) { openDesign(static_cast<QFileOpenEvent*>(e)->file()); return true; }
+    return QObject::eventFilter(o, e);
+  }
+};
+
 int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("FACET_TRACE_WARNING"))  // debug: stack of whoever triggers a matching Qt warning
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
@@ -746,20 +810,20 @@ int main(int argc, char** argv) {
   cli.addOption(shot);
   QCommandLineOption tabOpt("tab", "Open on this ribbon tab (screenshot checks).", "name");
   cli.addOption(tabOpt);
+  QCommandLineOption smokeOpt("smoke", "Installed-app check: save, reopen, export, re-import, PDF, PNG into <dir>; exit code = failures.", "dir");
+  cli.addOption(smokeOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
 
   MainWindow w;
-  if (!cli.positionalArguments().isEmpty()) {
-    QString err;
-    w.document()->open(cli.positionalArguments().first(), &err);
-  }
+  app.installEventFilter(new FileOpenFilter(&app));
+  for (const QString& f : cli.positionalArguments()) openDesign(f);
   if (cli.isSet(tplOpt)) w.document()->newFromTemplate(cli.value(tplOpt).toStdString());
   if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
   if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
   // Facet stopped unexpectedly last time: offer what it autosaved (not in the automated modes)
-  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot);
+  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt);
   if (const QStringList orphans = Document::orphanedRecoveries(Document::defaultRecoveryDir()); !orphans.isEmpty() && !automated) {
     QMessageBox box(QMessageBox::Warning, "Facet",
                     orphans.size() == 1 ? "Facet closed unexpectedly. Recover the design that had unsaved changes?"
@@ -781,6 +845,10 @@ int main(int argc, char** argv) {
     }
   }
   if (cli.isSet(selftestOpt)) return selftest(w, cli.value(selftestOpt));
+  if (cli.isSet(smokeOpt)) {
+    waitIdle(w);
+    return smoke(w, cli.value(smokeOpt), cli.positionalArguments());
+  }
   if (cli.isSet(auditOpt)) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     waitIdle(w);
