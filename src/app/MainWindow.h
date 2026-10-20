@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Panels.h"
 #include "Ribbon.h"
 #include "Viewport.h"
 #include "core/analysis.h"
@@ -49,6 +50,7 @@ class MainWindow : public QMainWindow {
   void editSelected();    // F5 / Edit: reopen the selected object's Dynamic Command
   void maximizeView(int index);  // -1 = four views
   ProductionPanel* productionPanel() const { return production_; }
+  QString propertiesTab() const { return propsEd_ ? propsEd_->current() : QString(); }
   /** Workspaces: named arrangements of views, panels and the ribbon, kept between sessions. */
   QStringList workspaceNames() const;
   QString workspace() const { return workspace_; }
@@ -64,6 +66,7 @@ class MainWindow : public QMainWindow {
   void closeEvent(QCloseEvent* e) override;
   void keyPressEvent(QKeyEvent* e) override;
   bool eventFilter(QObject* o, QEvent* e) override;
+  void resizeEvent(QResizeEvent* e) override;
 
  private:
   void buildCommands();
@@ -86,6 +89,8 @@ class MainWindow : public QMainWindow {
   void newWorkspace();
   void deleteWorkspace();
   void refreshWorkspaceBox();
+  void showPanel(const QString& id);  // a Properties editor tab (object, layers, library, info, metalweights, gemreport, production)
+  void buildTopMenus();
   void refreshHistory();
   void refreshProperties();
   void refreshProduction();
@@ -135,9 +140,10 @@ class MainWindow : public QMainWindow {
   std::vector<Command> cmds_;
   GemLibrary* library_;
   LayersPanel* layers_;
-  QDockWidget* libDock_;
+  PropertiesEditor* propsEd_ = nullptr;    // right: Blender Properties editor (icon tabs)
+  QuickCommandsPanel* quickPanel_ = nullptr;  // optional left panel: Matrix categories as a list
+  class QTabBar* wsTabs_ = nullptr;         // workspace tabs in the top bar
   ProductionPanel* production_ = nullptr;
-  QDockWidget* prodDock_ = nullptr;
   std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on
   QTreeWidget* history_;
   QScrollArea* props_;
@@ -147,10 +153,15 @@ class MainWindow : public QMainWindow {
   QWidget* promptBar_;
   QHBoxLayout* promptButtons_;
   QLineEdit* cmdLine_;
+  class QPlainTextEdit* cmdHistory_ = nullptr;
+  int osnapMask_ = 0;
+  QLineEdit* histFilter_ = nullptr;
+  class QButtonGroup* histShow_ = nullptr;
+  class QLabel* fileLabel_ = nullptr;
   QPushButton* escBtn_;
   QToolButton* viewBtn_ = nullptr;
   QComboBox* layerBox_;
-  QToolButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
+  class QAbstractButton *snapBtn_, *orthoBtn_, *osnapBtn_, *gumballBtn_;
   bool frameNext_ = true;
   bool dwt_ = false;
   bool refreshingHistory_ = false;

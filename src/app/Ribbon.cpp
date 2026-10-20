@@ -6,6 +6,8 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <map>
 #include <QLineEdit>
 #include <QStackedWidget>
 #include <QStringListModel>
@@ -37,6 +39,7 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   logoFont.setWeight(QFont::DemiBold);
   logoFont.setLetterSpacing(QFont::AbsoluteSpacing, 1.4);
   logo->setFont(logoFont);
+  logo_ = logo;
   h->addWidget(logo);
   h->addSpacing(10);
   quick_ = new QHBoxLayout;
@@ -65,10 +68,11 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   pin_->setToolTip("Keep the ribbon open, or fold it to its tabs for a bigger view (Ctrl+F1)");
   connect(pin_, &QToolButton::clicked, this, [this](bool open) { setFolded(!open); });
   h->addWidget(pin_);
+  pin_->hide();  // folding: Ctrl+F1 or double-click a tab
   v->addWidget(top);
   pages_ = new QStackedWidget;
   pages_->setObjectName("ribbonPages");
-  pages_->setFixedHeight(106);
+  pages_->setFixedHeight(62);
   v->addWidget(pages_);
   connect(tabs_, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
   connect(tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
@@ -84,10 +88,23 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
 
 void Ribbon::addTopWidget(QWidget* w) { top_->insertWidget(top_->indexOf(search_), w); }
 void Ribbon::addLeadingWidget(QWidget* w) { top_->insertWidget(0, w); }
+void Ribbon::addMenuWidget(QWidget* w) { top_->insertWidget(top_->indexOf(logo_) + 1 + menus_++, w); }
 
 QString Ribbon::currentTab() const { return tabNames_.value(tabs_->currentIndex()); }
 
+void Ribbon::setBarMode() {
+  bar_ = true;
+  tabs_->hide();
+  pin_->hide();
+  setFolded(true);
+  barAt_ = top_->indexOf(tabs_);
+  top_->insertStretch(top_->indexOf(search_), 1);
+}
+
+void Ribbon::addBarWidget(QWidget* w) { top_->insertWidget(barAt_ < 0 ? top_->indexOf(tabs_) : barAt_++, w); }
+
 void Ribbon::setFolded(bool on) {
+  if (bar_) on = true;  // the top bar never opens a command band
   folded_ = on;
   pin_->setChecked(!on);
   pin_->setText(on ? "▾" : "▴");
@@ -139,60 +156,68 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
     connect(b, &QToolButton::clicked, this, [this, id = q.id] { emit run(id); });
     quick_->addWidget(b);
   }
-  // tabs and groups in first-appearance order
+  // MatrixGold's ribbon: category tabs (coloured dot) over ONE row of equal buttons, icon above a short label, a thin
+  // divider between groups. File / Edit / View live in the main menu, not on the ribbon.
+  static const QStringList order = {"Curve", "Surface", "Solid", "Tools", "Gems", "Settings", "Cutters", "Transform", "Analyze", "View"};
+  static const std::map<QString, QColor> dot = {{"Curve", QColor(214, 196, 106)}, {"Surface", QColor(110, 200, 190)}, {"Solid", QColor(170, 120, 230)},
+                                                {"Tools", QColor(176, 108, 214)}, {"Gems", QColor(110, 150, 240)}, {"Settings", QColor(220, 110, 200)},
+                                                {"Cutters", QColor(240, 140, 100)}, {"Transform", QColor(236, 96, 96)}, {"Analyze", QColor(170, 170, 176)},
+                                                {"View", QColor(110, 130, 230)}};
   QStringList groupOrder;
   for (auto& c : cmds) {
+    if (c.tab == "File") continue;
     if (!tabNames_.contains(c.tab)) tabNames_ << c.tab;
     QString key = c.tab + "/" + c.group;
     if (!groupOrder.contains(key)) groupOrder << key;
   }
+  std::stable_sort(tabNames_.begin(), tabNames_.end(), [](const QString& a, const QString& b) {
+    const int ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 999 : ia) < (ib < 0 ? 999 : ib);
+  });
   for (auto& t : tabNames_) {
-    tabs_->addTab(t);
+    QPixmap pm(10, 10);
+    pm.fill(Qt::transparent);
+    {
+      QPainter p(&pm);
+      p.setRenderHint(QPainter::Antialiasing);
+      p.setPen(Qt::NoPen);
+      p.setBrush(dot.count(t) ? dot.at(t) : QColor(150, 150, 150));
+      p.drawRoundedRect(QRectF(1, 1, 8, 8), 2, 2);
+    }
+    tabs_->addTab(QIcon(pm), t);
     auto* page = new QWidget;
     auto* row = new QHBoxLayout(page);
-    row->setContentsMargins(6, 4, 6, 2);
+    row->setContentsMargins(6, 2, 6, 2);
     row->setSpacing(0);
+    bool first = true;
     for (auto& key : groupOrder) {
       if (!key.startsWith(t + "/")) continue;
       const QString groupName = key.mid(t.size() + 1);
-      auto* grp = new QFrame;
-      grp->setObjectName("ribbonGroup");
-      grp->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);  // full height: every caption on one baseline
-      auto* gv = new QVBoxLayout(grp);
-      gv->setContentsMargins(4, 0, 4, 0);
-      gv->setSpacing(0);
-      auto* buttons = new QHBoxLayout;
-      buttons->setSpacing(1);
-      QVBoxLayout* smallCol = nullptr;
-      int inCol = 0;
+      if (!first) {
+        auto* div = new QFrame;
+        div->setObjectName("ribbonDivider");
+        div->setFixedWidth(1);
+        row->addSpacing(4);
+        row->addWidget(div);
+        row->addSpacing(4);
+      }
+      first = false;
       for (auto& c : cmds) {
         if (c.tab != t || c.group != groupName) continue;
-        QToolButton* b;
-        if (c.big) {
-          b = makeButton(c, true);
-          buttons->addWidget(b);
-          smallCol = nullptr;
-        } else {
-          if (!smallCol || inCol == 3) {
-            smallCol = new QVBoxLayout;
-            smallCol->setSpacing(0);
-            smallCol->setAlignment(Qt::AlignTop);
-            buttons->addLayout(smallCol);
-            inCol = 0;
-          }
-          b = makeButton(c, false);
-          smallCol->addWidget(b);
-          inCol++;
-        }
+        auto* b = new QToolButton;
+        b->setObjectName("rowCmd");
+        b->setIcon(c.icon);
+        b->setIconSize(QSize(24, 24));
+        QFont small = b->font();
+        small.setPixelSize(10);  // the stylesheet's size: measure with it, not the default font
+        b->setText(QFontMetrics(small).elidedText(c.label, Qt::ElideRight, 64));  // "Gems on Cu…", like MatrixGold
+        b->setToolTip(QString("<b>%1</b><br>%2<br><span style='color:#8f8f97'>%3</span>").arg(c.label, c.tip, groupName));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setAutoRaise(true);
+        b->setFixedWidth(68);  // equal buttons; long labels end in "…" like MatrixGold's (full name in the tooltip)
         connect(b, &QToolButton::clicked, this, [this, id = c.id] { emit run(id); });
+        row->addWidget(b);
       }
-      gv->addLayout(buttons, 1);
-      gv->addStretch(0);
-      auto* cap = new QLabel(groupName);
-      cap->setObjectName("groupCaption");
-      cap->setAlignment(Qt::AlignHCenter);
-      gv->addWidget(cap);
-      row->addWidget(grp);
     }
     row->addStretch();
     pages_->addWidget(page);

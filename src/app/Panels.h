@@ -1,0 +1,62 @@
+// Blender-style side editors.
+//  PropertiesEditor: one panel with a column of icon tabs (Blender's Properties editor); one topic shows at a time.
+#pragma once
+#include <QIcon>
+#include <QWidget>
+#include <map>
+#include <vector>
+
+#include "Ribbon.h"  // Command
+
+class QStackedWidget;
+class QToolButton;
+class QVBoxLayout;
+class QLineEdit;
+class QLabel;
+class QButtonGroup;
+
+class PropertiesEditor : public QWidget {
+  Q_OBJECT
+ public:
+  explicit PropertiesEditor(QWidget* parent = nullptr);
+  /** A page behind an icon tab. `title` heads the page and is the tab's tooltip. */
+  void addPage(const QString& id, const QIcon& icon, const QString& title, QWidget* page);
+  void setCurrent(const QString& id);
+  QString current() const { return current_; }
+  QWidget* page(const QString& id) const;
+
+ signals:
+  void currentChanged(const QString& id);
+
+ private:
+  QVBoxLayout* tabs_;
+  QStackedWidget* stack_;
+  QButtonGroup* group_;
+  std::map<QString, std::pair<QToolButton*, QWidget*>> pages_;
+  QString current_;
+};
+
+
+/** MatrixGold's Quick Commands: the commands used all day as a grid of icons (tooltips name them). */
+class QuickCommandsPanel : public QWidget {
+  Q_OBJECT
+ public:
+  explicit QuickCommandsPanel(QWidget* parent = nullptr);
+  /** extra: tools that are not commands (select, move…) as {label, icon, run}. */
+  void build(const std::vector<Command>& cmds, const QStringList& ids, const std::vector<Command>& extra);
+ signals:
+  void run(const QString& commandId);
+ private:
+  class QGridLayout* grid_;
+};
+
+/** MatrixGold's Display Modes: big buttons, one per shading. */
+class DisplayModesPanel : public QWidget {
+  Q_OBJECT
+ public:
+  explicit DisplayModesPanel(QWidget* parent = nullptr);
+  void addMode(const QString& name, const QIcon& icon, std::function<void()> apply, bool checked = false);
+ private:
+  class QHBoxLayout* row_;
+  QButtonGroup* group_;
+};

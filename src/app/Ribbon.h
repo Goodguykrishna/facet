@@ -31,10 +31,16 @@ class Ribbon : public QWidget {
   QLineEdit* search() const { return search_; }
   /** A widget in the top row, before the command search (the workspace switcher). */
   void addTopWidget(QWidget* w);
-  void addLeadingWidget(QWidget* w);  // at the very start of the top row (the menu button)
+  void addLeadingWidget(QWidget* w);
+  void addMenuWidget(QWidget* w);  // after the logo: File, Edit, View, Window, Help  // at the very start of the top row (the menu button)
   /** Folded: only the top row shows; a tab opens its commands as a drop-down that closes after one is chosen. */
   void setFolded(bool on);
   bool folded() const { return folded_; }
+  /** Blender top bar: only the top row (logo, quick buttons, menus, workspace tabs, search). Commands live in the
+      left tool strip, so the category rows never show. */
+  void setBarMode();
+  /** A widget after the quick buttons (menus, workspace tabs), in call order. */
+  void addBarWidget(QWidget* w);
 
  signals:
   void run(const QString& commandId);
@@ -48,5 +54,9 @@ class Ribbon : public QWidget {
   QToolButton* pin_;
   QStringList tabNames_;
   bool folded_ = false;
+  bool bar_ = false;
+  class QLabel* logo_ = nullptr;
+  int menus_ = 0;
+  int barAt_ = -1;
   void peek();  // folded: show the current tab's commands below the tab bar
 };

@@ -91,6 +91,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Areas.cpp
   src/app/Perf.cpp
   src/app/Ribbon.cpp
+  src/app/Panels.cpp
   ${APP_ICON})
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon

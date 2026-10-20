@@ -48,6 +48,13 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
+#include <QTabBar>
+#include <QRadioButton>
+#include <QButtonGroup>
+#include <QPlainTextEdit>
+#include <QTextBlock>
+#include <QWidgetAction>
+#include <QResizeEvent>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <array>
@@ -205,33 +212,68 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   auto* cl = new QVBoxLayout(centre);
   cl->setContentsMargins(0, 0, 0, 0);
   cl->setSpacing(0);
-  promptBar_ = new QWidget;
-  promptBar_->setObjectName("promptBar");
-  auto* pb = new QHBoxLayout(promptBar_);
-  pb->setContentsMargins(6, 2, 8, 2);
+  // MatrixGold's centre: the views, then a row with the view menu and the object snaps, the command history,
+  // and the command line with its prompt ("Command:" when idle, the step to take while a command runs)
   viewBtn_ = new QToolButton;  // the view's menu when one view fills the centre (its own header is hidden then)
   viewBtn_->setObjectName("viewTitle");
   viewBtn_->setPopupMode(QToolButton::InstantPopup);
   viewBtn_->setToolTip("Choose the view, split it, maximise (Ctrl+Space)");
   viewBtn_->hide();
-  pb->addWidget(viewBtn_);
-  promptLabel_ = new QLabel;
+  cl->addWidget(buildViewports(), 1);
+  auto* snapRow = new QWidget;
+  snapRow->setObjectName("snapRow");
+  auto* sr = new QHBoxLayout(snapRow);
+  sr->setContentsMargins(6, 2, 8, 2);
+  sr->setSpacing(10);
+  sr->addWidget(viewBtn_);
+  osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt;
+  for (auto [name, bit, tip] : std::vector<std::tuple<const char*, int, const char*>>{
+           {"End", Viewport::End, "Curve and line ends"}, {"Near", Viewport::Near, "Anywhere on a curve"}, {"Mid", Viewport::Mid, "Middle of a segment"},
+           {"Cen", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Gem", Viewport::GemPt, "Gem centres"}}) {
+    auto* cb = new QCheckBox(name);
+    cb->setObjectName("snapKind");
+    cb->setToolTip(QString("Object snap: ") + tip);
+    cb->setChecked(osnapMask_ & bit);
+    connect(cb, &QCheckBox::toggled, this, [this, bit](bool on) {
+      osnapMask_ = on ? (osnapMask_ | bit) : (osnapMask_ & ~bit);
+      if (osnapBtn_->isChecked()) for (auto* w : views_) w->setOsnap(osnapMask_);
+    });
+    sr->addWidget(cb);
+  }
+  sr->addStretch();
+  cl->addWidget(snapRow);
+  cmdHistory_ = new QPlainTextEdit;
+  cmdHistory_->setObjectName("cmdHistory");
+  cmdHistory_->setReadOnly(true);
+  cmdHistory_->setMaximumBlockCount(300);
+  cmdHistory_->setFixedHeight(40);
+  cmdHistory_->setFocusPolicy(Qt::NoFocus);
+  cmdHistory_->setPlaceholderText("Command history");
+  cl->addWidget(cmdHistory_);
+  promptBar_ = new QWidget;
+  promptBar_->setObjectName("promptBar");
+  auto* pb = new QHBoxLayout(promptBar_);
+  pb->setContentsMargins(6, 2, 8, 2);
+  promptLabel_ = new QLabel("Command:");
   promptLabel_->setObjectName("prompt");
-  pb->addWidget(promptLabel_, 1);
-  promptButtons_ = new QHBoxLayout;
-  pb->addLayout(promptButtons_);
+  pb->addWidget(promptLabel_);
   cmdLine_ = new QLineEdit;
   cmdLine_->setObjectName("cmdLine");
-  cmdLine_->setPlaceholderText("Command  (or  size 9  while editing)");
-  cmdLine_->setFixedWidth(340);
-  connect(cmdLine_, &QLineEdit::returnPressed, this, [this] { const QString t = cmdLine_->text().trimmed(); cmdLine_->clear(); runCommandLine(t); });
-  pb->addWidget(cmdLine_);
+  cmdLine_->setPlaceholderText("type a command, or a value while editing (size 9)");
+  connect(cmdLine_, &QLineEdit::returnPressed, this, [this] {
+    const QString t = cmdLine_->text().trimmed();
+    cmdLine_->clear();
+    if (!t.isEmpty()) cmdHistory_->appendPlainText("Command: " + t);
+    runCommandLine(t);
+  });
+  pb->addWidget(cmdLine_, 1);
+  promptButtons_ = new QHBoxLayout;
+  pb->addLayout(promptButtons_);
   escBtn_ = new QPushButton("Cancel  Esc");
   escBtn_->setObjectName("promptBtn");
   connect(escBtn_, &QPushButton::clicked, this, &MainWindow::escape);
   pb->addWidget(escBtn_);
   cl->addWidget(promptBar_);
-  cl->addWidget(buildViewports(), 1);
   setCentralWidget(centre);
 
   // right column: [History | Layers] / Properties / [Info | Metal Weights | Gem Report]
@@ -249,15 +291,39 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     d->setWidget(w);
     return d;
   };
-  auto* histDock = dock("History", "history", history_);
+  // Matrix's Dynamic Commands: search + All / Selected / Visible over the list of commands, newest on top
+  auto* histBox = new QWidget;
+  auto* hv = new QVBoxLayout(histBox);
+  hv->setContentsMargins(6, 6, 6, 0);
+  hv->setSpacing(4);
+  histFilter_ = new QLineEdit;
+  histFilter_->setObjectName("panelFilter");
+  histFilter_->setPlaceholderText("Search");
+  histFilter_->setClearButtonEnabled(true);
+  histFilter_->addAction(svgIcon("search", QColor(140, 140, 146)), QLineEdit::LeadingPosition);
+  hv->addWidget(histFilter_);
+  auto* modes = new QHBoxLayout;
+  modes->setSpacing(10);
+  histShow_ = new QButtonGroup(this);
+  int mi = 0;
+  for (const char* m : {"All", "Selected", "Visible"}) {
+    auto* r = new QRadioButton(m);
+    r->setObjectName("histMode");
+    r->setChecked(mi == 0);
+    histShow_->addButton(r, mi++);
+    modes->addWidget(r);
+  }
+  modes->addStretch();
+  hv->addLayout(modes);
+  hv->addWidget(history_, 1);
+  connect(histFilter_, &QLineEdit::textChanged, this, [this] { refreshHistory(); });
+  connect(histShow_, &QButtonGroup::idClicked, this, [this] { refreshHistory(); });
+  auto* histDock = dock("Dynamic Commands", "history", histBox);
   layers_ = new LayersPanel(doc_);
-  auto* layerDock = dock("Layers", "layers", layers_);
   props_ = new QScrollArea;
   props_->setWidgetResizable(true);
   props_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // the panel fits its width; never scroll sideways
-  auto* propDock = dock("Properties", "properties", props_);
   info_ = new QTextBrowser;
-  auto* infoDock = dock("Info", "info", info_);
   metalTable_ = new QTableWidget;
   gemTable_ = new QTableWidget;
   for (auto* t : {metalTable_, gemTable_}) {
@@ -283,25 +349,53 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(csv, &QPushButton::clicked, this, &MainWindow::exportGemCsv);
   gvb->addWidget(gemTable_);
   gvb->addWidget(csv);
-  auto* metalDock = dock("Metal Weights", "metalweights", metalBox);
-  auto* gemDock = dock("Gem Report", "gemreport", gemBox);
   production_ = new ProductionPanel;
   auto* prodScroll = new QScrollArea;
   prodScroll->setWidgetResizable(true);
   prodScroll->setWidget(production_);
-  prodDock_ = dock("Production Check", "production", prodScroll);
-  for (auto* d : {histDock, layerDock, propDock, infoDock, metalDock, gemDock, prodDock_}) {
-    docks_[d->objectName()] = d;
-    addDockWidget(Qt::RightDockWidgetArea, d);  // each workspace arranges them (defaultDocks / saved state)
-  }
 
   library_ = new GemLibrary;
   auto* libScroll = new QScrollArea;
   libScroll->setWidgetResizable(true);
   libScroll->setWidget(library_);
-  libDock_ = dock("Gem Library", "gemlibrary", libScroll);
-  docks_[libDock_->objectName()] = libDock_;
-  addDockWidget(Qt::LeftDockWidgetArea, libDock_);
+  // Blender's Properties editor: one panel, one topic at a time behind a column of icon tabs
+  propsEd_ = new PropertiesEditor;
+  propsEd_->addPage("object", svgIcon("adjustments"), "Object: the selected command's settings and placement", props_);
+  propsEd_->addPage("library", svgIcon("diamonds"), "Gem Library: shape, cut, size", libScroll);
+  propsEd_->addPage("info", svgIcon("info-circle"), "Info: sizes and measurements", info_);
+  propsEd_->addPage("metalweights", svgIcon("report-analytics"), "Metal Weights in every alloy", metalBox);
+  propsEd_->addPage("gemreport", svgIcon("report"), "Gem Report: the stone list", gemBox);
+  propsEd_->addPage("production", svgIcon("clipboard-list"), "Production Check", prodScroll);
+  propsEd_->setCurrent("object");
+  auto* propDock = dock("Properties", "properties", propsEd_);
+  // MatrixGold's left column: Quick Commands, Layers, Display Modes
+  quickPanel_ = new QuickCommandsPanel;
+  auto* quickDock = dock("Quick Commands", "quick", quickPanel_);
+  connect(quickPanel_, &QuickCommandsPanel::run, this, [this](const QString& id) { runCommand(id); });
+  auto* layerDock = dock("Layers", "layers", layers_);
+  auto* display = new DisplayModesPanel;
+  auto sphere = [](QColor hi, QColor lo, bool glossy) {
+    QPixmap pm(68, 68);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QRadialGradient g(QPointF(26, 24), 40, QPointF(22, 20));
+    g.setColorAt(0, glossy ? QColor(255, 255, 255) : hi.lighter(115));
+    g.setColorAt(glossy ? 0.18 : 0.0, hi);
+    g.setColorAt(1, lo);
+    p.setBrush(g);
+    p.setPen(QPen(QColor(0, 0, 0, 90), 1));
+    p.drawEllipse(QRectF(4, 4, 60, 60));
+    return QIcon(pm);
+  };
+  display->addMode("Material", sphere(QColor(222, 186, 92), QColor(70, 50, 15), true), [this] { runCommand("v_material"); }, true);
+  display->addMode("Studio", sphere(QColor(236, 236, 240), QColor(120, 120, 130), true), [this] { runCommand("v_studio"); });
+  display->addMode("Clay", sphere(QColor(170, 170, 172), QColor(70, 70, 74), false), [this] { runCommand("v_clay"); });
+  auto* displayDock = dock("Display Modes", "display", display);
+  for (auto* d : {histDock, propDock, quickDock, layerDock, displayDock}) {
+    docks_[d->objectName()] = d;
+    addDockWidget(d == histDock || d == propDock ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea, d);  // each workspace arranges them
+  }
   connect(library_, &GemLibrary::createAtOrigin, this, [this] { doc_->addNodeWith("gem", library_->params(), false); });
   connect(library_, &GemLibrary::placeOnMetal, this, [this] { runBuilder("gemsOnSurface", library_->params()); });
   connect(library_, &GemLibrary::placeOnCurve, this, [this] { runBuilder("gemsOnCurve", library_->params()); });
@@ -316,9 +410,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
   buildCommands();
   ribbon_ = new Ribbon;
-  std::vector<Command> quick;
-  for (const char* id : {"new", "open", "save", "undo", "redo"}) for (auto& c : cmds_) if (c.id == id) quick.push_back(c);
-  ribbon_->build(cmds_, quick);
+  ribbon_->build(cmds_, {});  // no loose file / undo icons up top: File menu and Quick Commands hold them
   connect(ribbon_, &Ribbon::run, this, &MainWindow::runCommand);
   setMenuWidget(ribbon_);
   buildMenus();
@@ -415,7 +507,23 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     else if (d.startsWith("ws:")) applyWorkspace(d.mid(3));
     refreshWorkspaceBox();
   });
-  ribbon_->addTopWidget(workspaceBox_);
+  statusBar()->insertWidget(0, workspaceBox_);  // MatrixGold keeps the layout ("Custom setting") at the bottom left
+  buildTopMenus();
+  wsTabs_ = new QTabBar;
+  wsTabs_->setObjectName("wsTabs");
+  wsTabs_->setDrawBase(false);
+  wsTabs_->setExpanding(false);
+  wsTabs_->setContextMenuPolicy(Qt::CustomContextMenu);
+  wsTabs_->setToolTip("Workspaces: views and panels arranged for a kind of work (Ctrl+PgUp / Ctrl+PgDn). Right-click to save, reset or delete.");
+  connect(wsTabs_, &QTabBar::tabBarClicked, this, [this](int i) { if (i >= 0) applyWorkspace(wsTabs_->tabData(i).toString()); refreshWorkspaceBox(); });
+  connect(wsTabs_, &QTabBar::customContextMenuRequested, this, [this](QPoint at) {
+    QMenu m;
+    m.addAction("Save as New Workspace…", this, [this] { newWorkspace(); refreshWorkspaceBox(); });
+    m.addAction("Reset This Workspace", this, [this] { resetWorkspace(); refreshWorkspaceBox(); });
+    if (QSettings().value("workspaces/user").toStringList().contains(workspace_)) m.addAction("Delete This Workspace…", this, [this] { deleteWorkspace(); refreshWorkspaceBox(); });
+    m.exec(wsTabs_->mapToGlobal(at));
+  });
+  wsTabs_->hide();
   QString start = QSettings().value("workspaces/current", "Model").toString();
   if (!workspaceNames().contains(start)) start = "Model";
   applyWorkspace(start, false);
@@ -425,7 +533,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 3;  // 2: wider side panel for the cleaner Properties
+constexpr int kDockStateVersion = 6;  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -442,45 +550,45 @@ QJsonObject MainWindow::defaultLayout(const QString& ws) const {
 }
 
 void MainWindow::defaultDocks(const QString& ws) {
+  // Blender's layout: Outliner (Matrix's Dynamic Commands) above the Properties editor on the right; the optional
+  // Commands list on the left stays closed (the left tool strip's category fly-outs cover it). Each workspace
+  // opens the Properties tab its work needs.
   for (auto& [id, d] : docks_) { d->setFloating(false); removeDockWidget(d); }
   auto D = [this](const char* id) { return docks_.at(id); };
-  auto put = [this](QDockWidget* d, Qt::DockWidgetArea area) { addDockWidget(area, d); d->show(); };
-  auto tab = [this](QDockWidget* on, QDockWidget* d) { tabifyDockWidget(on, d); d->show(); };
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : 260;  // the main view keeps > 70 % of a 1440x900 window (290 gave 68.9 %)
-  if (ws == "Production") {
-    put(D("production"), Qt::RightDockWidgetArea);
-    splitDockWidget(D("production"), D("properties"), Qt::Vertical);
-    D("properties")->show();
-    for (const char* id : {"metalweights", "gemreport", "info"}) tab(D("production"), D(id));
-    for (const char* id : {"history", "layers"}) tab(D("properties"), D(id));
-    D("production")->raise();
-    D("properties")->raise();
-    resizeDocks({D("production"), D("properties")}, {560, 440}, Qt::Vertical);
-  } else {
-    put(D("history"), Qt::RightDockWidgetArea);
-    splitDockWidget(D("history"), D("properties"), Qt::Vertical);
-    D("properties")->show();
-    tab(D("history"), D("layers"));
-    if (ws == "Stones") tab(D("history"), D("gemreport"));
-    if (ws == "Four Views") {
-      splitDockWidget(D("properties"), D("info"), Qt::Vertical);
-      D("info")->show();
-      for (const char* id : {"metalweights", "gemreport", "production"}) tab(D("info"), D(id));
-      D("info")->raise();
-      resizeDocks({D("history"), D("properties"), D("info")}, {230, 520, 270}, Qt::Vertical);
-    } else {
-      resizeDocks({D("history"), D("properties")}, {260, 740}, Qt::Vertical);
-    }
-    D("history")->raise();
-  }
-  resizeDocks({D(ws == "Production" ? "production" : "history")}, {side}, Qt::Horizontal);
-  if (ws == "Stones") { put(D("gemlibrary"), Qt::LeftDockWidgetArea); resizeDocks({D("gemlibrary")}, {290}, Qt::Horizontal); }
+  addDockWidget(Qt::RightDockWidgetArea, D("history"));
+  splitDockWidget(D("history"), D("properties"), Qt::Vertical);
+  D("history")->show();
+  D("properties")->show();
+  addDockWidget(Qt::LeftDockWidgetArea, D("quick"));
+  splitDockWidget(D("quick"), D("layers"), Qt::Vertical);
+  splitDockWidget(D("layers"), D("display"), Qt::Vertical);
+  for (const char* id : {"quick", "layers", "display"}) D(id)->show();
+  resizeDocks({D("quick"), D("layers"), D("display")}, {170, 420, 110}, Qt::Vertical);
+  resizeDocks({D("quick")}, {200}, Qt::Horizontal);
+  // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
+  const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.18), 240, 300);
+  resizeDocks({D("history"), D("properties")}, {ws == "Production" ? 180 : 230, 770}, Qt::Vertical);
+  resizeDocks({D("history")}, {side}, Qt::Horizontal);
+  propsEd_->setCurrent(ws == "Stones" ? "library" : ws == "Production" ? "production" : "object");
+}
+
+void MainWindow::resizeEvent(QResizeEvent* e) {
+  QMainWindow::resizeEvent(e);
+  // a smaller window: the right column gives way first (about 18 %, never under 240 px), so the view keeps > 70 %
+  auto it = docks_.find("history");
+  if (it == docks_.end() || !it->second->isVisible() || it->second->isFloating()) return;
+  const int cap = std::max(240, int(width() * 0.18));
+  if (it->second->width() > cap + 4) resizeDocks({it->second}, {cap}, Qt::Horizontal);
+}
+
+void MainWindow::showPanel(const QString& id) {
+  if (id == "layers") { auto* d = docks_.at("layers"); d->show(); d->raise(); return; }
+  propsEd_->setCurrent(id);
+  if (auto it = docks_.find("properties"); it != docks_.end()) { it->second->show(); it->second->raise(); }
 }
 
 bool MainWindow::defaultFolded() const {
-  // the ribbon folds to its tabs on screens under 1200 px tall, so the view keeps three quarters of the window
-  const QScreen* sc = screen();
-  return !sc || sc->availableGeometry().height() < 1200;
+  return false;  // MatrixGold always shows its command row; Ctrl+F1 folds it for more view
 }
 
 void MainWindow::storeWorkspace() {
@@ -558,6 +666,12 @@ void MainWindow::refreshWorkspaceBox() {
   workspaceBox_->addItem("Reset This Workspace", "act:reset");
   if (!kBuiltinWorkspaces.contains(workspace_)) workspaceBox_->addItem("Delete This Workspace…", "act:delete");
   workspaceBox_->setCurrentIndex(std::max(0, workspaceBox_->findData("ws:" + workspace_)));
+  if (wsTabs_) {  // the top bar's tabs mirror the list
+    QSignalBlocker b(wsTabs_);
+    while (wsTabs_->count()) wsTabs_->removeTab(0);
+    for (const QString& n : workspaceNames()) wsTabs_->setTabData(wsTabs_->addTab(n), n);
+    for (int i = 0; i < wsTabs_->count(); i++) if (wsTabs_->tabData(i).toString() == workspace_) wsTabs_->setCurrentIndex(i);
+  }
 }
 
 double MainWindow::mainViewShare() const {
@@ -576,62 +690,81 @@ void MainWindow::buildStatusBar() {
   statusBar()->addWidget(coords_);
   layerBox_ = new QComboBox(this);  // current layer lives in the Layers panel (★); kept for the layer list sync
   layerBox_->hide();
-  // Blender's calm status bar: key hints on the left, modelling aids as small icon toggles on the right
-  auto* keys = new QLabel("<b>G</b> move  <b>R</b> rotate  <b>S</b> scale  <b>Tab</b> edit  <b>⇧A</b> add  <b>F3</b> search");
-  keys->setObjectName("keyHints");
-  keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  keys->setToolTip("Also: Z shading · ` views · H hide · 1 3 7 5 views · F6 menu");
-  statusBar()->addWidget(keys, 1);
+  // MatrixGold's status bar: layout · file · design timer, then the modelling aids as named checkboxes
+  fileLabel_ = new QLabel("Untitled");
+  fileLabel_->setObjectName("fileLabel");
+  statusBar()->addWidget(fileLabel_);
+  auto* timerBox = new QWidget;
+  auto* tl = new QHBoxLayout(timerBox);
+  tl->setContentsMargins(6, 0, 6, 0);
+  tl->setSpacing(4);
+  auto* timerLbl = new QLabel("Timer");
+  timerLbl->setObjectName("statusMuted");
+  auto* timePlay = new QToolButton;
+  timePlay->setObjectName("timerBtn");
+  timePlay->setText("Start timer");
+  timePlay->setIcon(svgIcon("player-play"));
+  timePlay->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  timePlay->setCheckable(true);
+  timePlay->setToolTip("Time spent on this design: start / pause (for quoting labour)");
+  auto* timeReset = new QToolButton;
+  timeReset->setObjectName("timerBtn");
+  timeReset->setText("Reset timer");
+  timeReset->setIcon(svgIcon("rotate"));
+  timeReset->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  timeReset->setToolTip("Reset the timer to 0");
+  auto* timeLbl = new QLabel("00:00:00");
+  timeLbl->setObjectName("timerText");
+  auto* tick = new QTimer(this);
+  tick->setInterval(1000);
+  auto* seconds = new int(0);
+  connect(tick, &QTimer::timeout, timeLbl, [timeLbl, seconds] {
+    ++*seconds;
+    timeLbl->setText(QString("%1:%2:%3").arg(*seconds / 3600, 2, 10, QChar('0')).arg(*seconds / 60 % 60, 2, 10, QChar('0')).arg(*seconds % 60, 2, 10, QChar('0')));
+  });
+  connect(timePlay, &QToolButton::toggled, tick, [tick, timePlay](bool on) { on ? tick->start() : tick->stop(); timePlay->setIcon(svgIcon(on ? "player-pause" : "player-play")); });
+  connect(timeReset, &QToolButton::clicked, timeLbl, [timeLbl, seconds] { *seconds = 0; timeLbl->setText("00:00:00"); });
+  tl->addWidget(timerLbl);
+  tl->addWidget(timePlay);
+  tl->addWidget(timeReset);
+  tl->addWidget(timeLbl);
+  statusBar()->addWidget(timerBox);
+  auto* spacer = new QWidget;
+  spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  statusBar()->addWidget(spacer, 1);
   auto* aids = new QWidget;
   aids->setObjectName("aids");
   auto* al = new QHBoxLayout(aids);
   al->setContentsMargins(0, 0, 8, 0);
-  al->setSpacing(2);
-  auto toggle = [al](const QString& text, const char* icon, bool on, const QString& tip) {
-    auto* b = new QToolButton;
-    b->setText(text);
-    b->setIcon(svgIcon(icon));
-    b->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    b->setIconSize(QSize(15, 15));
-    b->setCheckable(true);
+  al->setSpacing(12);
+  auto toggle = [al](const QString& text, bool on, const QString& tip) {
+    auto* b = new QCheckBox(text);
+    b->setObjectName("aidCheck");
     b->setChecked(on);
-    b->setObjectName("statusToggle");
-    b->setToolTip("<b>" + text + "</b><br>" + tip);
+    b->setToolTip(tip);
     al->addWidget(b);
     return b;
   };
-  snapBtn_ = toggle("Grid Snap", "magnet", true, "Snap drawing and moving to the grid (Alt = ignore)");
+  snapBtn_ = toggle("Grid Snaps", true, "Snap drawing and moving to the grid (Alt = ignore)");
   auto* snapSize = new QComboBox;
   snapSize->setObjectName("statusCombo");
   snapSize->setToolTip("Grid snap step");
   snapSize->addItems({"0.05 mm", "0.1 mm", "0.25 mm", "0.5 mm", "1 mm"});
   snapSize->setCurrentIndex(2);
   al->addWidget(snapSize);
-  al->addSpacing(6);
-  osnapBtn_ = toggle("Osnap", "crosshair", true, "Snap to curve ends, mid points, centres, quadrants, stones");
-  orthoBtn_ = toggle("Ortho", "border-corners", false, "Draw at 90° steps from the last point");
-  gumballBtn_ = toggle("Gumball", "arrows-move", true, "Move / rotate / scale handles on the selection");
+  orthoBtn_ = toggle("Ortho", false, "Draw at 90° steps from the last point");
+  osnapBtn_ = toggle("Osnaps", true, "Object snaps (the kinds are under the views)");
+  gumballBtn_ = toggle("Gumball", true, "Move / rotate / scale handles on the selection");
   statusBar()->addPermanentWidget(aids);
   auto applySnap = [this, snapSize] {
     double v = snapBtn_->isChecked() ? snapSize->currentText().split(' ')[0].toDouble() : 0;
     for (auto* w : views_) w->setSnap(v);
   };
-  connect(snapBtn_, &QToolButton::toggled, this, applySnap);
+  connect(snapBtn_, &QAbstractButton::toggled, this, applySnap);
   connect(snapSize, &QComboBox::currentIndexChanged, this, applySnap);
-  connect(orthoBtn_, &QToolButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setOrtho(on); });
-  connect(gumballBtn_, &QToolButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setGumball(on); });
-  // osnap kinds
-  auto* osMenu = new QMenu(osnapBtn_);
-  int* mask = new int(Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt);
-  for (auto [name, bit] : std::vector<std::pair<const char*, int>>{{"End", Viewport::End}, {"Mid", Viewport::Mid}, {"Cen", Viewport::Cen}, {"Quad", Viewport::Quad}, {"Near", Viewport::Near}, {"Gem centre", Viewport::GemPt}}) {
-    auto* a = osMenu->addAction(name);
-    a->setCheckable(true);
-    a->setChecked(*mask & bit);
-    connect(a, &QAction::toggled, this, [this, mask, bit](bool on) { *mask = on ? (*mask | bit) : (*mask & ~bit); if (osnapBtn_->isChecked()) for (auto* w : views_) w->setOsnap(*mask); });
-  }
-  osnapBtn_->setMenu(osMenu);
-  osnapBtn_->setPopupMode(QToolButton::MenuButtonPopup);
-  connect(osnapBtn_, &QToolButton::toggled, this, [this, mask](bool on) { for (auto* w : views_) w->setOsnap(on ? *mask : 0); });
+  connect(orthoBtn_, &QAbstractButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setOrtho(on); });
+  connect(gumballBtn_, &QAbstractButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setGumball(on); });
+  connect(osnapBtn_, &QAbstractButton::toggled, this, [this](bool on) { for (auto* w : views_) w->setOsnap(on ? osnapMask_ : 0); });
   status_ = new QLabel;
   status_->setObjectName("stats");
   status_->setToolTip("Watertight: the printed metal is one closed, valid solid. That alone does not make it ready to cast or print:\nAnalyze ▸ Production Check measures walls, prongs, beads and stones against your process.");
@@ -679,16 +812,16 @@ void MainWindow::buildCommands() {
   add("redo", "Redo", "redo", "File", "Edit", false, "Redo (⇧⌘Z)", [this] { doc_->redo(); });
   add("duplicate", "Duplicate", "duplicate", "File", "Edit", false, "Copy the selected object with all its settings (⌘D)", [this] { if (!doc_->selected().isEmpty()) doc_->duplicateNode(doc_->selected()); else setPrompt("Select an object to duplicate"); });
   // GEMS
-  add("library", "Gem Library", "library", "Gems", "Library", true, "Choose cut style and shape visually, set sizes and proportions", [this] { libDock_->show(); libDock_->raise(); });
-  add("gem", "Gem", "gem", "Gems", "Library", true, "A stone at the origin using the Gem Library settings: move it with the gumball", [this] { doc_->addNodeWith("gem", library_->params(), false); });
-  add("customGem", "Custom Gem", "customGem", "Gems", "Library", false, "A gem with exactly the outline of any closed curve", b("customGem"));
+  add("library", "Gem Library", "library", "Gems", "Gem", true, "Choose cut style and shape visually, set sizes and proportions", [this] { showPanel("library"); });
+  add("gem", "Gem", "gem", "Gems", "Gem", true, "A stone at the origin using the Gem Library settings: move it with the gumball", [this] { doc_->addNodeWith("gem", library_->params(), false); });
+  add("customGem", "Custom Gem", "customGem", "Gems", "Gem", false, "A gem with exactly the outline of any closed curve", b("customGem"));
   add("gemsOnCurve", "Gems on Curve", "gemsOnCurve", "Gems", "Placement", true, "Stones along any curve: lines, eternity, taper", withGem("gemsOnCurve"));
   add("gemsOnSurface", "Gems on Surface", "gemsOnSurface", "Gems", "Placement", true, "Click on metal to drop stones exactly where you want", withGem("gemsOnSurface"));
   add("gemsBetweenCurves", "Between 2 Curves", "gemsBetweenCurves", "Gems", "Placement", false, "Stones sized to fill the gap between two curves", b("gemsBetweenCurves"));
   add("gemOnRail", "Gem on Ring Rail", "gemOnRail", "Gems", "Placement", false, "A centre stone above 12 o'clock on a ring rail", b("gemOnRail"));
-  add("halo", "Halo", "halo", "Gems", "Arrange", true, "Small stones, metal and prongs around any centre shape", b("halo"));
-  add("autoPave", "Auto Pavé", "autoPave", "Gems", "Arrange", false, "Fill a region of any surface with packed stones", withGem("autoPave"));
-  add("gemOffsetCurve", "Gem Offset Curve", "gemOffsetCurve", "Gems", "Arrange", false, "A curve following a girdle at a distance", b("gemOffsetCurve"));
+  add("halo", "Halo", "halo", "Gems", "Pavé", true, "Small stones, metal and prongs around any centre shape", b("halo"));
+  add("autoPave", "Auto Pavé", "autoPave", "Gems", "Pavé", false, "Fill a region of any surface with packed stones", withGem("autoPave"));
+  add("gemOffsetCurve", "Gem Offset Curve", "gemOffsetCurve", "Gems", "Pavé", false, "A curve following a girdle at a distance", b("gemOffsetCurve"));
   // SETTINGS
   add("head", "Head", "head", "Settings", "Heads", true, "Prong head on any stone: prongs, basket, rails", b("head"));
   add("prongPlacer", "Prong Placer", "prongPlacer", "Settings", "Prongs", true, "Shared or 2/4/6 prongs for lines and groups of stones", b("prongPlacer"));
@@ -702,72 +835,59 @@ void MainWindow::buildCommands() {
   add("bezel", "Bezel", "bezel", "Settings", "Bezels", true, "Bezel cup for any shape", b("bezel"));
   add("pearlCup", "Pearl Cup", "pearlCup", "Settings", "Pearls", true, "Cup and peg for pearls (optional post)", b("pearlCup"));
   // PAVÉ
-  add("pave_surface", "Gems on Surface", "gemsOnSurface", "Pavé", "Place", true, "Click on metal to drop stones", withGem("gemsOnSurface"));
-  add("pave_auto", "Auto Pavé", "autoPave", "Pavé", "Place", true, "Fill a region with packed stones", withGem("autoPave"));
-  add("pave_curve", "Gems on Curve", "gemsOnCurve", "Pavé", "Place", false, "Stones along a curve", withGem("gemsOnCurve"));
-  add("pave_beads", "Pavé Prongs", "paveBeads", "Pavé", "Prongs", true, "Beads between neighbouring stones", b("paveBeads"));
-  add("pave_prongs", "Prong Placer", "prongPlacer", "Pavé", "Prongs", false, "Shared prongs along lines of stones", b("prongPlacer"));
-  add("pave_cutter", "Gem Cutter", "gemCutter", "Pavé", "Seats", false, "Cutter solids for the stones (boolean them yourself)", b("gemCutter"));
-  add("pave_channel", "Channel Cutter", "channelCutter", "Pavé", "Seats", false, "One channel cutter along a line of stones", b("channelCutter"));
   // RING
-  add("ringRail", "Ring Rail", "ringRail", "Ring", "Size", true, "Finger size in 12 regional systems", b("ringRail"));
-  add("outsideRingRail", "Outside Rail", "outsideRail", "Ring", "Size", false, "Outer rail with top/side/bottom thickness", b("outsideRingRail"));
-  add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Ring", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
-  add("profilePlacer", "Profile Placer", "profilePlacer", "Ring", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
-  add("sweep1", "Sweep 1", "sweep1", "Ring", "Shank", false, "Sweep profiles along a curve", b("sweep1"));
-  add("signet", "Signet Ring", "ringRail", "Ring", "Shank", false, "Flat-top signet / award ring", b("signet"));
-  add("ring_gem", "Gem on Ring Rail", "gemOnRail", "Ring", "Stones", false, "Centre stone above 12 o'clock", b("gemOnRail"));
-  add("scoop", "Scoop", "scoop", "Ring", "Weight", true, "Hollow out the inside to save metal", b("scoop"));
+  add("ringRail", "Ring Rail", "ringRail", "Tools", "Ring Rails", true, "Finger size in 12 regional systems", b("ringRail"));
+  add("outsideRingRail", "Outside Rail", "outsideRail", "Tools", "Ring Rails", false, "Outer rail with top/side/bottom thickness", b("outsideRingRail"));
+  add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Tools", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
+  add("profilePlacer", "Profile Placer", "profilePlacer", "Tools", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
+  add("sweep1", "Sweep 1", "sweep1", "Surface", "Sweep", false, "Sweep profiles along a curve", b("sweep1"));
+  add("signet", "Signet Ring", "ringRail", "Tools", "Shank", false, "Flat-top signet / award ring", b("signet"));
+  add("scoop", "Scoop", "scoop", "Tools", "Shank", true, "Hollow out the inside to save metal", b("scoop"));
   // CURVES
-  add("drawnCurve", "Curve", "drawnCurve", "Curves", "Draw", true, "Click points for a smooth curve", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve: click the first point again to close"); });
-  add("polyline", "Polyline", "polyline", "Curves", "Draw", false, "Click points for straight segments", [this] { startDraw(Viewport::Tool::Polyline, "drawnCurve", "Click points for a polyline: click the first point again to close"); });
-  add("line", "Line", "line", "Curves", "Draw", false, "Two clicks", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end"); });
-  add("circle", "Circle", "circle", "Curves", "Draw", true, "Centre, then radius", b("circle"));
-  add("arc", "Arc", "arc", "Curves", "Draw", false, "Centre, start, end", b("arc"));
-  add("ellipse", "Ellipse", "ellipse", "Curves", "Draw", false, "Centre, then a corner", b("ellipse"));
-  add("rectangle", "Rectangle", "rectangle", "Curves", "Draw", false, "Corner to corner", b("rectangle"));
-  add("polygon", "Polygon", "polygon", "Curves", "Draw", false, "Centre, then a corner", b("polygon"));
-  add("offsetCurve", "Offset", "offsetCurve", "Curves", "Edit", true, "Parallel copy of a closed curve", b("offsetCurve"));
-  add("curveOnObject", "Curve on Object", "curveOnObject", "Curves", "Edit", false, "Project a curve onto a surface", b("curveOnObject"));
-  add("curves_gemoffset", "Gem Offset Curve", "gemOffsetCurve", "Curves", "Edit", false, "Curve around a girdle", b("gemOffsetCurve"));
+  add("drawnCurve", "Curve", "drawnCurve", "Curve", "Draw", true, "Click points for a smooth curve", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve: click the first point again to close"); });
+  add("polyline", "Polyline", "polyline", "Curve", "Draw", false, "Click points for straight segments", [this] { startDraw(Viewport::Tool::Polyline, "drawnCurve", "Click points for a polyline: click the first point again to close"); });
+  add("line", "Line", "line", "Curve", "Draw", false, "Two clicks", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end"); });
+  add("circle", "Circle", "circle", "Curve", "Draw", true, "Centre, then radius", b("circle"));
+  add("arc", "Arc", "arc", "Curve", "Draw", false, "Centre, start, end", b("arc"));
+  add("ellipse", "Ellipse", "ellipse", "Curve", "Draw", false, "Centre, then a corner", b("ellipse"));
+  add("rectangle", "Rectangle", "rectangle", "Curve", "Draw", false, "Corner to corner", b("rectangle"));
+  add("polygon", "Polygon", "polygon", "Curve", "Draw", false, "Centre, then a corner", b("polygon"));
+  add("offsetCurve", "Offset", "offsetCurve", "Curve", "Edit", true, "Parallel copy of a closed curve", b("offsetCurve"));
+  add("curveOnObject", "Curve on Object", "curveOnObject", "Curve", "Edit", false, "Project a curve onto a surface", b("curveOnObject"));
   // SOLIDS
-  add("extrude", "Extrude", "extrude", "Solids", "From Curves", true, "Closed curve → plate; open → wall", b("extrude"));
-  add("revolve", "Revolve", "revolve", "Solids", "From Curves", false, "Spin a profile around an axis", b("revolve"));
-  add("loft", "Loft", "loft", "Solids", "From Curves", false, "Solid through several closed curves", b("loft"));
-  add("pipe", "Pipe", "pipe", "Solids", "From Curves", false, "Round wire along a curve", b("pipe"));
-  add("solids_sweep", "Sweep 1", "sweep1", "Solids", "From Curves", false, "Profiles along a curve", b("sweep1"));
-  add("sphere", "Sphere", "sphere", "Solids", "Primitives", false, "Beads and balls", b("sphere"));
-  add("box", "Box", "box", "Solids", "Primitives", false, "Bars and plates", b("box"));
-  add("cylinder", "Cylinder", "cylinder", "Solids", "Primitives", false, "Posts, tubes, cones", b("cylinder"));
-  add("torus", "Torus", "torus", "Solids", "Primitives", false, "Round-wire rings", b("torus"));
-  add("text", "Text", "text", "Solids", "Primitives", true, "Solid letters in any installed font", b("text"));
-  add("milgrain", "Milgrain", "milgrain", "Solids", "Details", false, "Tiny beads along a curve", b("milgrain"));
-  add("rope", "Rope", "rope", "Solids", "Details", false, "Twisted strands along a curve", b("rope"));
-  add("objectsOnCurve", "Objects on Curve", "objectsOnCurve", "Solids", "Details", false, "Copies of an object along a curve", b("objectsOnCurve"));
-  add("union", "Union", "union", "Solids", "Boolean", true, "Join solids", [this] { runBuilder("boolean", {{"op", std::string("union")}}); });
-  add("difference", "Difference", "difference", "Solids", "Boolean", false, "Cut solids away", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
-  add("intersection", "Intersection", "intersection", "Solids", "Boolean", false, "Keep the overlap", [this] { runBuilder("boolean", {{"op", std::string("intersection")}}); });
+  add("extrude", "Extrude", "extrude", "Surface", "From Curves", true, "Closed curve → plate; open → wall", b("extrude"));
+  add("revolve", "Revolve", "revolve", "Surface", "From Curves", false, "Spin a profile around an axis", b("revolve"));
+  add("loft", "Loft", "loft", "Surface", "From Curves", false, "Solid through several closed curves", b("loft"));
+  add("pipe", "Pipe", "pipe", "Solid", "Along Curves", false, "Round wire along a curve", b("pipe"));
+  add("sphere", "Sphere", "sphere", "Solid", "Primitives", false, "Beads and balls", b("sphere"));
+  add("box", "Box", "box", "Solid", "Primitives", false, "Bars and plates", b("box"));
+  add("cylinder", "Cylinder", "cylinder", "Solid", "Primitives", false, "Posts, tubes, cones", b("cylinder"));
+  add("torus", "Torus", "torus", "Solid", "Primitives", false, "Round-wire rings", b("torus"));
+  add("text", "Text", "text", "Tools", "Text", true, "Solid letters in any installed font", b("text"));
+  add("milgrain", "Milgrain", "milgrain", "Solid", "Along Curves", false, "Tiny beads along a curve", b("milgrain"));
+  add("rope", "Rope", "rope", "Solid", "Along Curves", false, "Twisted strands along a curve", b("rope"));
+  add("objectsOnCurve", "Objects on Curve", "objectsOnCurve", "Solid", "Along Curves", false, "Copies of an object along a curve", b("objectsOnCurve"));
+  add("union", "Union", "union", "Solid", "Boolean", true, "Join solids", [this] { runBuilder("boolean", {{"op", std::string("union")}}); });
+  add("difference", "Difference", "difference", "Solid", "Boolean", false, "Cut solids away", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
+  add("intersection", "Intersection", "intersection", "Solid", "Boolean", false, "Keep the overlap", [this] { runBuilder("boolean", {{"op", std::string("intersection")}}); });
   // TRANSFORM
   add("transform", "Move / Rotate / Scale", "transform", "Transform", "Position", true, "Exact numeric move/rotate/scale as its own history step", b("transform"));
   add("resetxf", "Reset Gumball", "rotate", "Transform", "Position", false, "Clear the selected object's move/rotate/scale", [this] { if (!doc_->selected().isEmpty()) { doc_->setParams(doc_->selected(), {{"_xf", std::string()}, {"_s", 1.0}}); refreshProperties(); } });
   add("mirror", "Mirror", "mirror", "Transform", "Copies", true, "Mirror image (earring pairs)", b("mirror"));
   add("polarArray", "Polar Array", "polarArray", "Transform", "Copies", false, "Copies around an axis", b("polarArray"));
   add("linearArray", "Linear Array", "linearArray", "Transform", "Copies", false, "Copies in a line", b("linearArray"));
-  add("xf_objects", "Objects on Curve", "objectsOnCurve", "Transform", "Copies", false, "Copies along a curve", b("objectsOnCurve"));
   add("bend", "Bend", "bend", "Transform", "Deform", true, "Bend a flat piece into an arc", b("bend"));
   add("twist", "Twist", "twist", "Transform", "Deform", false, "Twist around Z", b("twist"));
   add("taper", "Taper", "taper", "Transform", "Deform", false, "Scale from bottom to top", b("taper"));
   add("flowCurve", "Flow along Curve", "flowCurve", "Transform", "Deform", false, "Bend a piece to follow a curve", b("flowCurve"));
   // FINDINGS
-  add("bail", "Bail", "bail", "Findings", "Hang", true, "Bail on top of a pendant", b("bail"));
-  add("jumpRing", "Jump Ring", "jumpRing", "Findings", "Hang", false, "Round or oval jump ring", b("jumpRing"));
-  add("earringPost", "Earring Post", "earringPost", "Findings", "Earrings", true, "Post behind a stone or part", b("earringPost"));
-  add("chain", "Chain", "chain", "Findings", "Chains", true, "Cable, rolo or box chain along a curve", b("chain"));
+  add("bail", "Bail", "bail", "Settings", "Bails", true, "Bail on top of a pendant", b("bail"));
+  add("jumpRing", "Jump Ring", "jumpRing", "Tools", "Findings", false, "Round or oval jump ring", b("jumpRing"));
+  add("earringPost", "Earring Post", "earringPost", "Tools", "Findings", true, "Post behind a stone or part", b("earringPost"));
+  add("chain", "Chain", "chain", "Tools", "Findings", true, "Cable, rolo or box chain along a curve", b("chain"));
   // CUTTERS
   add("gemCutter", "Gem Cutter", "gemCutter", "Cutters", "Seats", true, "Seat cutters for stones (red tools)", b("gemCutter"));
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
-  add("cut_difference", "Boolean Cut", "difference", "Cutters", "Apply", true, "Cut tools out of metal", [this] { runBuilder("boolean", {{"op", std::string("difference")}}); });
-  add("cut_scoop", "Scoop", "scoop", "Cutters", "Apply", false, "Hollow the inside", b("scoop"));
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
   add("thickness", "Thickness", "thickness", "Analyze", "Measure", true, "Click any metal to read its wall thickness", [this] { cancelCommand(); setToolAll(Viewport::Tool::Thickness); setPrompt("Click on the metal to read its thickness"); });
@@ -775,8 +895,8 @@ void MainWindow::buildCommands() {
       "Walls, prongs, beads and stones against the limits for your casting or printing process", [this] { productionCheck(); }, true);
   add("clash", "Clash Check", "clash", "Analyze", "Check", true, "Stones touching metal or each other", [this] { clashCheck(); }, true);
   add("an_report", "Tech Report", "techReport", "Analyze", "Reports", true, "PDF for the bench and the client", [this] { techReport(); }, true);
-  add("an_gems", "Gem Report", "gemReport", "Analyze", "Reports", false, "Show the stone list", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "gemreport") { d->show(); d->raise(); } });
-  add("an_metal", "Metal Weights", "metalWeights", "Analyze", "Reports", false, "Weight in every alloy", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "metalweights") { d->show(); d->raise(); } });
+  add("an_gems", "Gem Report", "gemReport", "Analyze", "Reports", false, "Show the stone list", [this] { showPanel("gemreport"); });
+  add("an_metal", "Metal Weights", "metalWeights", "Analyze", "Reports", false, "Weight in every alloy", [this] { showPanel("metalweights"); });
   // VIEW
   add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
   add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
@@ -810,8 +930,6 @@ void MainWindow::buildCommands() {
   add("ws_save", "Save Workspace As…", "save", "View", "Workspaces", false, "Keep this arrangement of views and panels as a new workspace", [this] { newWorkspace(); }, true);
   add("ws_reset", "Reset Workspace", "undo", "View", "Workspaces", false, "Put this workspace back to how Facet arranges it", [this] { resetWorkspace(); });
   add("v_frame", "Frame All", "frame", "View", "Viewports", true, "Fit the design in every view", [this] { for (auto* v : views_) v->frameAll(); });
-  add("v_library", "Gem Library", "library", "View", "Panels", false, "Show / hide", [this] { libDock_->setVisible(!libDock_->isVisible()); });
-  add("v_layers", "Layers", "layers", "View", "Panels", false, "Show the layers", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "layers") { d->show(); d->raise(); } });
 }
 
 void MainWindow::runCommand(const QString& id) {
@@ -825,7 +943,12 @@ void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QStr
     Node* e = doc_->node(doc_->editing());
     t = e ? QString("<b>%1</b>  ·  adjust it in the panel or the view, then <b>Enter</b> to accept  ·  <b>Esc</b> to cancel").arg(qs(e->name)) : QString();
   }
-  promptLabel_->setText(t.isEmpty() ? QString() : "▶  " + t);
+  promptLabel_->setText(t.isEmpty() ? QString("Command:") : t);
+  if (!t.isEmpty()) {  // MatrixGold's history: every prompt once
+    QString plain = t;
+    plain.remove(QRegularExpression("<[^>]*>"));
+    if (cmdHistory_->document()->lastBlock().text() != plain) cmdHistory_->appendPlainText(plain);
+  }
   // quiet when idle (Blender's header shows nothing), gold only while a command needs you
   promptBar_->setProperty("active", !t.isEmpty());
   promptBar_->style()->unpolish(promptBar_);
@@ -1109,26 +1232,94 @@ void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
 }
 
 void MainWindow::buildToolbar() {
-  auto* tb = new QToolBar("Tools", this);
-  tb->setObjectName("leftTools");
-  tb->setOrientation(Qt::Vertical);
-  tb->setIconSize(QSize(18, 18));
-  tb->setMovable(false);
-  addToolBar(Qt::LeftToolBarArea, tb);
-  // Blender's tool shelf: the handful of tools used all day. Everything else: the ribbon, Shift+A, F3.
-  for (const char* id : {"select", "move", "rotate", "scale", "|", "drawnCurve", "circle", "|", "ringFromCurve", "|", "library", "gemsOnSurface", "|", "measure"}) {
-    if (std::string(id) == "|") { tb->addSeparator(); continue; }
-    if (std::string(id) == "select") { tb->addAction(commandIcon("select"), "Select (Esc)", this, [this] { cancelCommand(); })->setToolTip("<b>Select</b>  Esc"); continue; }
-    static const std::map<std::string, std::pair<const char*, char>> modal = {{"move", {"arrows-move", 'G'}}, {"rotate", {"rotate", 'R'}}, {"scale", {"resize", 'S'}}};
-    if (auto m = modal.find(id); m != modal.end()) {
-      const char k = m->second.second;
-      tb->addAction(svgIcon(m->second.first), id, this, [this, k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first"); })
-          ->setToolTip(QString("<b>%1</b>  %2<br>X / Y / Z lock an axis · type a value · Enter").arg(QString(id).replace(0, 1, QString(id)[0].toUpper())).arg(k));
-      continue;
-    }
+  // MatrixGold has no tool strip: select / move / rotate / scale lead the Quick Commands grid, the rest is the ribbon
+  auto modal = [this](const char* label, const char* icon, char k, const QString& tip) {
+    Command c{QString(label).toLower(), label, tip, "", "", svgIcon(icon), false, [this, k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first"); }};
+    return c;
+  };
+  std::vector<Command> extra{
+      Command{"select", "Select", "Select objects (Esc)", "", "", commandIcon("select"), false, [this] { cancelCommand(); }},
+      modal("Move", "arrows-move", 'G', "Move (G) · X / Y / Z lock an axis · type a value · Enter"),
+      modal("Rotate", "rotate", 'R', "Rotate (R) · X / Y / Z axis · type degrees · Enter"),
+      modal("Scale", "resize", 'S', "Scale (S) · type a factor · Enter")};
+  quickPanel_->build(cmds_, {"undo", "redo", "duplicate", "library", "gem", "gemsOnSurface", "gemsOnCurve", "head", "prongPlacer", "ringRail",
+                             "ringFromCurve", "profilePlacer", "sweep1", "drawnCurve", "circle", "offsetCurve", "union", "difference", "mirror",
+                             "polarArray", "measure", "thickness", "v_frame"}, extra);
+}
+
+void MainWindow::buildTopMenus() {
+  // Every application's menus, in the window after the logo: File · Edit · View · Window · Help
+  auto menuButton = [this](const QString& title) {
+    auto* b = new QToolButton;
+    b->setObjectName("topMenu");
+    b->setText(title);
+    b->setPopupMode(QToolButton::InstantPopup);
+    auto* m = new QMenu(b);
+    m->setToolTipsVisible(true);
+    b->setMenu(m);
+    ribbon_->addMenuWidget(b);
+    return m;
+  };
+  auto cmd = [this](QMenu* m, const QString& id, const QKeySequence& key = {}) {
     for (auto& c : cmds_)
-      if (c.id == id) { tb->addAction(c.icon, c.label, this, [this, cid = c.id] { runCommand(cid); })->setToolTip(QString("<b>%1</b><br>%2").arg(c.label, c.tip)); break; }
+      if (c.id == id) {
+        auto* a = m->addAction(c.icon, c.label, this, [this, id] { runCommand(id); });
+        a->setToolTip(c.tip);
+        if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutVisibleInContextMenu(true); }
+        return;
+      }
+  };
+  QMenu* file = menuButton("File");
+  cmd(file, "new", QKeySequence::New);
+  cmd(file, "open", QKeySequence::Open);
+  QMenu* tpl = file->addMenu(svgIcon("artboard"), "New from Template");
+  for (auto& c : cmds_) if (c.id.startsWith("tpl_")) cmd(tpl, c.id);
+  file->addSeparator();
+  cmd(file, "save", QKeySequence::Save);
+  cmd(file, "saveas", QKeySequence::SaveAs);
+  file->addSeparator();
+  cmd(file, "import");
+  QMenu* exp = file->addMenu(svgIcon("file-export"), "Export");
+  for (auto& c : cmds_) if (c.tab == "File" && c.group == "Exchange" && c.id != "import") cmd(exp, c.id);
+  QMenu* rep = file->addMenu(svgIcon("file-certificate"), "Reports");
+  for (auto& c : cmds_) if (c.tab == "File" && c.group == "Report") cmd(rep, c.id);
+  QMenu* edit = menuButton("Edit");
+  cmd(edit, "undo", QKeySequence::Undo);
+  cmd(edit, "redo", QKeySequence::Redo);
+  edit->addSeparator();
+  cmd(edit, "duplicate");
+  edit->addAction(svgIcon("adjustments"), "Edit Selected   F5", this, [this] { editSelected(); });
+  edit->addAction(svgIcon("trash"), "Delete   X", this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); });
+  edit->addSeparator();
+  edit->addAction(svgIcon("search"), "Find Command   F3", this, [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
+  QMenu* view = menuButton("View");
+  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
+  view->addSeparator();
+  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Viewports") cmd(view, c.id);
+  view->addSeparator();
+  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Areas") cmd(view, c.id);
+  view->addSeparator();
+  view->addAction("Fold the Command Row   Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
+  QMenu* win = menuButton("Window");
+  cmd(win, "newwindow");
+  win->addSeparator();
+  QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
+  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Workspaces") cmd(ws, c.id);
+  win->addSeparator();
+  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"layers", "Layers"}, {"display", "Display Modes"},
+                                                                   {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {
+    auto* a = win->addAction(title);
+    a->setCheckable(true);
+    connect(win, &QMenu::aboutToShow, a, [this, a, id] { a->setChecked(docks_.at(id)->isVisible()); });
+    connect(a, &QAction::triggered, this, [this, id](bool on) { docks_.at(id)->setVisible(on); });
   }
+  win->addSeparator();
+  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"library", "Gem Library"}, {"info", "Info"}, {"metalweights", "Metal Weights"},
+                                                                   {"gemreport", "Gem Report"}, {"production", "Production Check"}})
+    win->addAction(title, this, [this, id] { showPanel(id); });
+  QMenu* help = menuButton("Help");
+  help->addAction("Keys: G move · R rotate · S scale · Tab / F5 edit · Shift+A add · F3 search · Z shading · ` views · T panels · Ctrl+F1 command row", this, [] {});
+  help->addAction("About Facet", this, [this] { QMessageBox::about(this, "Facet", "<b>Facet</b><br>Parametric jewellery CAD."); });
 }
 
 void MainWindow::buildMenus() {
@@ -1148,11 +1339,12 @@ void MainWindow::buildMenus() {
   menuBtn->setAutoRaise(true);
   menuBtn->setPopupMode(QToolButton::InstantPopup);
   menuBtn->setMenu(all);
-  ribbon_->addLeadingWidget(menuBtn);
+  menuBtn->setParent(this);  // menus + their shortcuts stay; the main menu button shows them (no second ☰)
+  menuBtn->hide();
   auto top = [all](const QString& title) { return all->addMenu(title); };
 #endif
   QMap<QString, QMenu*> menus;
-  for (const char* m : {"File", "Edit", "Gems", "Settings", "Pavé", "Ring", "Curves", "Solids", "Transform", "Findings", "Cutters", "Analyze", "View"}) menus[m] = top(m);
+  for (const char* m : {"File", "Edit", "Curve", "Surface", "Solid", "Tools", "Gems", "Settings", "Cutters", "Transform", "Analyze", "View"}) menus[m] = top(m);
   for (auto& c : cmds_) {
     QString tab = c.tab;
     if (c.id == "undo" || c.id == "redo" || c.id == "duplicate") tab = "Edit";
@@ -1253,7 +1445,7 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [cycle] { cycle(1); });
   key(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [cycle] { cycle(-1); });
   key(QKeySequence(Qt::Key_N), [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "properties") d->setVisible(!d->isVisible()); });
-  key(QKeySequence(Qt::Key_T), [this] { for (auto* t : findChildren<QToolBar*>()) if (t->objectName() == "leftTools") t->setVisible(!t->isVisible()); });
+  key(QKeySequence(Qt::Key_T), [this] { const bool on = !docks_.at("quick")->isVisible(); for (const char* id : {"quick", "layers", "display"}) docks_.at(id)->setVisible(on); });
   // views: Blender numbers (emulated numpad on Mac keyboards) and the ` pie
   auto setKind = [this](Viewport::ViewKind k) { if (view_) { view_->setViewKind(k); view_->frameAll(); } };
   key(QKeySequence(Qt::Key_1), [=] { setKind(Viewport::ViewKind::Front); });
@@ -1379,8 +1571,7 @@ std::optional<ProductionReport> MainWindow::runProductionCheck(const QString& pu
 }
 
 void MainWindow::productionCheck() {
-  prodDock_->show();
-  prodDock_->raise();
+  showPanel("production");
   const auto rep = runProductionCheck("checking");
   if (!rep) return;
   statusBar()->showMessage(QString("Production check: %1 failed, %2 to review, %3 passed").arg(rep->fails()).arg(rep->warnings()).arg(int(rep->checks.size()) - rep->fails() - rep->warnings()), 6000);
@@ -1564,6 +1755,17 @@ void MainWindow::refreshHistory() {
     f.setBold(qs(it->id) == doc_->editing());
     item->setFont(0, f);
   }
+  if (histFilter_) {  // search + All / Selected / Visible
+    const QString f = histFilter_->text().trimmed();
+    const int mode = histShow_->checkedId();
+    int r = 0;
+    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it, ++r) {
+      bool show = f.isEmpty() || qs(it->name).contains(f, Qt::CaseInsensitive);
+      if (mode == 1) show = show && qs(it->id) == doc_->selected();
+      if (mode == 2) show = show && it->visible;
+      history_->topLevelItem(r)->setHidden(!show);
+    }
+  }
   // select a tick later: rows added and selected in one go make Qt's macOS accessibility read a stale row count
   QTimer::singleShot(0, this, [this] {
     refreshingHistory_ = true;
@@ -1591,7 +1793,7 @@ static QWidget* foldSection(const QString& title, QLayout* body, bool openByDefa
   auto* inner = new QWidget;
   inner->setObjectName("foldBody");
   inner->setLayout(body);
-  body->setContentsMargins(8, 6, 4, 10);
+  body->setContentsMargins(2, 6, 2, 10);
   const QString key = "ui/fold/" + title;
   const bool open = QSettings().value(key, openByDefault).toBool();
   auto apply = [head, inner, title](bool on) { head->setText(QString(on ? "▾  " : "▸  ") + title); inner->setVisible(on); };
@@ -1608,7 +1810,7 @@ void MainWindow::refreshProperties() {
   auto* page = new QWidget;
   page->setObjectName("propsPage");
   auto* pv = new QVBoxLayout(page);
-  pv->setContentsMargins(10, 8, 10, 10);
+  pv->setContentsMargins(8, 8, 8, 10);
   pv->setSpacing(8);
   auto* form = new QFormLayout;
   form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -1873,8 +2075,19 @@ void MainWindow::refreshProperties() {
   // fields fit the panel's width instead of the longest choice in a list (no sideways scrolling in a narrow panel)
   for (auto* cb : page->findChildren<QComboBox*>()) {
     cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    cb->setMinimumContentsLength(6);
+    cb->setMinimumContentsLength(4);
   }
+  // labels never push the fields off the panel: at most ~45 % of the width, wrapping onto a second line if needed
+  for (QFormLayout* fl : {form, xf})
+    for (int r = 0; r < fl->rowCount(); r++)
+      if (auto* it = fl->itemAt(r, QFormLayout::LabelRole); it && it->widget())
+        if (auto* lab = qobject_cast<QLabel*>(it->widget())) {
+          const int natural = lab->fontMetrics().horizontalAdvance(lab->text()) + 4;
+          lab->setWordWrap(natural > 112);   // only labels too long for one line wrap
+          lab->setMinimumWidth(std::min(natural, 112));
+          lab->setMaximumWidth(112);
+          lab->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        }
   props_->setWidget(page);
 }
 
@@ -2069,6 +2282,7 @@ void MainWindow::refreshTitle() {
   setWindowTitle(name + (doc_->dirty() ? " •" : "") + " — Facet");
 #endif
   setWindowFilePath(doc_->path());
+  if (fileLabel_) fileLabel_->setText(name + (doc_->dirty() ? "  •" : ""));
 }
 
 bool MainWindow::confirmDiscard() {
@@ -2122,7 +2336,7 @@ void MainWindow::exportStl(bool withGems, bool threeMf) {
       QAbstractButton* review = box.addButton("Show in Views", QMessageBox::ActionRole);
       box.setDefaultButton(rep->fails() ? QMessageBox::No : QMessageBox::Yes);
       box.exec();
-      if (box.clickedButton() == review) { prodDock_->show(); prodDock_->raise(); return; }
+      if (box.clickedButton() == review) { showPanel("production"); return; }
       if (box.clickedButton() != box.button(QMessageBox::Yes)) return;
     }
     scale = 1 + rules.shrinkage / 100;

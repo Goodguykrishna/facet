@@ -27,6 +27,10 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QToolButton>
+#include <QToolTip>
+#include <QButtonGroup>
+#include <QTreeWidget>
+#include <QTabBar>
 #include <set>
 #include <QElapsedTimer>
 #include <QScreen>
@@ -129,6 +133,62 @@ QPushButton#pieBtn { background: #2b2b30; color: #eee; border: 1px solid #4a4a52
 QPushButton#pieBtn:hover { background: #4772b3; border-color: #4772b3; }
 QLabel#pieTitle { color: #d4b35a; font-weight: 700; background: #1d1d20; border-radius: 8px; padding: 4px 10px; }
 QLabel#keyHints { color: #85858d; font-size: 11px; padding-left: 12px; }
+
+/* Blender shell: top bar menus, workspace tabs, icon-tab columns, tool strip fly-outs */
+QToolButton#topMenu { color: #cfcfd4; font-size: 12px; padding: 3px 8px; border-radius: 4px; min-width: 0; }
+QToolButton#topMenu:hover, QToolButton#topMenu:pressed { background: #3a3a40; color: #fff; }
+QToolButton#topMenu::menu-indicator { image: none; width: 0; }
+QTabBar#wsTabs::tab { background: transparent; color: #9b9ba3; padding: 4px 12px; margin: 3px 1px 0 1px; border: 0; border-radius: 5px; font-size: 12px; }
+QTabBar#wsTabs::tab:hover { color: #fff; background: #2f2f35; }
+QTabBar#wsTabs::tab:selected { color: #fff; background: #3a3a42; }
+QWidget#iconTabs { background: #1f1f23; border-right: 1px solid #18181b; }
+QToolButton#iconTab { padding: 5px; border-radius: 5px; min-width: 0; background: transparent; }
+QToolButton#iconTab:hover { background: #2f2f35; }
+QToolButton#iconTab:checked { background: #3a3a42; }
+QStackedWidget#propsStack { background: #26262a; }
+QLabel#panelTitle { color: #e8e8ea; font-size: 13px; font-weight: 600; padding: 2px 2px 0 2px; }
+QLabel#listHeading { color: #85858d; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 8px 4px 3px 4px; text-transform: uppercase; }
+QToolButton#cmdRow { color: #dcdcdf; text-align: left; padding: 4px 6px; border-radius: 4px; min-width: 0; }
+QToolButton#cmdRow:hover { background: #34343a; color: #fff; }
+QLineEdit#panelFilter { background: #1d1d20; border: 1px solid #333338; border-radius: 4px; padding: 3px 6px; }
+QToolButton#catButton { padding: 4px; border-radius: 5px; min-width: 0; }
+QToolButton#catButton::menu-indicator { image: none; width: 0; }
+QToolButton#catButton:hover, QToolButton#catButton:pressed { background: #3a3a42; }
+QMenu#flyout { padding: 4px; }
+QLabel#flyoutTitle { color: #f0f0f2; font-weight: 700; font-size: 12px; padding: 6px 10px 4px 10px; }
+QLabel#flyoutGroup { color: #7d7d85; font-weight: 700; font-size: 10px; letter-spacing: 0.6px; padding: 8px 10px 2px 10px; }
+QMenu#flyout::item { padding: 5px 24px 5px 8px; }
+
+/* MatrixGold-style ribbon row */
+QToolButton#mainMenu { padding: 3px 6px; border-radius: 5px; min-width: 0; }
+QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; }
+QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
+QToolButton#rowCmd { color: #d6d6da; font-size: 10px; padding: 3px 2px 2px 2px; border-radius: 5px; }
+QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QToolButton#rowCmd:pressed { background: #4772b3; }
+QFrame#ribbonDivider { background: #3a3a40; margin: 8px 0; }
+
+QToolButton#quickCmd { padding: 4px; border-radius: 5px; min-width: 0; }
+QToolButton#quickCmd:hover { background: #3a3a42; }
+QToolButton#displayMode { color: #c9c9ce; font-size: 10px; padding: 4px; border-radius: 6px; min-width: 0; }
+QToolButton#displayMode:checked { background: #34405a; color: #fff; }
+QToolButton#displayMode:hover { background: #3a3a42; }
+
+/* MatrixGold bottom: snap row, history, command line, status */
+QWidget#snapRow { background: #222226; border-top: 1px solid #18181b; }
+QCheckBox#snapKind, QCheckBox#aidCheck { color: #c9c9ce; font-size: 11px; spacing: 4px; }
+QPlainTextEdit#cmdHistory { background: #1d1d20; color: #8f8f97; border: 0; border-top: 1px solid #18181b; font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 2px 6px; }
+QWidget#promptBar { border-top: 1px solid #18181b; }
+QLabel#prompt { color: #c9c9ce; font-size: 12px; font-weight: 600; padding: 0 4px; }
+QWidget#promptBar[active="true"] QLabel#prompt { color: #f0d690; }
+QLabel#fileLabel { color: #c9c9ce; padding: 0 8px; }
+QLabel#statusMuted { color: #85858d; }
+QLabel#timerText { color: #c9c9ce; font-family: Menlo, Consolas, monospace; font-size: 11px; }
+QToolButton#timerBtn { padding: 2px; border-radius: 4px; min-width: 0; }
+QToolButton#timerBtn:checked { background: #34405a; }
+QRadioButton#histMode { color: #b4b4ba; font-size: 11px; spacing: 5px; }
+QRadioButton#histMode::indicator { width: 11px; height: 11px; border-radius: 6px; border: 1px solid #6a6a72; background: #1d1d20; }
+QRadioButton#histMode::indicator:checked { background: #4772b3; border-color: #7aa0dc; }
 
 /* panels */
 QTabBar::tab { background: #202024; color: #9b9ba3; padding: 5px 12px; border: 0; border-top: 2px solid transparent; }
@@ -482,7 +542,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     w.grab().save(shotDir + "/ws-production.png");
     w.runCommand("ws_stones");
     waitIdle(w);
-    check(w.findChild<QDockWidget*>("gemlibrary")->isVisible(), "Stones workspace: the gem library is open");
+    check(w.propertiesTab() == "library" && w.findChild<QDockWidget*>("properties")->isVisible(), "Stones workspace: the Gem Library tab is open");
     w.grab().save(shotDir + "/ws-stones.png");
     w.runCommand("ws_model");
     waitIdle(w);
@@ -490,27 +550,39 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     w.runCommand("ws_reset");
     waitIdle(w);
     check(ah->areas().size() == 1, "Reset Workspace: one view again");
-    // folded ribbon: a tab opens its commands over the view; choosing one closes them again
-    if (auto* rb = w.findChild<Ribbon*>()) {
-      rb->setFolded(true);
-      waitIdle(w);
-      auto* tabs = rb->findChild<QTabBar*>("ribbonTabs");
-      auto* pages = rb->findChild<QStackedWidget*>("ribbonPages");
-      const int viewTab = tabs ? [&] { for (int i = 0; i < tabs->count(); i++) if (tabs->tabText(i) == "View") return i; return -1; }() : -1;
-      if (tabs && pages && viewTab >= 0) {
-        const QPoint at = tabs->tabRect(viewTab).center();
-        QMouseEvent press(QEvent::MouseButtonPress, at, tabs->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(tabs, &press);
-        QMouseEvent rel(QEvent::MouseButtonRelease, at, tabs->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(tabs, &rel);
-        QApplication::processEvents();
-        check(pages->isVisible(), "folded ribbon: clicking a tab opens its commands");
-        QToolButton* frame = nullptr;
-        for (auto* b : pages->currentWidget()->findChildren<QToolButton*>()) if (b->text() == "Frame All") frame = b;
-        if (frame) frame->click();
-        QApplication::processEvents();
-        check(frame && !pages->isVisible(), "choosing a command closes them");
-      } else check(false, "ribbon tabs found");
+    // MatrixGold layout: category tabs with one command row, the main menu, Quick Commands, Display Modes, the
+    // command line under the views, and Dynamic Commands' search / filter
+    {
+      auto* rb = w.findChild<Ribbon*>();
+      auto* tabs = rb ? rb->findChild<QTabBar*>("ribbonTabs") : nullptr;
+      QStringList names;
+      for (int i = 0; tabs && i < tabs->count(); i++) names << tabs->tabText(i);
+      std::printf("    ribbon tabs: %s\n", qPrintable(names.join(" · ")));
+      check(names.size() >= 10 && !names.contains("File") && names.first() == "Curve" && !names.contains("Pavé"), "ribbon: MatrixGold's categories (Curve first; no File or Pavé tab)");
+      int rows = 0;
+      for (auto* b : rb->findChildren<QToolButton*>("rowCmd")) rows += !b->text().isEmpty();
+      check(rows > 80, "ribbon: every category has its command row");
+      QStringList menuNames, fileItems;
+      for (auto* b : w.findChildren<QToolButton*>("topMenu")) {
+        menuNames << b->text();
+        if (b->text() == "File") for (auto* a : b->menu()->actions()) if (!a->isSeparator()) fileItems << a->text();
+      }
+      std::printf("    menus: %s\n", qPrintable(menuNames.join(" · ")));
+      check(menuNames == QStringList({"File", "Edit", "View", "Window", "Help"}) && fileItems.contains("New") && fileItems.contains("Open") && fileItems.contains("Save"),
+            "top bar: File · Edit · View · Window · Help, with New / Open / Save inside File");
+      int loose = 0;
+      for (auto* b : w.findChildren<QToolButton*>("quickBtn")) loose += b->isVisible();
+      check(loose == 0, "no loose file / undo icons in the top bar");
+      int quick = int(w.findChildren<QToolButton*>("quickCmd").size());
+      check(quick >= 20, "Quick Commands grid");
+      check(w.findChildren<QToolButton*>("displayMode").size() == 3, "Display Modes: Material, Studio, Clay");
+      auto* hist = w.findChild<QLineEdit*>("panelFilter");
+      const int visibleBefore = [&] { int n = 0; auto* t = w.findChild<QTreeWidget*>(); for (int i = 0; t && i < t->topLevelItemCount(); i++) n += !t->topLevelItem(i)->isHidden(); return n; }();
+      if (hist) hist->setText("zzz-no-such");
+      QApplication::processEvents();
+      const int visibleAfter = [&] { int n = 0; auto* t = w.findChild<QTreeWidget*>(); for (int i = 0; t && i < t->topLevelItemCount(); i++) n += !t->topLevelItem(i)->isHidden(); return n; }();
+      if (hist) hist->clear();
+      check(visibleBefore > 0 && visibleAfter == 0, "Dynamic Commands search filters the list");
     }
     // the "viewport-first" measure: the main view's share of the window, at two common window sizes
     const QSize was = w.size();
@@ -546,7 +618,9 @@ static int selftest(MainWindow& w, const QString& shotDir) {
             std::printf("dock %s %dx%d (min %dx%d); ", qPrintable(dk->objectName()), dk->width(), dk->height(), dk->minimumSizeHint().width(), dk->minimumSizeHint().height());
         std::printf("\n");
       }
-      check(share >= 0.70, "the main view takes at least 70 % of the window");
+      // MatrixGold's full layout (left column, command row, command line) costs view: ~50 % at 1440x900, like MatrixGold.
+      // T (left column) and Ctrl+F1 (command row) give it back; this guards the full layout against creeping further.
+      check(share >= (sz.width() < 1600 ? 0.48 : 0.55), "the main view keeps at least MatrixGold's share of the window");
     }
     check(measured1440, "the main view's share was measured in a 1440x900 window");
     w.resize(was);
@@ -629,6 +703,12 @@ int runAudit(MainWindow& w, const QString& dir) {
   for (auto* dk : w.findChildren<QDockWidget*>()) g << "dock " + dk->objectName() + ":" + (dk->isVisible() ? "1" : "0");
   g << QString("windows:%1").arg(MainWindow::windows().size());
   g << QString("dwt:%1").arg(w.dwt_);
+  g << "panel:" + w.propertiesTab();
+  g << QString("tooltip:%1").arg(QToolTip::isVisible() ? QToolTip::text() : QString());
+  { QStringList folds; for (auto* f : w.findChildren<QWidget*>("foldBody")) folds << (f->isVisible() ? "1" : "0"); g << "folds:" + folds.join(""); }
+  { int shown = 0; for (int i = 0; i < w.history_->topLevelItemCount(); i++) shown += !w.history_->topLevelItem(i)->isHidden(); g << QString("historyShown:%1").arg(shown); }
+  g << "workspace:" + w.workspace();
+  if (auto* rb = w.findChild<Ribbon*>()) g << "ribbonTab:" + rb->currentTab() + (rb->folded() ? " folded" : "");
   g << "workspace:" + w.workspace() + " of " + w.workspaceNames().join(",");
   if (auto* pp = w.productionPanel())
     g << QString("production:%1 rows %2").arg(pp->hasCurrentReport() ? pp->report()->fails() * 1000 + pp->report()->warnings() : -1).arg(pp->rowCount());
@@ -713,6 +793,7 @@ int runAudit(MainWindow& w, const QString& dir) {
     if (reset.elapsed() > 3000) std::fprintf(stderr, "audit: slow scene reset %lld ms (ready %d, synced %d)\n", reset.elapsed(), int(d->resultMatchesNodes()), int(w.view_->synced()));
     // put the window in a state where the command has something to do
     if (c.id == "redo") { d->acceptEdit(); d->undo(); }
+    if (c.id == "ws_model" || c.id == "ws_reset") { w.runCommand("ws_stones"); pump(200); if (c.id == "ws_reset") { w.runCommand("ws_model"); pump(100); if (auto* a = w.areaHost()) a->split(a->areas().front(), Qt::Horizontal); pump(100); } }
     if (c.id == "revolve") d->select(d->addNodeWith("circle", {{"d", 3.0}, {"plane", std::string("front")}, {"cx", 6.0}}, false));  // bead profile beside the axis
     if (c.id == "v_material") for (auto* v : w.views_) v->setShading(Viewport::Shading::Clay);
     if (c.id == "v_one") w.runCommand("v_splitH");  // something for "1 View" to undo
@@ -828,7 +909,8 @@ int runAudit(MainWindow& w, const QString& dir) {
     for (auto* b : w.findChildren<QAbstractButton*>()) {
       QWidget* dk = nullptr;  // buttons on a dock tab behind another tab count too (raised before the click)
       for (QWidget* o = b->parentWidget(); o && !dk; o = o->parentWidget()) if (qobject_cast<QDockWidget*>(o)) dk = o;
-      bool skip = !b->isVisibleTo(dk ? dk : static_cast<QWidget*>(&w)) || !b->isEnabled() || b->objectName().startsWith("qt_");
+      bool skip = !b->isVisibleTo(dk ? dk : static_cast<QWidget*>(&w)) || !b->isEnabled() || b->objectName().startsWith("qt_") ||
+                  QString(b->metaObject()->className()) == "QLineEditIconButton";  // Qt's own clear button inside a search box
       for (QObject* o = b; o && !skip; o = o->parent()) skip = o->objectName() == "ribbon";  // pass 1 covered the ribbon
       if (skip) continue;
       QString k = keyOf(b);
@@ -858,6 +940,16 @@ int runAudit(MainWindow& w, const QString& dir) {
       if (!tb || tb->popupMode() == QToolButton::InstantPopup) continue;
     }
     if (b->text().startsWith("Select")) w.setToolAll(Viewport::Tool::Measure);  // Select must have something to end
+    if (b->isCheckable() && b->isChecked() && b->group() && b->group()->exclusive()) {  // a tab already chosen: pick another first
+      for (auto* sib : b->group()->buttons()) if (sib != b) { sib->click(); break; }
+      pump(50);
+    }
+    if (b->isCheckable() && b->isChecked() && b->autoExclusive()) {  // a radio already chosen: pick a sibling first
+      for (auto* sib : b->parentWidget()->findChildren<QAbstractButton*>()) if (sib != b && sib->autoExclusive()) { sib->click(); break; }
+      pump(50);
+    }
+    if (b->text() == "Frame All")
+      for (auto* v : w.views_) { QWheelEvent we(QPointF(60, 60), v->mapToGlobal(QPointF(60, 60)), QPoint(), QPoint(0, 480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false); QApplication::sendEvent(v, &we); }
     pump(50);
     const QStringList before = digest(w);
     std::fprintf(stderr, "audit: button %s\n", qPrintable(key));
