@@ -26,7 +26,7 @@ full Dynamic Commands list (no ⋮ menu per entry).
   (left click) or all viewports (right click).
 - Status bar aids missing: Point / Int / Perp / Tan / Knot / Vertex osnap choices, SmartTrack, Project,
   Record History, Context Menu. (Auto-Hide of consumed inputs exists.)
-- Hotkeys still missing: F4 global centre, Ctrl+F1/F2 mirror. (F5 edit, F6 context menu, F7 grid and Ctrl+C/V/X exist in 0.6.)
+- Hotkeys still missing: F4 global centre. Mirror uses Ctrl+Shift+F1 (X) and Ctrl+F2 (Y); Ctrl+F1 is reserved for folding the ribbon. (F5 edit, F6 context menu, F7 grid and Ctrl+C/V/X exist in 0.6.)
 - Status bar: snap, ortho, object snap and gumball toggles exist in 0.6; SmartTrack, Project and Record History do not.
 
 ## 3. Blender UI: what "like Blender" means

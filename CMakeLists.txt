@@ -65,7 +65,7 @@ endif()
 qt_standard_project_setup()
 
 # headless checks of the open design: atomic save, file limits, exports match the shown design, close mid-build
-qt_add_executable(document_test tests/document_test.cpp src/app/Document.cpp)
+qt_add_executable(document_test tests/document_test.cpp src/app/Document.cpp src/render/RenderSettings.cpp)
 target_link_libraries(document_test PRIVATE facet_core Qt6::Core Qt6::Gui Qt6::Concurrent)
 add_test(NAME document COMMAND document_test)
 
@@ -88,9 +88,11 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/GemLibrary.cpp
   src/app/LayersPanel.cpp
   src/app/ProductionPanel.cpp
+  src/app/RenderStudioPanel.cpp
   src/app/Areas.cpp
   src/app/Perf.cpp
   src/app/Ribbon.cpp
+  src/render/RenderSettings.cpp
   ${APP_ICON})
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon

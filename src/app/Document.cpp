@@ -93,6 +93,12 @@ void Document::setParam(const QString& id, const std::string& key, const Value& 
   if (!live) commit();
 }
 
+void Document::setRenderSettings(const RenderSettings& settings) {
+  renderSettings_ = RenderSettings::fromJson(settings.toJson());
+  dirty_ = true;
+  emit structureChanged();
+}
+
 void Document::defaultLayers() {
   layers_ = {{"metal", "Metal", QColor(232, 192, 104)}, {"gems", "Gems", QColor(120, 190, 255)}, {"curves", "Curves", QColor(40, 40, 40)},
              {"cutters", "Cutters", QColor(205, 60, 50)}, {"default", "Default", QColor(200, 200, 200)}};
@@ -329,9 +335,16 @@ void Document::reset(std::vector<Node> n, QString path) {
   emit designLoaded();
   rebuild();
 }
-void Document::newDesign() { reset({}, {}); }
+void Document::newDesign() {
+  renderSettings_ = RenderSettings{};
+  reset({}, {});
+}
 void Document::newFromTemplate(const std::string& key) {
-  for (auto& t : templates()) if (t.key == key) { reset(t.make(), {}); return; }
+  for (auto& t : templates()) if (t.key == key) {
+    renderSettings_ = RenderSettings{};
+    reset(t.make(), {});
+    return;
+  }
 }
 Kind Document::kindOf(const Node& n) const {
   auto it = result_->kinds.find(n.id);
@@ -454,6 +467,7 @@ bool Document::open(const QString& file, QString* err) {
       layers_.push_back({l["id"].toString(), l["name"].toString(), QColor(l["color"].toString()), l["visible"].toBool(true), l["locked"].toBool(false)});
     }
   }
+  renderSettings_ = RenderSettings::fromJson(o["render"].toObject());
   reset(std::move(nodes), file);
   emit layersChanged();
   return true;
@@ -464,6 +478,7 @@ QByteArray Document::serialize(const QJsonObject& extra) const {
   QJsonArray ls;
   for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
   doc["layers"] = ls;
+  doc["render"] = renderSettings_.toJson();
   for (auto it = extra.begin(); it != extra.end(); ++it) doc[it.key()] = it.value();
   return QJsonDocument(doc).toJson();
 }

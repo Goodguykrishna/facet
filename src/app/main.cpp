@@ -26,7 +26,9 @@
 #include <QAbstractButton>
 #include <QMenu>
 #include <QPushButton>
+#include <QShortcut>
 #include <QToolButton>
+#include <QToolTip>
 #include <set>
 #include <QElapsedTimer>
 #include <QScreen>
@@ -45,6 +47,7 @@
 #include "MainWindow.h"
 #include "Perf.h"
 #include "ProductionPanel.h"
+#include "RenderStudioPanel.h"
 #include "Ribbon.h"
 #include "ScrubField.h"
 #include "Viewport.h"
@@ -442,6 +445,15 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     press(Qt::Key_F7);
     check(!v->gridOn(), "F7 toggles the grid");
     press(Qt::Key_F7);
+    auto shortcutCount = [&](const QKeySequence& sequence) {
+      int count = 0;
+      for (auto* shortcut : w.findChildren<QShortcut*>()) if (shortcut->key() == sequence) count++;
+      return count;
+    };
+    check(shortcutCount(QKeySequence(Qt::CTRL | Qt::Key_F1)) == 1, "Ctrl+F1 has exactly one owner");
+    check(shortcutCount(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F1)) == 1, "Ctrl+Shift+F1 owns mirror X");
+    press(Qt::Key_F3);
+    check(QApplication::focusWidget() == w.findChild<QLineEdit*>("cmdSearch"), "F3 focuses command search");
   }
   {  // areas and workspaces: split / join / maximise, settings carried over, layouts kept per workspace and between windows
     AreaHost* ah = w.areaHost();
@@ -484,6 +496,20 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     waitIdle(w);
     check(w.findChild<QDockWidget*>("gemlibrary")->isVisible(), "Stones workspace: the gem library is open");
     w.grab().save(shotDir + "/ws-stones.png");
+    w.runCommand("ws_render");
+    waitIdle(w);
+    check(w.findChild<QDockWidget*>("renderstudio") && w.findChild<QDockWidget*>("renderstudio")->isVisible(),
+          "Render workspace: Render Studio is open");
+    check(w.findChild<QWidget*>("renderStudioPanel"), "Render Studio panel exists");
+    auto* renderPanel = w.findChild<RenderStudioPanel*>("renderStudioPanel");
+    RenderSettings renderState = w.document()->renderSettings();
+    renderState.width = 2560;
+    w.document()->setRenderSettings(renderState);
+    check(renderPanel && renderPanel->settings().width == 2560, "Render Studio follows the active design settings");
+    w.document()->newDesign();
+    waitIdle(w);
+    check(renderPanel && renderPanel->settings().width == 1920, "Render Studio resets when a new design opens");
+    w.grab().save(shotDir + "/ws-render.png");
     w.runCommand("ws_model");
     waitIdle(w);
     check(ah->areas().size() == 2, "back in Model, its two views are as they were left");
@@ -627,6 +653,12 @@ int runAudit(MainWindow& w, const QString& dir) {
   for (size_t i = 0; i < w.views_.size(); i++) g << QString("view%1:").arg(i) + w.views_[i]->stateKey() + (w.panes_[i]->isVisible() ? " shown" : " hidden");
   g << "prompt:" + w.promptLabel_->text() + (w.promptBar_->isVisible() ? "1" : "0");
   for (auto* dk : w.findChildren<QDockWidget*>()) g << "dock " + dk->objectName() + ":" + (dk->isVisible() ? "1" : "0");
+  for (auto* section : w.findChildren<QWidget*>("fold")) {
+    auto* head = section->findChild<QPushButton*>("foldHead");
+    for (auto* body : section->findChildren<QWidget*>("foldBody"))
+      g << "fold " + (head ? head->text() : QString()) + ":" + (body->isHidden() ? "closed" : "open");
+  }
+  if (QToolTip::isVisible()) g << "tooltip:" + QToolTip::text();
   g << QString("windows:%1").arg(MainWindow::windows().size());
   g << QString("dwt:%1").arg(w.dwt_);
   g << "workspace:" + w.workspace() + " of " + w.workspaceNames().join(",");

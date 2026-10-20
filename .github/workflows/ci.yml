@@ -12,7 +12,8 @@ concurrency:
   cancel-in-progress: true
 env:
   MANIFOLD_REF: v3.5.4
-  QT_VERSION: 6.8.3
+  # Keep the macOS 12 / Windows 10 1809 baseline while taking current Qt 6.8 security fixes.
+  QT_VERSION: 6.8.9
 jobs:
   build:
     name: build-${{ matrix.name }}
@@ -223,6 +224,14 @@ jobs:
           $cmd = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\FacetJewelleryCAD.Design\shell\open\command').'(default)'
           Write-Host ".facet -> $ext ; open -> $cmd"
           if ($ext -ne 'FacetJewelleryCAD.Design' -or $cmd -notlike '*C:\FacetTest\bin\Facet.exe*') { throw 'file association missing' }
+          # Re-run the same installer over the just-installed build. In silent mode NSIS follows its configured
+          # upgrade choice; this exercises uninstall-before-install, path handling, and registration recreation.
+          $upgrade = Start-Process $inst -ArgumentList '/S', '/D=C:\FacetTest' -Wait -PassThru -NoNewWindow
+          if ($upgrade.ExitCode -ne 0) { throw "same-version reinstall failed ($($upgrade.ExitCode))" }
+          if (!(Test-Path C:\FacetTest\bin\Facet.exe)) { throw 'reinstall removed Facet.exe' }
+          $ext = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\.facet').'(default)'
+          $cmd = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\FacetJewelleryCAD.Design\shell\open\command').'(default)'
+          if ($ext -ne 'FacetJewelleryCAD.Design' -or $cmd -notlike '*C:\FacetTest\bin\Facet.exe*') { throw 'reinstall lost the file association' }
           $env:FACET_RECOVERY_DIR = "$env:RUNNER_TEMP\recovery"
           function Run($argList) {
             $p = Start-Process C:\FacetTest\bin\Facet.exe -ArgumentList $argList -Wait -PassThru -NoNewWindow -RedirectStandardOutput out.txt

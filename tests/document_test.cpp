@@ -19,6 +19,7 @@
 
 #include "app/Document.h"
 #include "core/builder_util.h"
+#include "render/RenderSettings.h"
 
 #ifdef __unix__
 #include <csignal>
@@ -117,6 +118,49 @@ int main(int argc, char** argv) {
     std::printf("    error shown: %s\n", qPrintable(err.section('\n', 0, 0)));
     check(QDir(dir).entryList({"ring*"}, QDir::Files).size() == 1, "no partial files left behind");
 #endif
+  }
+
+  // ---- render settings: persistent and renderer-neutral ----
+  {
+    RenderSettings expected;
+    expected.width = 2560;
+    expected.height = 1440;
+    expected.samples = 128;
+    expected.denoise = false;
+    expected.exposure = 1.25;
+    expected.preset = "Black Studio";
+    expected.outputFormat = "PNG";
+    expected.yaw = -35.0;
+    expected.pitch = 24.0;
+    expected.distance = 52.0;
+    expected.targetX = 1.5;
+    expected.targetY = -2.0;
+    expected.targetZ = 6.5;
+    expected.focalLength = 85.0;
+    const RenderSettings actual = RenderSettings::fromJson(expected.toJson());
+    check(actual.width == expected.width && actual.height == expected.height && actual.samples == expected.samples &&
+              actual.denoise == expected.denoise && std::fabs(actual.exposure - expected.exposure) < 1e-9 &&
+              actual.preset == expected.preset && actual.outputFormat == expected.outputFormat &&
+              std::fabs(actual.yaw - expected.yaw) < 1e-9 && std::fabs(actual.pitch - expected.pitch) < 1e-9 &&
+              std::fabs(actual.distance - expected.distance) < 1e-9 && std::fabs(actual.targetX - expected.targetX) < 1e-9 &&
+              std::fabs(actual.targetY - expected.targetY) < 1e-9 && std::fabs(actual.targetZ - expected.targetZ) < 1e-9 &&
+              std::fabs(actual.focalLength - expected.focalLength) < 1e-9,
+          "render settings round-trip through JSON");
+    const RenderSettings defaults = RenderSettings::fromJson(QJsonObject{});
+    check(defaults.width == 1920 && defaults.height == 1080 && defaults.samples == 64 && defaults.denoise,
+          "missing render settings use safe defaults");
+
+    Document d;
+    d.setRenderSettings(expected);
+    QString file = dir + "/render-settings.facet";
+    QString err;
+    check(d.save(file, &err), "render settings save with design");
+    Document reopened;
+    check(reopened.open(file, &err), "render settings reopen with design");
+    const RenderSettings stored = reopened.renderSettings();
+    check(stored.width == expected.width && stored.height == expected.height && stored.samples == expected.samples &&
+              stored.preset == expected.preset && std::fabs(stored.focalLength - expected.focalLength) < 1e-9,
+          "render settings survive design save and reopen");
   }
 
   // ---- open: damaged and hostile files ----

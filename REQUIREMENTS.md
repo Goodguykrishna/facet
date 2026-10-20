@@ -10,7 +10,7 @@ each platform it names. Writing the code, a passing unit test, or a Linux-only b
 **Platforms:** L = Linux (developer build here; not a shipped platform) · M = macOS · W = Windows. Results: ✓ verified, ✗ failing,
 – not run. macOS and Windows results come from CI runners (`.github/workflows/ci.yml`) unless marked "device".
 
-Last updated: 2026-10-16.
+Last updated: 2026-10-20.
 
 ---
 
@@ -28,7 +28,8 @@ Last updated: 2026-10-16.
 | F8 | **Old files keep opening with the same result** (format migrations tested). | Partial | `facet::upgrade` | Gems on Curve rows migration tested | ✓ | – | – | Only one migration so far; no corpus of old files |
 | F9 | **Fuzzed file inputs**: random/mutated .facet, STL, OBJ for N minutes without crash or hang (sanitizers on). | Open | — | — | – | – | – | |
 | F10 | **Every builder option is safe**: each builder, every option at min/max/each choice, builds or reports why, within a memory and time budget. | Done (Linux) | `core_test --params`, `tooManyCopies`, per-step limits | Sweep: 60 builders, 1364 evaluations, 24 explained refusals, peak 621 MB (original: OOM at ~14 GB), slowest 8.4 s (halo) | ✓ | – | – | Sweep takes 12 min; not run on macOS/Windows CI. Halo options take 4–8 s (Q items) |
-| F11 | **Legacy Electron prototype** not exploitable if kept: path boundary, navigation, IPC sender, dependency advisories. | Partial | `legacy/electron/main.cjs` | Node checks of guards | – | – | – | Electron app not launched here; decide whether to delete `legacy/` |
+| F11 | **Legacy Electron prototype** not exploitable if kept: path boundary, navigation, IPC sender, dependency advisories. | Partial | `legacy/electron/main.cjs` | Node guard review; `npm audit` reports 8 moderate findings, none high/critical | – | – | – | Not in the native CI release path; npm's suggested package fix needs review; decide to retire or maintain `legacy/` |
+| F12 | **Release dependencies stay security-patched and traceable.** | Partial | `.github/workflows/ci.yml` | Qt CI pin moved from 6.8.3 to 6.8.9; YAML checked locally | – | pending | pending | Updated CI has not run yet; Actions use movable major tags, Manifold uses a tag, and no SBOM is generated |
 
 ## W. Professional CAD and jewelry workflows
 
@@ -77,7 +78,7 @@ Last updated: 2026-10-16.
 | U4 | **Layouts persist** across sessions; reset to default available. | Done (Linux, macOS) | `storeWorkspace` (on switching away and on close), `resetWorkspace` | selftest: a new window opens with the Model layout as it was left; Reset Workspace restores one view | ✓ | ✓ | – | Stored per user in the app settings (views, panels and their sizes, ribbon fold, ribbon tab) |
 | U5 | **Tool feedback**: active tool and next step shown in the viewport/status; keyboard hints; consistent controls. | Partial | prompt bar, status keys | selftest | ✓ | – | – | |
 | U6 | **Discoverability**: command search, menus, context menus. | Done (Linux) | Ribbon search, menus, pies | audit 118 commands | ✓ | – | – | |
-| U7 | **Every command and button works** (audit) on each platform. | Partial | `runAudit` | audit 0 problems | ✓ | – | – | |
+| U7 | **Every command and button works** (audit) on each platform. | Partial | `runAudit` | 133 commands + 31 panel buttons, 0 problems on macOS (2026-10-20); detector now observes tooltips and fold bodies | ✓ | ✓ | – | Command state changes are checked; designer task usability is not established by this audit |
 | U8 | **Visual style**: palette proposed for user review, not chosen unilaterally. | **Needs user decision** | proposal: three palettes (A Graphite = today's colours refined, B Slate, C Studio light) shown on the new layout, every text pairing ≥ 4.5:1, logo gold unchanged | contrast computed per pairing | – | – | – | Nothing applied. Waiting for the user's choice |
 
 ## X. Exchange and exact geometry
@@ -94,9 +95,9 @@ Last updated: 2026-10-16.
 
 | ID | Requirement and acceptance criteria | Status | Code | Tests / checks | L | M | W | Risks / limits |
 |----|------|------|------|------|---|---|---|------|
-| Q1 | **Targets defined first** for small / medium / large designs: open, save, rebuild p50/p95, memory, viewport frame time p50/p95, with 1, 5, 20 open designs. | Open | — | — | – | – | – | |
-| Q2 | **Benchmark harness** produces those numbers reproducibly. | Open | — | — | – | – | – | |
-| Q3 | **Measured on defined Mac and Windows hardware.** | **Needs external evidence** | — | — | – | – | – | CI runners are VMs (no real GPU); real device runs needed |
+| Q1 | **Targets defined first** for small / medium / large designs: open, save, rebuild p50/p95, memory, viewport frame time p50/p95, with 1, 5, 20 open designs. | Done | `PERFORMANCE.md` | Targets set before measurement; MacBook Air M4 results in `AUDIT-2026-10-20.md` | ✓ | ✓ | – | Only one real Mac tested so far |
+| Q2 | **Benchmark harness** produces those numbers reproducibly. | Done | `src/app/Perf.cpp` (`--perf`) | MacBook Air M4 run wrote `perf.json`; four target misses | ✓ | ✓ | – | CI and real Windows hardware runs remain outstanding |
+| Q3 | **Measured on defined Mac and Windows hardware.** | Partial | `src/app/Perf.cpp` | MacBook Air M4, 16 GB, Metal; results in `AUDIT-2026-10-20.md` | – | ✓ | – | No real Windows GPU laptop or Intel Mac tested |
 | Q4 | **Clash check** fast on dense pavé. | Done (Linux) | `findClashes` | benchmark 1.8–5× vs original | ✓ | – | – | |
 
 ## D. Delivery
@@ -108,7 +109,7 @@ Last updated: 2026-10-16.
 | D3 | **Clean-machine install**: install, launch, open/save a design, export, uninstall, on a machine without Qt or dev tools. | Partial | `install-test` job | CI run 6 on fresh runners without Qt: macOS signature (ad-hoc) verified, both architectures, no links outside the bundle, smoke ×2, UI self-test, removal; Windows silent install, smoke ×2, UI self-test, uninstall | – | ✓ | ✓ | Runners still have Xcode / Visual Studio installed: a consumer machine without them is not yet verified (R2) |
 | D4 | **.facet file association** (double-click opens Facet) on both platforms. | Partial | `cmake/Info.plist.in` (UTI `in.facet.design`), NSIS HKCR, `FileOpenFilter` | CI: Launch Services resolves a .facet to Facet.app; HKCR `.facet → Facet.Design`, open command verified and run (`Facet.exe "file"` opens it) | – | ✓ | ✓ | A real double-click (Finder's open event) is not exercised in CI |
 | D5 | **Signing**: macOS Developer ID signature + notarization; Windows Authenticode. | **Needs external evidence** | `tools/package-mac.sh` (ad-hoc) | — | – | – | – | Needs Apple Developer account and a Windows code-signing certificate |
-| D6 | **Updates / uninstall** behave cleanly (reinstall over, uninstall leaves no files except user data). | Partial | NSIS uninstaller | CI: Windows uninstall removes Facet.exe and the association; macOS app removed | – | ✓ | ✓ | Installing over an older version not tested; no update mechanism |
+| D6 | **Updates / uninstall** behave cleanly (reinstall over, uninstall leaves no files except user data). | Partial | NSIS uninstaller | CI now repeats a same-version silent install and verifies the executable and association; updated CI has not run yet | – | ✓ | pending | Older-version upgrade and a real interactive install remain unverified; no update mechanism |
 
 ## R. Domain review and user testing
 

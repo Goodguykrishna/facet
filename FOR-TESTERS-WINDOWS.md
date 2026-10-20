@@ -1,25 +1,30 @@
 # Facet: trying it on Windows
 
-Facet is a jewellery CAD built from scratch: parametric like MatrixGold, laid out like Blender. This is an early
-test build. Tell us everything that feels wrong, slow or confusing.
+Facet is a jewellery CAD built from scratch, with a Blender-inspired layout. This is a test build; its Windows
+installer and desktop hardware compatibility are still being validated.
 
 ## Install
-1. You need Windows 10 or 11 (64-bit) and a graphics card or chip with DirectX 11. Almost any PC from the last 10 years has one.
-2. Run **`Facet-Setup-FIXED-v2.exe`**. Delete any older `Facet-0.6.0-Windows-x64.exe` first: that one is broken.
-3. Windows will say **"Windows protected your PC"**. The test build isn't digitally signed yet.
-   Click **More info → Run anyway**.
-4. Click Next through the installer. Facet appears in the Start menu, and `.facet` files open in it.
+1. The current CI package is named **`Facet-0.6.0-Windows-x64.exe`**. Download it from the latest successful
+   Windows build artifact. `Facet-Setup-FIXED-v2.exe` is not produced by the current build and must not be used
+   to test the current source.
+2. The CI checks run on Windows Server 2022. Windows 10/11 x64 are intended desktop targets, but have not yet
+   been verified on a representative set of physical PCs. A DirectX 11 capable graphics device is required.
+3. The test build is unsigned, so Windows may show **"Windows protected your PC"**. Do not proceed if the file
+   name or download source differs from the current build artifact; report the SmartScreen warning and build ID.
+4. Run the installer and complete its prompts. Facet should appear in the Start menu, and `.facet` files should
+   open in it. If a supposedly clean PC reports an existing installation, cancel and report the exact prompt and
+   build ID. The current installer’s upgrade flow checks Facet’s uninstall registration; the message alone does
+   not prove that an application file is present.
    To remove it, use Settings → Apps → Facet Jewellery CAD → Uninstall.
 
 ## On a Mac instead
-1. Open **Facet-Mac-Installer.dmg**. A window shows Facet and an Applications folder: drag Facet onto Applications.
-   It runs on macOS 12 or newer, on Apple Silicon (M1–M4) and Intel Macs.
+1. Open **`Facet-0.6.0-macOS.dmg`** from the latest successful macOS build artifact. A window shows Facet and an
+   Applications folder: drag Facet onto Applications. The build targets macOS 12 or newer, for Apple Silicon and
+   Intel, but CI currently runs on macOS 14 only; older macOS releases and physical Intel Macs still need testing.
 2. The first time, macOS says it can't check Facet for malware (the test build isn't notarised by Apple yet).
    Click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
    You only do this once.
-3. If macOS still refuses, open **Terminal** and paste:
-   `xattr -dr com.apple.quarantine /Applications/Facet.app`
-   then open Facet again.
+3. If macOS still refuses, stop and report the exact message and build ID. Do not remove the quarantine flag.
 
 ## Five minutes with it
 1. **Start from a template:** File tab → Templates → *Halo engagement ring*.

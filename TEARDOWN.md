@@ -70,7 +70,7 @@ Some builders have **levels**. Head: L1 whole head â†’ L2 all prongs/all rails â
   | F5 | Edit history |
   | F6 | Context menu |
   | F7 | Grid |
-  | Ctrl+F1 / Ctrl+F2 | Mirror Y / mirror X |
+  | Ctrl+Shift+F1 / Ctrl+F2 | Mirror X / mirror Y |
 
 ### 1.5 Projects (the business side, which jewellers love)
 

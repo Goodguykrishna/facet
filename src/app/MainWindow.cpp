@@ -36,6 +36,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QInputDialog>
+#include <QImage>
 #include <QJsonDocument>
 #include <QScrollArea>
 #include <QJsonObject>
@@ -59,6 +60,7 @@
 #include "Areas.h"
 #include "LayersPanel.h"
 #include "ProductionPanel.h"
+#include "RenderStudioPanel.h"
 #include "ScrubField.h"
 #include "Viewport.h"
 #include "core/analysis.h"
@@ -290,10 +292,18 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   prodScroll->setWidgetResizable(true);
   prodScroll->setWidget(production_);
   prodDock_ = dock("Production Check", "production", prodScroll);
+  renderStudio_ = new RenderStudioPanel(doc_);
+  auto* renderScroll = new QScrollArea;
+  renderScroll->setWidgetResizable(true);
+  renderScroll->setWidget(renderStudio_);
+  renderDock_ = dock("Render Studio", "renderstudio", renderScroll);
   for (auto* d : {histDock, layerDock, propDock, infoDock, metalDock, gemDock, prodDock_}) {
     docks_[d->objectName()] = d;
     addDockWidget(Qt::RightDockWidgetArea, d);  // each workspace arranges them (defaultDocks / saved state)
   }
+  docks_[renderDock_->objectName()] = renderDock_;
+  addDockWidget(Qt::RightDockWidgetArea, renderDock_);
+  connect(renderStudio_, &RenderStudioPanel::previewRequested, this, &MainWindow::previewRender);
 
   library_ = new GemLibrary;
   auto* libScroll = new QScrollArea;
@@ -371,7 +381,10 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(history_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) { if (col == 0) { doc_->select(it->data(0, Qt::UserRole).toString()); editSelected(); } });
   connect(doc_, &Document::structureChanged, this, [this] { refreshHistory(); refreshProperties(); refreshTitle(); refreshInfo(); });
   connect(doc_, &Document::paramsChanged, this, &MainWindow::refreshTitle);
-  connect(doc_, &Document::designLoaded, this, [this] { frameNext_ = true; });
+  connect(doc_, &Document::designLoaded, this, [this] {
+    frameNext_ = true;
+    if (renderStudio_) renderStudio_->setSettings(doc_->renderSettings());
+  });
   connect(doc_, &Document::layersChanged, this, [this] {
     QSignalBlocker b(layerBox_);
     QList<QPair<QString, QVariant>> items{{"Layer: auto by type", QString()}};
@@ -424,8 +437,8 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 // ---------------------------------------------------------------- workspaces
 
 namespace {
-const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 3;  // 2: wider side panel for the cleaner Properties
+const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Render", "Four Views"};
+constexpr int kDockStateVersion = 4;  // 3: wider side panel; 4: Render Studio dock
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -437,7 +450,7 @@ QStringList MainWindow::workspaceNames() const {
 
 QJsonObject MainWindow::defaultLayout(const QString& ws) const {
   if (ws == "Four Views") return AreaHost::preset("four");
-  if (ws == "Production") return AreaHost::preset("pair");
+  if (ws == "Production" || ws == "Render") return AreaHost::preset("pair");
   return AreaHost::preset("single");
 }
 
@@ -446,7 +459,18 @@ void MainWindow::defaultDocks(const QString& ws) {
   auto D = [this](const char* id) { return docks_.at(id); };
   auto put = [this](QDockWidget* d, Qt::DockWidgetArea area) { addDockWidget(area, d); d->show(); };
   auto tab = [this](QDockWidget* on, QDockWidget* d) { tabifyDockWidget(on, d); d->show(); };
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : 260;  // the main view keeps > 70 % of a 1440x900 window (290 gave 68.9 %)
+  const int side = ws == "Four Views" || ws == "Production" || ws == "Render" ? 330 : 260;  // the main view keeps > 70 % of a 1440x900 window (290 gave 68.9 %)
+  if (ws == "Render") {
+    put(D("renderstudio"), Qt::RightDockWidgetArea);
+    splitDockWidget(D("renderstudio"), D("properties"), Qt::Vertical);
+    D("properties")->show();
+    tab(D("renderstudio"), D("history"));
+    tab(D("renderstudio"), D("info"));
+    D("renderstudio")->raise();
+    resizeDocks({D("renderstudio"), D("properties")}, {560, 440}, Qt::Vertical);
+    resizeDocks({D("renderstudio")}, {side}, Qt::Horizontal);
+    return;
+  }
   if (ws == "Production") {
     put(D("production"), Qt::RightDockWidgetArea);
     splitDockWidget(D("production"), D("properties"), Qt::Vertical);
@@ -673,6 +697,7 @@ void MainWindow::buildCommands() {
   }, true);
   add("exportobj", "OBJ for KeyShot / Blender", "export", "File", "Exchange", false, "Named objects per metal and stone so render materials auto-assign", [this] { exportObj(); }, true);
   add("image", "Save Image", "image", "File", "Exchange", false, "Save the active viewport as PNG", [this] { saveImage(); }, true);
+  add("renderstudio", "Render Studio", "studio", "File", "Render", true, "Open persistent camera, studio and output settings", [this] { renderDock_->show(); renderDock_->raise(); });
   add("techreport", "Tech Report (PDF)", "techReport", "File", "Report", true, "Views, sizes, stones and weights in every alloy for the bench", [this] { techReport(); }, true);
   add("gemcsv", "Gem Report (CSV)", "gemReport", "File", "Report", false, "Stone list for ordering and setting", [this] { exportGemCsv(); }, true);
   add("undo", "Undo", "undo", "File", "Edit", false, "Undo (⌘Z)", [this] { doc_->undo(); });
@@ -805,11 +830,12 @@ void MainWindow::buildCommands() {
       [this] { areas_->split(areas_->areaOf(view_), Qt::Vertical); });
   add("v_join", "Join Area", "oneView", "View", "Areas", false, "Close the active view: its neighbour takes the space", [this] { areas_->close(areas_->areaOf(view_)); });
   add("v_max", "Maximise Area", "frame", "View", "Areas", false, "Show only the active view, or all again (Ctrl+Space)", [this] { toggleMaximize(); });
-  for (const char* ws : {"Model", "Stones", "Production", "Four Views"})
+  for (const char* ws : {"Model", "Stones", "Production", "Render", "Four Views"})
     add(QString("ws_") + QString(ws).toLower().remove(' '), ws, "layers", "View", "Workspaces", false, QString("Switch to the %1 workspace").arg(ws), [this, ws] { applyWorkspace(ws); });
   add("ws_save", "Save Workspace As…", "save", "View", "Workspaces", false, "Keep this arrangement of views and panels as a new workspace", [this] { newWorkspace(); }, true);
   add("ws_reset", "Reset Workspace", "undo", "View", "Workspaces", false, "Put this workspace back to how Facet arranges it", [this] { resetWorkspace(); });
   add("v_frame", "Frame All", "frame", "View", "Viewports", true, "Fit the design in every view", [this] { for (auto* v : views_) v->frameAll(); });
+  add("ws_render", "Render", "studio", "View", "Workspaces", false, "Switch to the presentation and render workspace", [this] { applyWorkspace("Render"); });
   add("v_library", "Gem Library", "library", "View", "Panels", false, "Show / hide", [this] { libDock_->setVisible(!libDock_->isVisible()); });
   add("v_layers", "Layers", "layers", "View", "Panels", false, "Show the layers", [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "layers") { d->show(); d->raise(); } });
 }
@@ -1238,7 +1264,7 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::Key_Tab), [this] { if (doc_->editing().isEmpty()) editSelected(); else doc_->acceptEdit(); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_A), [this] { addMenuAtCursor(); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_D), [this] { if (doc_->selected().isEmpty()) return; doc_->duplicateNode(doc_->selected()); QTimer::singleShot(0, this, [this] { if (view_) view_->startModal('G'); }); });
-  key(QKeySequence(Qt::Key_F3), [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
+  key(QKeySequence(Qt::Key_F3), [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); });
   key(QKeySequence(Qt::Key_H), [this] { if (!doc_->selected().isEmpty()) doc_->setVisible(doc_->selected(), false); });
   key(QKeySequence(Qt::ALT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (qs(n.id) != doc_->selected() && n.visible) doc_->setVisible(qs(n.id), false); });
@@ -1289,7 +1315,7 @@ void MainWindow::buildKeymap() {
     m.exec(QCursor::pos());
   });
   key(QKeySequence(Qt::Key_F7), [this] { for (auto* v : views_) v->setGrid(!v->gridOn()); });
-  key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { runBuilder("mirror", {{"axis", std::string("x")}}); });
+  key(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F1), [this] { runBuilder("mirror", {{"axis", std::string("x")}}); });
   key(QKeySequence(Qt::CTRL | Qt::Key_F2), [this] { runBuilder("mirror", {{"axis", std::string("y")}}); });
   key(QKeySequence::Copy, [this] {
     Node* n = doc_->node(doc_->selected());
@@ -2142,6 +2168,36 @@ void MainWindow::exportStl(bool withGems, bool threeMf) {
 void MainWindow::saveImage() {
   QString f = QFileDialog::getSaveFileName(this, "Save image", "render.png", "PNG image (*.png)");
   if (!f.isEmpty()) view_->grabFramebuffer().save(f);
+}
+
+void MainWindow::previewRender() {
+  if (!view_ || !renderStudio_) return;
+  if (!waitForCurrentResult("capturing the preview")) return;
+  if (!view_->ready() || !view_->synced()) {
+    QMessageBox::information(this, "Facet", "The viewport is still updating. Try Preview Render again in a moment.");
+    return;
+  }
+  const RenderSettings& settings = renderStudio_->settings();
+  const QString base = doc_->path().isEmpty() ? "render-preview.png" : QFileInfo(doc_->path()).completeBaseName() + "-preview.png";
+  const QString file = QFileDialog::getSaveFileName(this, "Preview Render", base, "PNG image (*.png)");
+  if (file.isEmpty()) return;
+  QImage image = view_->grabFramebuffer();
+  if (image.isNull()) {
+    QMessageBox::warning(this, "Facet", "The viewport could not be captured for the preview.");
+    return;
+  }
+  const QSize output(settings.width, settings.height);
+  if (image.size() != output) {
+    image = image.scaled(output, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const int x = std::max(0, (image.width() - output.width()) / 2);
+    const int y = std::max(0, (image.height() - output.height()) / 2);
+    image = image.copy(x, y, output.width(), output.height());
+  }
+  if (!image.save(file)) {
+    QMessageBox::warning(this, "Facet", "Could not write the preview image.");
+    return;
+  }
+  statusBar()->showMessage(QString("Preview saved at %1 · %2 · %3 samples").arg(file, settings.preset).arg(settings.samples), 8000);
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

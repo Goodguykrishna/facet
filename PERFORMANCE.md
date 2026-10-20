@@ -70,8 +70,36 @@ What this shows:
 
 Per-platform results from CI are in the `perf-<os>` artifacts (`perf.json`).
 
+### Device run, 2026-10-20: MacBook Air M4, 16 GB, macOS 27.0.1, Metal, Qt 6.11.2
+
+This is the first physical-device run. Results are from the local release build; small and medium meet their
+latency targets. The large pavé case and opening 20 designs miss their targets.
+
+| # | S | M | L |
+|---|---:|---:|---:|
+| T1 open → drawn | 0.23 s ✓ | 0.40 s ✓ | 2.70 s ✓ |
+| T2 save p95 | 0.005 s ✓ | 0.006 s ✓ | 0.008 s ✓ |
+| T3 full edit p95 | 0.17 s ✓ | 0.45 s ✓ | 3.09 s ✓ |
+| T4 last-step edit p95 | 0.17 s ✓ | 0.38 s ✓ | 29.75 s ✗ |
+| T5 longest UI stall | 34 ms ✓ | 35 ms ✓ | 1,084 ms ✗ |
+| T6 orbit frame p95 | 17.6 ms ✓ | 17.7 ms ✓ | 16.9 ms ✓ |
+
+| # | 1 open | 5 open | 20 open |
+|---|---:|---:|---:|
+| T7 resident memory | 685 MB ✗ | 868 MB ✓ | 840 MB ✓ |
+| T8 time until all built | – | 1.34 s ✓ | 60.67 s ✗ |
+| UI stall max | – | 412 ms | 2,608 ms |
+| T9 memory after closing 20 | – | – | 466 MB from 794 MB before (0.59×) ✓ |
+
+Four targets missed: S/M/L are each judged separately, and the 1/5/20 window limits are separate. T4's large-case
+regression is the clearest blocker: editing the final step takes almost 30 seconds even though a full edit takes
+about 3 seconds. This points to work after the edited step being repeated; the exact hot functions still need a
+profile-guided fix. Twenty designs fit within the 2.5 GB resident target in this run, but take about a minute to
+finish building and can stall the UI for 2.6 seconds. Closing them returned resident memory below its starting
+level. These results are a single M4 data point, not a guarantee for other Macs or Windows devices.
+
 ## Still needed
 
-- Runs on a designer's Mac (Apple silicon) and Windows laptop with a GPU: CI has none, so T6 is recorded there
-  but not judged.
+- Runs on additional Macs (including Intel) and a Windows laptop with a GPU; this M4 run does not establish
+  compatibility or performance on other devices.
 - A design with thousands of stones (a full pavé bangle) once the pavé tools place that many.

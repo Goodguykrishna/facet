@@ -28,6 +28,7 @@ class QGridLayout;
 class QLineEdit;
 class QPushButton;
 class ProductionPanel;
+class RenderStudioPanel;
 class AreaHost;
 class ViewArea;
 
@@ -99,6 +100,7 @@ class MainWindow : public QMainWindow {
   void exportObj();
   void importMesh();
   void saveImage();
+  void previewRender();
   void techReport();
   void clashCheck();
   /** Analyze ▸ Production Check: run it on the current design and show the panel and the markers. */
@@ -138,6 +140,8 @@ class MainWindow : public QMainWindow {
   QDockWidget* libDock_;
   ProductionPanel* production_ = nullptr;
   QDockWidget* prodDock_ = nullptr;
+  RenderStudioPanel* renderStudio_ = nullptr;
+  QDockWidget* renderDock_ = nullptr;
   std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on
   QTreeWidget* history_;
   QScrollArea* props_;

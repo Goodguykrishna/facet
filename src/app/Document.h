@@ -13,6 +13,7 @@
 
 #include "core/exchange.h"
 #include "core/graph.h"
+#include "render/RenderSettings.h"
 
 /** Rhino/Matrix-style layer: organise, colour-code, hide, lock. */
 struct Layer {
@@ -34,6 +35,8 @@ class Document : public QObject {
   std::shared_ptr<const facet::Result> resultPtr() const { return result_; }
   QString path() const { return path_; }
   bool dirty() const { return dirty_; }
+  const RenderSettings& renderSettings() const { return renderSettings_; }
+  void setRenderSettings(const RenderSettings& settings);
 
   // edits: live=true while dragging (no undo step), commit() when the gesture ends
   void setParam(const QString& id, const std::string& key, const facet::Value& v, bool live = false);
@@ -141,6 +144,7 @@ class Document : public QObject {
   void defaultLayers();
   QString selected_, path_;
   bool dirty_ = false;
+  RenderSettings renderSettings_;
   std::vector<Snapshot> history_;
   int pos_ = -1;
   int nextId_ = 1;
