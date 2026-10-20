@@ -176,7 +176,7 @@ QIcon commandIcon(const std::string& k) {
       {"cylinder", "cylinder"}, {"torus", "circle-dot"}, {"text", "typography"}, {"union", "layers-union"}, {"difference", "layers-subtract"},
       {"intersection", "layers-intersect"}, {"boolean", "layers-difference"}, {"transform", "arrows-move"}, {"mirror", "flip-vertical"},
       {"polarArray", "rotate-360"}, {"linearArray", "dimensions"}, {"twist", "spiral"}, {"taper", "triangle"}, {"bend", "arrow-bear-right"},
-      {"flowCurve", "wave-sine"}, {"measure", "ruler-measure"}, {"thickness", "ruler-2"}, {"clash", "target"}, {"production", "clipboard-list"}, {"techReport", "file-certificate"},
+      {"flowCurve", "wave-sine"}, {"measure", "ruler-measure"}, {"render", "camera"}, {"thickness", "ruler-2"}, {"clash", "target"}, {"production", "clipboard-list"}, {"techReport", "file-certificate"},
       {"gemReport", "report"}, {"metalWeights", "report-analytics"}, {"new", "file-plus"}, {"open", "folder-open"}, {"save", "device-floppy"},
       {"undo", "arrow-back-up"}, {"redo", "arrow-forward-up"}, {"search", "search"}, {"export", "file-export"}, {"import", "file-import"},
       {"image", "camera"}, {"layers", "stack-2"}, {"library", "diamonds"}, {"gem", "diamond"}, {"fourViews", "layout-grid"}, {"oneView", "app-window"},

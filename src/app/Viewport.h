@@ -52,6 +52,8 @@ class Viewport : public QRhiWidget {
   /** For automated UI tests: screen position of a world point, and whether the GPU shows the latest result. */
   QPointF screenOf(const facet::V3& p) const { return project(p); }
   /** Camera / tool / display state, for the UI audit's "did this button do anything" check. */
+  QVector3D cameraEye() const { return eye(); }
+  QVector3D cameraTarget() const { return target_; }
   QString stateKey() const { return QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(int(kind_)).arg(yaw_).arg(pitch_).arg(dist_).arg(int(tool_)).arg(int(shading_)).arg(target_.x() + 3 * target_.y() + 7 * target_.z()).arg(gumball_).arg(ortho_) + QString(" snap%1 os%2 marks%3").arg(snap_).arg(osnap_).arg(markerCount()); }
   bool synced() const { return !dirty_ && shown_ == doc_->resultPtr(); }
   /** Places to look at (production check findings): drawn through the metal until cleared. */

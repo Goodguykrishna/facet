@@ -927,6 +927,7 @@ void MainWindow::buildCommands() {
   add("an_gems", "Gem Report", "gemReport", "Analyze", "Reports", false, "Show the stone list", [this] { showPanel("gemreport"); });
   add("an_metal", "Metal Weights", "metalWeights", "Analyze", "Reports", false, "Weight in every alloy", [this] { showPanel("metalweights"); });
   // VIEW
+  add("render", "Render", "render", "Render", "Render", true, "Photo-real picture from this view: polished metal, diamond fire (F12)", [this] { openRender()->start(); }, true);
   add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
   add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
   add("v_clay", "Clay", "clay", "View", "Display", false, "Matte form check", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
@@ -1329,6 +1330,7 @@ void MainWindow::buildTopMenus() {
   });
   settings->setMenuRole(QAction::PreferencesRole);  // Mac: Facet ▸ Settings…
   addAction(settings);
+  addAction(file->addAction(svgIcon("camera"), "Render…", QKeySequence(Qt::Key_F12), this, [this] { openRender()->start(); }));
   QMenu* edit = menuButton("Edit");
   cmd(edit, "undo", QKeySequence::Undo);
   cmd(edit, "redo", QKeySequence::Redo);
@@ -2399,4 +2401,21 @@ void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_F5) { editSelected(); return; }
   if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selected().isEmpty()) { doc_->removeNode(doc_->selected()); return; }
   QMainWindow::keyPressEvent(e);
+}
+
+RenderWindow* MainWindow::openRender() {
+  if (!renderWin_) {
+    renderWin_ = new RenderWindow(
+        [this] {
+          Viewport* v = view_;
+          const QVector3D e = v->cameraEye(), t = v->cameraTarget();
+          return std::tuple<facet::V3, facet::V3, double>{{e.x(), e.y(), e.z()}, {t.x(), t.y(), t.z()}, double(v->width()) / std::max(1, v->height())};
+        },
+        [this]() -> const facet::Result* { return &doc_->result(); }, this);
+    renderWin_->setAttribute(Qt::WA_DeleteOnClose);
+  }
+  renderWin_->show();
+  renderWin_->raise();
+  renderWin_->activateWindow();
+  return renderWin_;
 }

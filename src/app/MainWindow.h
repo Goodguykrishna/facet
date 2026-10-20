@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Panels.h"
+#include "RenderWindow.h"
 #include "Ribbon.h"
 #include "Viewport.h"
 #include "core/analysis.h"
@@ -131,6 +132,10 @@ class MainWindow : public QMainWindow {
 
   Document* doc_;
   Viewport* view_ = nullptr;
+  QPointer<RenderWindow> renderWin_;
+ public:
+  RenderWindow* openRender();
+ private:
   std::vector<Viewport*> views_;
   std::vector<QWidget*> panes_;  // the area around each view, same order
   AreaHost* areas_ = nullptr;

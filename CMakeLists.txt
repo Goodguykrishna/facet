@@ -36,7 +36,8 @@ add_library(facet_core STATIC
   src/core/handles.cpp
   src/core/analysis.cpp
   src/core/exchange.cpp
-  src/core/exchange3dm.cpp)
+  src/core/exchange3dm.cpp
+  src/render/Tracer.cpp)
 target_include_directories(facet_core PUBLIC src)
 target_link_libraries(facet_core PUBLIC manifold::manifold PRIVATE miniz)
 # Rhino .3dm (openNURBS, MIT) when its source is in third_party/opennurbs (CI clones a pinned commit)
@@ -92,6 +93,8 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Perf.cpp
   src/app/Ribbon.cpp
   src/app/Panels.cpp
+  src/app/Preferences.cpp
+  src/app/RenderWindow.cpp
   ${APP_ICON})
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon

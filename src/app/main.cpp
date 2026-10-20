@@ -45,6 +45,7 @@
 #include <QTimer>
 
 #include "Document.h"
+#include "render/Tracer.h"
 #include "GemLibrary.h"
 #include "Areas.h"
 #include "MainWindow.h"
@@ -578,6 +579,30 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.applySettings();
       waitIdle(w);
     }
+    // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
+    {
+      RenderWindow* rw = w.openRender();
+      rw->start();
+      QElapsedTimer rt;
+      rt.start();
+      while (rw->passesDone() < 3 && rt.elapsed() < 90000) QApplication::processEvents(QEventLoop::AllEvents, 30);
+      const int passes = rw->passesDone();
+      rw->stop();
+      QApplication::processEvents();
+      const QImage img = rw->image();
+      double sum = 0, sum2 = 0;
+      int n = 0;
+      for (int y = 0; y < img.height(); y += 7)
+        for (int x = 0; x < img.width(); x += 7) { const double g = qGray(img.pixel(x, y)); sum += g; sum2 += g * g; n++; }
+      const double mean = n ? sum / n : 0, var = n ? sum2 / n - mean * mean : 0;
+      std::printf("    render: %d passes in %.1f s, %dx%d, mean %.0f, contrast %.0f\n", passes, rt.elapsed() / 1000.0, img.width(), img.height(), mean, std::sqrt(std::max(0.0, var)));
+      check(passes >= 3 && !img.isNull(), "Render Studio: passes arrive while it renders");
+      check(mean > 20 && var > 100, "Render Studio: the picture shows the design (not blank)");
+      check(!rw->running(), "Render Studio: Stop stops");
+      if (!shotDir.isEmpty()) { img.save(shotDir + "/render.png"); rw->grab().save(shotDir + "/render-window.png"); }
+      rw->close();
+      QApplication::processEvents();
+    }
     // MatrixGold layout: category tabs with one command row, the main menu, Quick Commands, Display Modes, the
     // command line under the views, and Dynamic Commands' search / filter
     {
@@ -745,6 +770,8 @@ int runAudit(MainWindow& w, const QString& dir) {
   { QStringList folds; for (auto* f : w.findChildren<QWidget*>("foldBody")) folds << (f->isVisible() ? "1" : "0"); g << "folds:" + folds.join(""); }
   { int shown = 0; for (int i = 0; i < w.history_->topLevelItemCount(); i++) shown += !w.history_->topLevelItem(i)->isHidden(); g << QString("historyShown:%1").arg(shown); }
   g << "workspace:" + w.workspace();
+  g << QString("render:%1 %2").arg(w.renderWin_ && w.renderWin_->isVisible()).arg(w.renderWin_ ? w.renderWin_->passesDone() : -1);
+  g << QString("gemWire:%1").arg(!w.views_.empty() && w.views_[0]->gemWire());
   if (auto* rb = w.findChild<Ribbon*>()) g << "ribbonTab:" + rb->currentTab() + (rb->folded() ? " folded" : "");
   g << "workspace:" + w.workspace() + " of " + w.workspaceNames().join(",");
   if (auto* pp = w.productionPanel())
@@ -761,6 +788,7 @@ int runAudit(MainWindow& w, const QString& dir) {
   bool hideDocks = true;
   auto scene = [&] {
     for (auto& x : MainWindow::windows()) if (x && x != &w) x->close();
+    if (w.renderWin_) w.renderWin_->close();
     pump(50);
     w.cancelCommand();
     if (w.workspace() != "Model") w.applyWorkspace("Model", false);
@@ -1164,6 +1192,12 @@ int main(int argc, char** argv) {
   cli.addOption(selOpt);
   QCommandLineOption shot("shot", "Render one frame of the default design to <png> and quit (for automated checks).", "png");
   cli.addOption(shot);
+  QCommandLineOption renderOpt("render", "Render the design from the main view into <png> and quit (renderer checks).", "png");
+  cli.addOption(renderOpt);
+  QCommandLineOption samplesOpt("samples", "Render samples per pixel (with --render).", "n", "64");
+  cli.addOption(samplesOpt);
+  QCommandLineOption studioOpt("studio", "Render backdrop: white, black or warm (with --render).", "name", "white");
+  cli.addOption(studioOpt);
   QCommandLineOption tabOpt("tab", "Open on this ribbon tab (screenshot checks).", "name");
   cli.addOption(tabOpt);
   QCommandLineOption smokeOpt("smoke", "Installed-app check: save, reopen, export, re-import, PDF, PNG into <dir>; exit code = failures.", "dir");
@@ -1172,7 +1206,7 @@ int main(int argc, char** argv) {
   cli.addOption(perfOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
-  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt) || cli.isSet(perfOpt);
+  const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt) || cli.isSet(perfOpt) || cli.isSet(renderOpt);
   QTemporaryDir settingsDir;
   if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the results printed before it
@@ -1225,6 +1259,32 @@ int main(int argc, char** argv) {
     return withRefused(runAudit(w, cli.value(auditOpt)) ? 1 : 0);
   }
 
+  if (cli.isSet(renderOpt)) {  // renderer check: frame, render N passes, save, report
+    waitIdle(w);
+    w.viewport()->frameAll();
+    waitIdle(w);
+    auto scene = facet::render::buildScene(w.document()->result());
+    facet::render::Settings rs;
+    rs.width = 900;
+    rs.height = 900;
+    const QVector3D e = w.viewport()->cameraEye(), t = w.viewport()->cameraTarget();
+    rs.eye = {e.x(), e.y(), e.z()};
+    rs.target = {t.x(), t.y(), t.z()};
+    const QString studio = cli.value(studioOpt);
+    rs.studio = studio == "black" ? facet::render::Studio::Black : studio == "warm" ? facet::render::Studio::Warm : facet::render::Studio::White;
+    const int n = std::max(1, cli.value(samplesOpt).toInt());
+    std::atomic<bool> cancel{false};
+    std::vector<float> acc;
+    QElapsedTimer tm;
+    tm.start();
+    for (int i = 0; i < n; i++) facet::render::tracePass(*scene, rs, i, acc, cancel);
+    std::vector<uint8_t> rgb;
+    facet::render::toneMap(acc, n, rs, rgb);
+    QImage img(rgb.data(), rs.width, rs.height, rs.width * 3, QImage::Format_RGB888);
+    const bool ok = img.save(cli.value(renderOpt));
+    std::printf("render %s: %d spp, %zu triangles, %.1f s, %s\n", qPrintable(cli.value(renderOpt)), n, facet::render::triangleCount(*scene), tm.elapsed() / 1000.0, ok ? "saved" : "NOT saved");
+    return ok ? 0 : 1;
+  }
   if (cli.isSet(shot)) {
     const QString out = cli.value(shot);
     auto* timer = new QTimer(&w);
