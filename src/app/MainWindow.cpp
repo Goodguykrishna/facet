@@ -119,6 +119,7 @@ QWidget* MainWindow::buildViewports() {
 
 Viewport* MainWindow::makeView() {
   auto* v = new Viewport(doc_);
+  v->setGemWire(QSettings().value("display/gemWire", true).toBool());
   if (view_) v->copySettings(*view_);  // a new area works like the one it came from
   else v->setWallLimit(production_ ? production_->rules().minWall : 0.6);
   wireViewport(v);
@@ -391,7 +392,25 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   display->addMode("Material", sphere(QColor(222, 186, 92), QColor(70, 50, 15), true), [this] { runCommand("v_material"); }, true);
   display->addMode("Studio", sphere(QColor(236, 236, 240), QColor(120, 120, 130), true), [this] { runCommand("v_studio"); });
   display->addMode("Clay", sphere(QColor(170, 170, 172), QColor(70, 70, 74), false), [this] { runCommand("v_clay"); });
-  auto* displayDock = dock("Display Modes", "display", display);
+  // MatrixGold draws stones as see-through wireframes while modelling; the shaded stone stays one click away
+  auto* displayBox = new QWidget;
+  auto* dv = new QVBoxLayout(displayBox);
+  dv->setContentsMargins(0, 0, 0, 6);
+  dv->setSpacing(2);
+  dv->addWidget(display);
+  gemWireBox_ = new QCheckBox("Gems as wireframe");
+  gemWireBox_->setObjectName("aidCheck");
+  gemWireBox_->setToolTip("Show stones as their facet edges (see-through, like MatrixGold), or as shaded stones");
+  gemWireBox_->setChecked(QSettings().value("display/gemWire", true).toBool());
+  connect(gemWireBox_, &QCheckBox::toggled, this, [this](bool on) {
+    QSettings().setValue("display/gemWire", on);
+    for (auto* v : views_) v->setGemWire(on);
+  });
+  auto* gwRow = new QHBoxLayout;
+  gwRow->setContentsMargins(10, 0, 6, 0);
+  gwRow->addWidget(gemWireBox_);
+  dv->addLayout(gwRow);
+  auto* displayDock = dock("Display Modes", "display", displayBox);
   for (auto* d : {histDock, propDock, quickDock, layerDock, displayDock}) {
     docks_[d->objectName()] = d;
     addDockWidget(d == histDock || d == propDock ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea, d);  // each workspace arranges them
@@ -1304,6 +1323,12 @@ void MainWindow::buildTopMenus() {
   addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
+  {
+    auto* gw = view->addAction("Gems as Wireframe");
+    gw->setCheckable(true);
+    connect(view, &QMenu::aboutToShow, gw, [this, gw] { gw->setChecked(gemWireBox_->isChecked()); });
+    connect(gw, &QAction::triggered, this, [this](bool on) { gemWireBox_->setChecked(on); });
+  }
   view->addSeparator();
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Viewports") cmd(view, c.id, c.id == "v_frame" ? QKeySequence(Qt::Key_F) : QKeySequence());
   view->addSeparator();

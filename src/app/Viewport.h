@@ -21,6 +21,9 @@ class Viewport : public QRhiWidget {
   enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { shading_ = s; update(); }
+  /** MatrixGold-style "hollow" stones: facet edges as lines instead of a filled stone (picking unchanged). */
+  void setGemWire(bool on) { gemWire_ = on; update(); }
+  bool gemWire() const { return gemWire_; }
   void frameAll();
   void viewFrom(QVector3D dir);
   bool ready() const { return uploadedOnce_; }
@@ -93,7 +96,7 @@ class Viewport : public QRhiWidget {
  private:
   struct Draw {
     QString nodeId;
-    int kind = 0;  // 0 metal, 1 gem, 2 line, 3 cutter
+    int kind = 0;  // 0 metal, 1 gem, 2 line, 3 cutter, 4 gem wire (facet edges)
     QVector4D color;
     float ior = 1.5f, disp = 0;
     std::unique_ptr<QRhiBuffer> vbuf, inst, ubuf;
@@ -142,6 +145,7 @@ class Viewport : public QRhiWidget {
   std::shared_ptr<const facet::Result> shown_;
   bool dirty_ = true, uploadedOnce_ = false;
   Shading shading_ = Shading::Material;
+  bool gemWire_ = true;
 
   // camera (turntable around target, Z up)
   QVector3D target_{0, 0, 4};

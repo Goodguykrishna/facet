@@ -155,6 +155,7 @@ class MainWindow : public QMainWindow {
   QLineEdit* cmdLine_;
   class QPlainTextEdit* cmdHistory_ = nullptr;
   int osnapMask_ = 0;
+  class QCheckBox* gemWireBox_ = nullptr;
   QLineEdit* histFilter_ = nullptr;
   class QButtonGroup* histShow_ = nullptr;
   class QLabel* fileLabel_ = nullptr;

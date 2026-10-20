@@ -186,6 +186,38 @@ Viewport::Draw Viewport::makeLineDraw(const std::vector<float>& xyz, QVector4D c
   return d;
 }
 
+// Facet edges of a cut stone: where two facets meet at an angle, plus open borders (the girdle outline on flat cuts).
+// Positions are matched, not vertex indices: faceted meshes repeat vertices per facet.
+static std::vector<float> facetEdges(const Mesh& m, const std::vector<Frame>& frames) {
+  struct Key { int64_t a[3], b[3]; bool operator<(const Key& o) const { return std::lexicographical_compare(&a[0], &a[0] + 6, &o.a[0], &o.a[0] + 6); } };
+  auto q = [](float v) { return int64_t(std::llround(double(v) * 1e4)); };
+  std::map<Key, std::vector<V3>> faces;  // edge → normals of the faces using it
+  std::map<Key, std::pair<V3, V3>> ends;
+  for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+    V3 p[3];
+    for (int k = 0; k < 3; k++) p[k] = {m.pos[m.tri[t + k] * 3], m.pos[m.tri[t + k] * 3 + 1], m.pos[m.tri[t + k] * 3 + 2]};
+    const V3 n = norm(facet::cross(p[1] - p[0], p[2] - p[0]));
+    for (int k = 0; k < 3; k++) {
+      V3 a = p[k], b = p[(k + 1) % 3];
+      Key key{{q(float(a.x)), q(float(a.y)), q(float(a.z))}, {q(float(b.x)), q(float(b.y)), q(float(b.z))}};
+      if (std::lexicographical_compare(&key.b[0], &key.b[0] + 3, &key.a[0], &key.a[0] + 3)) { std::swap(key.a, key.b); std::swap(a, b); }
+      faces[key].push_back(n);
+      ends[key] = {a, b};
+    }
+  }
+  std::vector<std::pair<V3, V3>> edges;
+  for (auto& [key, ns] : faces)
+    if (ns.size() != 2 || dot(ns[0], ns[1]) < 0.995) edges.push_back(ends[key]);  // a crease (> ~6°) or a border
+  std::vector<float> out;
+  out.reserve(edges.size() * frames.size() * 6);
+  for (auto& f : frames)
+    for (auto& [a, b] : edges) {
+      V3 wa = f.apply(a), wb = f.apply(b);
+      out.insert(out.end(), {float(wa.x), float(wa.y), float(wa.z), float(wb.x), float(wb.y), float(wb.z)});
+    }
+  return out;
+}
+
 void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
   draws_.clear();
   shown_ = doc_->resultPtr();
@@ -222,7 +254,15 @@ void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
     d.srb.reset(rhi_->newShaderResourceBindings());
     d.srb->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, d.ubuf.get())});
     d.srb->create();
+    const QVector4D gemColor = d.color;
     draws_.push_back(std::move(d));
+    if (gem) {  // the stone's facet edges, drawn instead of the fill when gem wireframe is on
+      Draw w = makeLineDraw(facetEdges(part.mesh, part.frames), gemColor, u);
+      w.kind = 4;
+      w.nodeId = QString::fromStdString(part.nodeId);
+      w.part = std::shared_ptr<const Part>(shown_, &part);
+      draws_.push_back(std::move(w));
+    }
   }
 }
 
@@ -283,8 +323,9 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   const bool studio = shading_ == Shading::Studio;
   const QString sel = doc_->selected();
   for (auto& d : draws_) {
-    if (d.kind == 2) {
+    if (d.kind == 2 || d.kind == 4) {
       QVector4D c = d.nodeId == sel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
+      if (d.kind == 4 && d.nodeId != sel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
       u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
       u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &c);
       continue;
@@ -321,7 +362,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   cb->setViewport(QRhiViewport(0, 0, s.width(), s.height()));
   cb->setGraphicsPipeline(meshPipe_.get());
   for (auto& d : draws_) {
-    if (d.kind == 2 || !d.vertices) continue;
+    if (d.kind == 2 || d.kind == 4 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
     cb->setShaderResources(d.srb.get());
     const QRhiCommandBuffer::VertexInput in[] = {{d.vbuf.get(), 0}, {d.inst.get(), 0}};
     cb->setVertexInput(0, 2, in);
@@ -336,7 +377,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     cb->draw(quint32(d.vertices));
   };
   if (!studio && gridOn_) for (auto& g : grid_) drawLines(g);
-  for (auto& d : draws_) if (d.kind == 2) drawLines(d);
+  for (auto& d : draws_) if (d.kind == 2 || (d.kind == 4 && gemWire_)) drawLines(d);
   if (!ov.empty()) {
     cb->setGraphicsPipeline(overlayPipe_.get());
     cb->setShaderResources(overlaySrb_.get());
@@ -773,7 +814,7 @@ bool Viewport::pickHit(QPointF p, bool metalOnly, QString* id, V3* hit, V3* nrm)
   double best = 1e18;
   bool any = false;
   for (auto& d : draws_) {
-    if (!d.part) continue;
+    if (!d.part || d.kind == 4) continue;  // gem facet edges are a picture of the stone; the stone itself is picked
     if (metalOnly && d.kind != 0) continue;
     if (doc_->isLocked(d.nodeId)) continue;
     if (d.kind == 2) {  // curves: pick within ~8 px of the polyline
