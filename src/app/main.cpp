@@ -25,6 +25,7 @@
 #include <QRegularExpression>
 #include <QAbstractButton>
 #include <QMenu>
+#include <QMenuBar>
 #include <QPushButton>
 #include <QToolButton>
 #include <QToolTip>
@@ -563,13 +564,22 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       for (auto* b : rb->findChildren<QToolButton*>("rowCmd")) rows += !b->text().isEmpty();
       check(rows > 80, "ribbon: every category has its command row");
       QStringList menuNames, fileItems;
+#ifdef Q_OS_MACOS
+      if (auto* mb = w.findChild<QMenuBar*>())  // the Mac's own menu bar (works in full screen)
+        for (auto* m : mb->actions()) {
+          menuNames << m->text();
+          if (m->text() == "File" && m->menu()) for (auto* a : m->menu()->actions()) if (!a->isSeparator()) fileItems << a->text();
+        }
+      check(w.findChildren<QToolButton*>("topMenu").isEmpty(), "Mac: no second set of menus inside the window");
+#else
       for (auto* b : w.findChildren<QToolButton*>("topMenu")) {
         menuNames << b->text();
         if (b->text() == "File") for (auto* a : b->menu()->actions()) if (!a->isSeparator()) fileItems << a->text();
       }
+#endif
       std::printf("    menus: %s\n", qPrintable(menuNames.join(" · ")));
       check(menuNames == QStringList({"File", "Edit", "View", "Window", "Help"}) && fileItems.contains("New") && fileItems.contains("Open") && fileItems.contains("Save"),
-            "top bar: File · Edit · View · Window · Help, with New / Open / Save inside File");
+            "menus: File · Edit · View · Window · Help, with New / Open / Save inside File");
       int loose = 0;
       for (auto* b : w.findChildren<QToolButton*>("quickBtn")) loose += b->isVisible();
       check(loose == 0, "no loose file / undo icons in the top bar");

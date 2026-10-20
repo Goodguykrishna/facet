@@ -1249,6 +1249,14 @@ void MainWindow::buildToolbar() {
 
 void MainWindow::buildTopMenus() {
   // Every application's menus, in the window after the logo: File · Edit · View · Window · Help
+#ifdef Q_OS_MACOS
+  auto* mb = new QMenuBar(this);  // the Mac's own menu bar: also there in full screen, where the window's top is covered
+  auto menuButton = [mb](const QString& title) {
+    QMenu* m = mb->addMenu(title);
+    m->setToolTipsVisible(true);
+    return m;
+  };
+#else
   auto menuButton = [this](const QString& title) {
     auto* b = new QToolButton;
     b->setObjectName("topMenu");
@@ -1260,12 +1268,13 @@ void MainWindow::buildTopMenus() {
     ribbon_->addMenuWidget(b);
     return m;
   };
+#endif
   auto cmd = [this](QMenu* m, const QString& id, const QKeySequence& key = {}) {
     for (auto& c : cmds_)
       if (c.id == id) {
         auto* a = m->addAction(c.icon, c.label, this, [this, id] { runCommand(id); });
         a->setToolTip(c.tip);
-        if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutVisibleInContextMenu(true); }
+        if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutVisibleInContextMenu(true); addAction(a); }
         return;
       }
   };
@@ -1279,6 +1288,7 @@ void MainWindow::buildTopMenus() {
   cmd(file, "saveas", QKeySequence::SaveAs);
   file->addSeparator();
   cmd(file, "import");
+  cmd(file, "exportstl", QKeySequence("Ctrl+E"));
   QMenu* exp = file->addMenu(svgIcon("file-export"), "Export");
   for (auto& c : cmds_) if (c.tab == "File" && c.group == "Exchange" && c.id != "import") cmd(exp, c.id);
   QMenu* rep = file->addMenu(svgIcon("file-certificate"), "Reports");
@@ -1287,21 +1297,21 @@ void MainWindow::buildTopMenus() {
   cmd(edit, "undo", QKeySequence::Undo);
   cmd(edit, "redo", QKeySequence::Redo);
   edit->addSeparator();
-  cmd(edit, "duplicate");
+  cmd(edit, "duplicate", QKeySequence("Ctrl+D"));
   edit->addAction(svgIcon("adjustments"), "Edit Selected   F5", this, [this] { editSelected(); });
-  edit->addAction(svgIcon("trash"), "Delete   X", this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); });
+  addAction(edit->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); }));
   edit->addSeparator();
-  edit->addAction(svgIcon("search"), "Find Command   F3", this, [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
+  addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
   view->addSeparator();
-  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Viewports") cmd(view, c.id);
+  for (auto& c : cmds_) if (c.tab == "View" && c.group == "Viewports") cmd(view, c.id, c.id == "v_frame" ? QKeySequence(Qt::Key_F) : QKeySequence());
   view->addSeparator();
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Areas") cmd(view, c.id);
   view->addSeparator();
   view->addAction("Fold the Command Row   Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
   QMenu* win = menuButton("Window");
-  cmd(win, "newwindow");
+  cmd(win, "newwindow", QKeySequence("Ctrl+Shift+N"));
   win->addSeparator();
   QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Workspaces") cmd(ws, c.id);
@@ -1317,65 +1327,26 @@ void MainWindow::buildTopMenus() {
   for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"library", "Gem Library"}, {"info", "Info"}, {"metalweights", "Metal Weights"},
                                                                    {"gemreport", "Gem Report"}, {"production", "Production Check"}})
     win->addAction(title, this, [this, id] { showPanel(id); });
+  win->addSeparator();
+  connect(win, &QMenu::aboutToShow, this, [win] {  // the open design windows, listed at the end
+    for (auto* a : win->actions()) if (a->property("windowEntry").toBool()) { win->removeAction(a); a->deleteLater(); }
+    for (auto& w : MainWindow::windows())
+      if (w) {
+        auto* a = win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
+        a->setProperty("windowEntry", true);
+      }
+  });
   QMenu* help = menuButton("Help");
   help->addAction("Keys: G move · R rotate · S scale · Tab / F5 edit · Shift+A add · F3 search · Z shading · ` views · T panels · Ctrl+F1 command row", this, [] {});
-  help->addAction("About Facet", this, [this] { QMessageBox::about(this, "Facet", "<b>Facet</b><br>Parametric jewellery CAD."); });
+  auto* about = help->addAction("About Facet", this, [this] {
+    QMessageBox::about(this, "Facet", "<b>Facet</b><br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · Rhino files: openNURBS (MIT) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
+  });
+  about->setMenuRole(QAction::AboutRole);  // Mac: Facet ▸ About Facet
 }
 
 void MainWindow::buildMenus() {
-  // menuBar() would replace the ribbon (QMainWindow has one menu widget). On the Mac a QMenuBar owned by the
-  // window becomes that window's native menu bar; elsewhere it sits above the ribbon.
-  // On Windows and Linux a menu bar would repeat the ribbon's tabs in a row of its own: the menus live behind one
-  // button at the start of the top bar instead (Office, Blender), and their shortcuts belong to the window.
-#ifdef Q_OS_MACOS
-  auto* mb = new QMenuBar(this);
-  auto top = [mb](const QString& title) { return mb->addMenu(title); };
-#else
-  auto* all = new QMenu(this);
-  auto* menuBtn = new QToolButton;
-  menuBtn->setObjectName("menuButton");
-  menuBtn->setText("☰");
-  menuBtn->setToolTip("Menus (all commands, windows, help)");
-  menuBtn->setAutoRaise(true);
-  menuBtn->setPopupMode(QToolButton::InstantPopup);
-  menuBtn->setMenu(all);
-  menuBtn->setParent(this);  // menus + their shortcuts stay; the main menu button shows them (no second ☰)
-  menuBtn->hide();
-  auto top = [all](const QString& title) { return all->addMenu(title); };
-#endif
-  QMap<QString, QMenu*> menus;
-  for (const char* m : {"File", "Edit", "Curve", "Surface", "Solid", "Tools", "Gems", "Settings", "Cutters", "Transform", "Analyze", "View"}) menus[m] = top(m);
-  for (auto& c : cmds_) {
-    QString tab = c.tab;
-    if (c.id == "undo" || c.id == "redo" || c.id == "duplicate") tab = "Edit";
-    auto* a = menus[tab]->addAction(c.icon, c.label, this, [this, id = c.id] { runCommand(id); });
-    if (c.id == "new") a->setShortcut(QKeySequence::New);
-    if (c.id == "open") a->setShortcut(QKeySequence::Open);
-    if (c.id == "save") a->setShortcut(QKeySequence::Save);
-    if (c.id == "saveas") a->setShortcut(QKeySequence::SaveAs);
-    if (c.id == "undo") a->setShortcut(QKeySequence::Undo);
-    if (c.id == "redo") a->setShortcut(QKeySequence::Redo);
-    if (c.id == "duplicate") a->setShortcut(QKeySequence("Ctrl+D"));
-    if (c.id == "newwindow") a->setShortcut(QKeySequence("Ctrl+Shift+N"));
-    if (c.id == "exportstl") a->setShortcut(QKeySequence("Ctrl+E"));
-    if (c.id == "v_frame") a->setShortcut(QKeySequence(Qt::Key_F));
-    if (c.id == "library") a->setShortcut(QKeySequence("Ctrl+G"));
-    if (!a->shortcut().isEmpty()) addAction(a);  // works with the menus closed or behind the menu button
-  }
-  menus["Edit"]->addSeparator();
-  addAction(menus["Edit"]->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); }));
-  addAction(menus["Edit"]->addAction(svgIcon("search"), "Find command…", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
-  auto* win = top("&Window");
-  connect(win, &QMenu::aboutToShow, this, [win] {
-    win->clear();
-    win->addAction("New Window", QKeySequence("Ctrl+Shift+N"), [] { MainWindow::newWindow(); });
-    win->addSeparator();
-    for (auto& w : MainWindow::windows()) if (w) win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
-  });
-  auto* help = top("Help");  // no "&H": on Windows / Linux that mnemonic would take Alt+H (show all) from the viewport
-  help->addAction("About Facet", this, [this] {
-    QMessageBox::about(this, "Facet", "<b>Facet</b> 0.6<br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
-  });
+  // Menus come from buildTopMenus (one definition for Mac and Windows). The ribbon's tabs are the categories, so the
+  // menu bar does not repeat them.
 }
 
 // ---------------------------------------------------------------- keymap: Blender's keys + MatrixGold's hotkeys
