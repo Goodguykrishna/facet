@@ -62,7 +62,7 @@ void drawProfile(const Curve& rail, const Station& s, std::vector<float>& lines)
 }
 
 std::vector<ParamDef> gemParams() {
-  std::vector<std::pair<std::string, std::string>> cuts{{"diamond", "Natural for the shape"}};
+  std::vector<std::pair<std::string, std::string>> cuts{{"diamond", "Natural (by shape)"}};
   for (auto& c : cutStyles()) cuts.push_back({c.key, c.label});
   return {pick("cut", "Cut style", cuts),
           pick("shape", "Shape", opts(gemShapes())),

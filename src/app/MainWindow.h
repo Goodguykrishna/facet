@@ -49,6 +49,7 @@ class MainWindow : public QMainWindow {
   void escape();          // Esc: stop the tool, or cancel the open Dynamic Command, or clear the selection
   void editSelected();    // F5 / Edit: reopen the selected object's Dynamic Command
   void maximizeView(int index);  // -1 = four views
+  void applySettings();  // after Settings change (every window)
   ProductionPanel* productionPanel() const { return production_; }
   QString propertiesTab() const { return propsEd_ ? propsEd_->current() : QString(); }
   /** Workspaces: named arrangements of views, panels and the ribbon, kept between sessions. */

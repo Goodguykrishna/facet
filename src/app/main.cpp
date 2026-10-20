@@ -551,6 +551,33 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     w.runCommand("ws_reset");
     waitIdle(w);
     check(ah->areas().size() == 1, "Reset Workspace: one view again");
+    // Settings do something: prices give an estimated value, the default metal / finger sizes reach new parts
+    {
+      QSettings st;
+      const QStringList keys{"prefs/price/metal/au18y", "prefs/price/stone/diamond", "prefs/defaultMetal", "prefs/defaultRegion", "prefs/currency"};
+      std::map<QString, QVariant> saved;
+      for (auto& k : keys) saved[k] = st.value(k);
+      st.setValue("prefs/price/metal/au18y", 6000.0);
+      st.setValue("prefs/price/stone/diamond", 50000.0);
+      st.setValue("prefs/defaultMetal", "pt950");
+      st.setValue("prefs/defaultRegion", "eu");
+      st.setValue("prefs/currency", "₹");
+      w.applySettings();
+      waitIdle(w);
+      const QString status = w.findChild<QLabel*>("stats") ? w.findChild<QLabel*>("stats")->text() : QString();
+      check(status.contains("≈") && status.contains("₹"), "Settings ▸ Prices: an estimated value in the status bar");
+      const QString boxId = w.document()->addNodeWith("box", {}, false);
+      const QString railId = w.document()->addNodeWith("ringRail", {}, false);
+      waitIdle(w);
+      check(w.document()->node(boxId)->str("metal") == "pt950", "Settings ▸ metal for new parts");
+      check(w.document()->node(railId)->str("region") == "eu", "Settings ▸ finger sizes for new rings");
+      w.document()->acceptEdit();
+      w.document()->removeNode(railId);
+      w.document()->removeNode(boxId);
+      for (auto& k : keys) { if (saved[k].isValid()) st.setValue(k, saved[k]); else st.remove(k); }  // the user's own settings back
+      w.applySettings();
+      waitIdle(w);
+    }
     // MatrixGold layout: category tabs with one command row, the main menu, Quick Commands, Display Modes, the
     // command line under the views, and Dynamic Commands' search / filter
     {

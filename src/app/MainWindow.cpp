@@ -66,6 +66,7 @@
 #include "Areas.h"
 #include "LayersPanel.h"
 #include "ProductionPanel.h"
+#include "Preferences.h"
 #include "ScrubField.h"
 #include "Viewport.h"
 #include "core/analysis.h"
@@ -203,7 +204,7 @@ void MainWindow::toggleMaximize() {
 
 MainWindow::MainWindow() : doc_(new Document(this)) {
   windows().append(this);
-  doc_->enableRecovery(Document::defaultRecoveryDir());  // unsaved work survives a crash
+  doc_->enableRecovery(Document::defaultRecoveryDir(), prefs::autosaveMinutes() * 60000);  // unsaved work survives a crash
   setWindowTitle("Facet");
   resize(1760, 1080);
   setDockNestingEnabled(true);
@@ -546,6 +547,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   QString start = QSettings().value("workspaces/current", "Model").toString();
   if (!workspaceNames().contains(start)) start = "Model";
   applyWorkspace(start, false);
+  applySettings();  // Settings: defaults for new parts, autosave, gem display, prices
 }
 
 // ---------------------------------------------------------------- workspaces
@@ -607,7 +609,15 @@ void MainWindow::showPanel(const QString& id) {
 }
 
 bool MainWindow::defaultFolded() const {
-  return false;  // MatrixGold always shows its command row; Ctrl+F1 folds it for more view
+  return prefs::startFolded();  // MatrixGold shows its command row; Settings can start it folded (Ctrl+F1 toggles)
+}
+
+void MainWindow::applySettings() {
+  doc_->setNewNodeDefaults({{"metal", prefs::defaultMetal().toStdString()}, {"region", prefs::defaultRegion().toStdString()}});
+  doc_->enableRecovery(Document::defaultRecoveryDir(), prefs::autosaveMinutes() * 60000);
+  if (gemWireBox_) gemWireBox_->setChecked(QSettings().value("display/gemWire", true).toBool());
+  if (metalTable_) refreshProduction();
+  if (status_) refreshStatus();
 }
 
 void MainWindow::storeWorkspace() {
@@ -1312,6 +1322,13 @@ void MainWindow::buildTopMenus() {
   for (auto& c : cmds_) if (c.tab == "File" && c.group == "Exchange" && c.id != "import") cmd(exp, c.id);
   QMenu* rep = file->addMenu(svgIcon("file-certificate"), "Reports");
   for (auto& c : cmds_) if (c.tab == "File" && c.group == "Report") cmd(rep, c.id);
+  auto* settings = file->addAction(svgIcon("settings"), "Settings…", QKeySequence::Preferences, this, [this] {
+    PreferencesDialog dlg(this);
+    connect(&dlg, &PreferencesDialog::applied, this, [] { for (auto& w : MainWindow::windows()) if (w) w->applySettings(); });
+    dlg.exec();
+  });
+  settings->setMenuRole(QAction::PreferencesRole);  // Mac: Facet ▸ Settings…
+  addAction(settings);
   QMenu* edit = menuButton("Edit");
   cmd(edit, "undo", QKeySequence::Undo);
   cmd(edit, "redo", QKeySequence::Redo);
@@ -1919,59 +1936,56 @@ void MainWindow::refreshProperties() {
         break;
       }
       case PKind::Enum: {
-        if (hasGem && pd.key == "shape") {  // visual gem library
-          auto* lib = new QListWidget;
-          lib->setViewMode(QListView::IconMode);
-          lib->setIconSize(QSize(46, 46));
-          lib->setGridSize(QSize(66, 72));
-          lib->setResizeMode(QListView::Adjust);
-          lib->setMovement(QListView::Static);
-          lib->setWordWrap(true);
-          lib->setObjectName("gemLib");
-          std::string cut = n->str("cut") == "pearl" ? "diamond" : n->str("cut");
-          for (auto& [k, gs] : gemShapes()) {
-            auto* it = new QListWidgetItem(gemThumb(k, gs.step && cut == "rose" ? "diamond" : cut), qs(gs.label), lib);
-            it->setData(Qt::UserRole, qs(k));
-            if (k == n->str("shape")) it->setSelected(true);
-          }
-          lib->setFixedHeight(72 * 3 + 8);
-          connect(lib, &QListWidget::itemClicked, this, [this, id, later](QListWidgetItem* it) {
-            std::string v = it->data(Qt::UserRole).toString().toStdString();
+        if (hasGem && pd.key == "shape") {  // MatrixGold: a compact Shape list with a picture of each, then the Size List
+          const std::string cutNow = n->str("cut") == "pearl" ? "diamond" : n->str("cut");
+          auto* sh = new QComboBox;
+          sh->setObjectName("gemPick");
+          sh->setIconSize(QSize(22, 22));
+          for (auto& [k, gs] : gemShapes()) sh->addItem(gemThumb(k, gs.step && cutNow == "rose" ? "diamond" : cutNow), qs(gs.label), qs(k));
+          sh->setCurrentIndex(std::max(0, sh->findData(qs(n->str("shape")))));
+          connect(sh, &QComboBox::activated, this, [this, id, sh, later](int) {
+            std::string v = sh->currentData().toString().toStdString();
             const GemShape& gs = gemShape(v);
             auto [L, W] = gs.presets[gs.presets.size() / 2];
             Node* nn = doc_->node(id);
-            if (nn && nn->type == "gemsOnCurve") { W = L / gs.ratio; L = std::min(L, 3.0); W = L / gs.ratio; }
+            if (nn && nn->type == "gemsOnCurve") { L = std::min(L, 3.0); W = L / gs.ratio; }
             doc_->setParam(id, "L", L, true);
             doc_->setParam(id, "W", W, true);
             doc_->setParam(id, "depth", gs.depth, true);
             doc_->setParam(id, "shape", v);
             later();
           });
-          form->addRow(qs(pd.label), lib);
-          // size chart (Matrix "Preset Gem Size List") with real carats from the geometry
-          if (n->str("cut") == "diamond") {
-            const GemShape& gs = gemShape(n->str("shape"));
-            auto* chart = new QComboBox;
-            chart->addItem("Size chart…");
-            for (auto [L, W] : gs.presets) {
-              double ct = gemTemplate({"diamond", n->str("shape"), L, W, n->num("depth"), n->str("stone")}).carat;
-              chart->addItem(L == W ? QString("%1 mm   %2 ct").arg(L, 0, 'f', 2).arg(ct, 0, 'f', 3)
-                                    : QString("%1 × %2 mm   %3 ct").arg(L, 0, 'f', 2).arg(W, 0, 'f', 2).arg(ct, 0, 'f', 3),
-                             QVariantList{L, W});
-            }
-            connect(chart, &QComboBox::activated, this, [this, id, chart, later](int i) {
-              if (i == 0) return;
-              auto lw = chart->itemData(i).toList();
-              doc_->setParam(id, "L", lw[0].toDouble(), true);
-              doc_->setParam(id, "W", lw[1].toDouble());
-              later();
-            });
-            form->addRow("", chart);
+          form->addRow(qs(pd.label), sh);
+          // Size List (Matrix "Preset Gem Size List"): standard sizes for this shape with their real carats
+          const GemShape& gs = gemShape(n->str("shape"));
+          auto* chart = new QComboBox;
+          chart->setObjectName("gemPick");
+          chart->addItem("Standard sizes…");
+          for (auto [L, W] : gs.presets) {
+            double ct = gemTemplate({n->str("cut"), n->str("shape"), L, W, n->num("depth"), n->str("stone")}).carat;
+            chart->addItem(L == W ? QString("%1 mm   ·   %2 ct").arg(L, 0, 'f', 2).arg(ct, 0, 'f', 3)
+                                  : QString("%1 × %2 mm   ·   %3 ct").arg(L, 0, 'f', 2).arg(W, 0, 'f', 2).arg(ct, 0, 'f', 3),
+                           QVariantList{L, W});
           }
+          connect(chart, &QComboBox::activated, this, [this, id, chart, later](int i) {
+            if (i == 0) return;
+            auto lw = chart->itemData(i).toList();
+            doc_->setParam(id, "L", lw[0].toDouble(), true);
+            doc_->setParam(id, "W", lw[1].toDouble());
+            later();
+          });
+          form->addRow("Size list", chart);
           continue;
         }
         auto* c = new QComboBox;
-        for (auto& [k, label] : pd.options) c->addItem(qs(label), qs(k));
+        if (hasGem && pd.key == "cut") {  // MatrixGold: the Cut list shows each cut, drawn in this stone's shape
+          c->setObjectName("gemPick");
+          c->setIconSize(QSize(22, 22));
+          const std::string shapeNow = n->str("shape").empty() ? "round" : n->str("shape");
+          for (auto& [k, label] : pd.options)
+            c->addItem(gemThumb(k == "briolette" ? "pear" : shapeNow, k == "diamond" ? (gemShape(shapeNow).step ? "step" : "brilliant") : k), qs(label), qs(k));
+        } else
+          for (auto& [k, label] : pd.options) c->addItem(qs(label), qs(k));
         c->setCurrentIndex(std::max(0, c->findData(qs(n->str(pd.key)))));
         connect(c, &QComboBox::activated, this, [this, id, c, key = pd.key, type = n->type, later](int) {
           std::string v = c->currentData().toString().toStdString();
@@ -2201,22 +2215,29 @@ void MainWindow::refreshProduction() {
   };
   const auto right = Qt::AlignRight | Qt::AlignVCenter;
   // metal weights: what's in the design (bold), then the same volume in every alloy
-  metalTable_->setColumnCount(2);
-  metalTable_->setHorizontalHeaderLabels({"Alloy", dwt_ ? "Weight (dwt)" : "Weight (g)"});
-  std::vector<std::pair<QString, double>> rows;
-  for (auto& [k, g] : r.stats.gramsByMetal) rows.push_back({qs(metal(k).label) + "  (in design)", g});
-  rows.push_back({"Volume  " + QString::number(r.stats.metalVolume, 'f', 1) + " mm³", -1});
-  for (auto& [k, m] : metals()) rows.push_back({qs(m.label), r.stats.metalVolume / 1000 * m.density});
+  const bool priced = prefs::hasPrices();  // Settings ▸ Prices: an estimated value column
+  metalTable_->setColumnCount(priced ? 3 : 2);
+  metalTable_->setHorizontalHeaderLabels(priced ? QStringList{"Alloy", dwt_ ? "Weight (dwt)" : "Weight (g)", "Value"} : QStringList{"Alloy", dwt_ ? "Weight (dwt)" : "Weight (g)"});
+  struct MRow { QString label; std::string key; double grams; };
+  std::vector<MRow> rows;
+  for (auto& [k, g] : r.stats.gramsByMetal) rows.push_back({qs(metal(k).label) + "  (in design)", k, g});
+  rows.push_back({"Volume  " + QString::number(r.stats.metalVolume, 'f', 1) + " mm³", "", -1});
+  for (auto& [k, m] : metals()) rows.push_back({qs(m.label), k, r.stats.metalVolume / 1000 * m.density});
   metalTable_->setRowCount(int(rows.size()));
   for (int i = 0; i < int(rows.size()); i++) {
-    bool used = rows[i].first.contains("in design");
-    metalTable_->setItem(i, 0, cell(rows[i].first, used));
-    metalTable_->setItem(i, 1, cell(rows[i].second < 0 ? QString() : QString::number(dwt_ ? rows[i].second / GRAMS_PER_DWT : rows[i].second, 'f', 3), used, right));
+    bool used = rows[i].label.contains("in design");
+    metalTable_->setItem(i, 0, cell(rows[i].label, used));
+    metalTable_->setItem(i, 1, cell(rows[i].grams < 0 ? QString() : QString::number(dwt_ ? rows[i].grams / GRAMS_PER_DWT : rows[i].grams, 'f', 3), used, right));
+    if (priced) metalTable_->setItem(i, 2, cell(rows[i].grams < 0 ? QString() : prefs::money(rows[i].grams * prefs::metalPricePerGram(rows[i].key)), used, right));
   }
   metalTable_->resizeColumnToContents(0);
   // gem report: one row per stone kind per object
-  gemTable_->setColumnCount(10);
-  gemTable_->setHorizontalHeaderLabels({"Object", "Stone", "Shape", "Cut", "L mm", "W mm", "D mm", "Qty", "ct each", "ct total"});
+  const int gemCols = priced ? 11 : 10;
+  gemTable_->setColumnCount(gemCols);
+  QStringList heads{"Object", "Stone", "Shape", "Cut", "L mm", "W mm", "D mm", "Qty", "ct each", "ct total"};
+  if (priced) heads << "Value";
+  gemTable_->setHorizontalHeaderLabels(heads);
+  double stonesValue = 0;
   std::vector<QStringList> gemRows;
   for (auto& p : r.parts) {
     if (p.role != Part::Gem) continue;
@@ -2236,15 +2257,17 @@ void MainWindow::refreshProduction() {
     }
     gemRows.push_back(QStringList{name, qs(stone(p.material).label), shape, cut, QString::number(L, 'f', 2), QString::number(Wd, 'f', 2), QString::number(z1 - z0, 'f', 2), QString::number(p.count),
                   QString::number(p.weight / std::max(1, p.count), 'f', 3), QString::number(p.weight, 'f', 3)});
+    if (priced) { const double v = p.weight * prefs::stonePricePerCarat(p.material); stonesValue += v; gemRows.back() << prefs::money(v); }
   }
   // size the table once, then fill: growing it row by row makes Qt's accessibility layer query missing rows
   const int row = int(gemRows.size());
   gemTable_->setRowCount(row + 1);
   for (int i = 0; i < row; i++)
-    for (int k = 0; k < 10; k++) gemTable_->setItem(i, k, cell(gemRows[i][k], false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
+    for (int k = 0; k < gemCols; k++) gemTable_->setItem(i, k, cell(gemRows[i].value(k), false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
   gemTable_->setItem(row, 0, cell("Total", true));
   gemTable_->setItem(row, 7, cell(QString::number(r.stats.stones), true, right));
   gemTable_->setItem(row, 9, cell(QString::number(r.stats.carats, 'f', 3), true, right));
+  if (priced) gemTable_->setItem(row, 10, cell(prefs::money(stonesValue), true, right));
   gemTable_->resizeColumnsToContents();
 }
 
@@ -2253,6 +2276,12 @@ void MainWindow::refreshStatus() {
   QStringList parts;
   for (auto& [k, g] : s.gramsByMetal) parts << QString("%1 <b>%2 g</b>").arg(qs(metal(k).label)).arg(g, 0, 'f', 2);
   parts << QString("<b>%1</b> stone%2 · <b>%3 ct</b>").arg(s.stones).arg(s.stones == 1 ? "" : "s").arg(s.carats, 0, 'f', 2);
+  if (prefs::hasPrices()) {  // estimated value from the price list in Settings
+    double value = 0;
+    for (auto& [k, g] : s.gramsByMetal) value += g * prefs::metalPricePerGram(k);
+    for (auto& p : doc_->result().parts) if (p.role == Part::Gem) value += p.weight * prefs::stonePricePerCarat(p.material);
+    if (value > 0) parts << QString("≈ <b>%1</b>").arg(prefs::money(value).toHtmlEscaped());
+  }
   parts << QString("%1k tris").arg(s.tris / 1000.0, 0, 'f', 1);
   parts << QString("rebuild %1 ms").arg(s.ms, 0, 'f', 0);
   // watertight is a geometry fact, not a production sign-off: walls, prongs and seats are not checked yet

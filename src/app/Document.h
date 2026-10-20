@@ -90,6 +90,9 @@ class Document : public QObject {
       saved, closed or discarded, so one left behind means Facet stopped unexpectedly. A lock beside it marks it as
       owned by a running Facet. */
   void enableRecovery(const QString& dir, int intervalMs = 60000);
+  /** Values new nodes start with when the builder has that parameter and the caller did not set it
+      (Settings: metal for new parts, finger-size system for new rings). */
+  void setNewNodeDefaults(std::map<std::string, facet::Value> d) { newDefaults_ = std::move(d); }
   bool writeRecovery();  // now (the timer calls it); false if it could not be written
   QString recoveryFile() const { return recoveryFile_; }
   /** Recovery files whose Facet is no longer running. */
@@ -145,6 +148,7 @@ class Document : public QObject {
   int pos_ = -1;
   int nextId_ = 1;
   QString editing_;
+  std::map<std::string, facet::Value> newDefaults_;
   Snapshot editBase_;
 
   // The worker shares the engine instead of using this object, so closing a window mid-build is safe:

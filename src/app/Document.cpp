@@ -142,6 +142,8 @@ QString Document::addNodeWith(const std::string& type, const std::map<std::strin
   const BuilderDef* def = builder(type);
   if (!def) return {};
   Node n{"n" + std::to_string(nextId_++), type, def->label, true, def->defaults};
+  for (auto& [k, v] : newDefaults_)  // Settings defaults (only parameters this builder has; never "cutter" metal)
+    if (n.p.count(k) && !(k == "metal" && n.str("metal") == "cutter")) n.p[k] = v;
   for (auto& [k, v] : params) n.p[k] = v;
   if (autoWire)
     for (auto& pd : def->params) {
