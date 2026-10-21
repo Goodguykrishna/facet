@@ -618,6 +618,7 @@ QByteArray Document::serialize(const QJsonObject& extra) const {
   QJsonArray ls;
   for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
   doc["layers"] = ls;
+  if (!thumb_.isEmpty()) doc["thumbnail"] = QString::fromLatin1(thumb_.toBase64());
   for (auto it = extra.begin(); it != extra.end(); ++it) doc[it.key()] = it.value();
   return QJsonDocument(doc).toJson();
 }

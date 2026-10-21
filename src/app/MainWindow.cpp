@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPdfWriter>
+#include <QBuffer>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QDragEnterEvent>
@@ -388,6 +389,9 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   // MatrixGold's left column: Quick Commands, Layers, Display Modes
   quickPanel_ = new QuickCommandsPanel;
   auto* quickDock = dock("Quick Commands", "quick", quickPanel_);
+  projects_ = new ProjectsPanel;
+  connect(projects_, &ProjectsPanel::open, this, [](const QString& f) { MainWindow::openPath(f); });
+  auto* projDock = dock("Projects", "projects", projects_);
   connect(quickPanel_, &QuickCommandsPanel::run, this, [this](const QString& id) { runCommand(id); });
   auto* layerDock = dock("Layers", "layers", layers_);
   auto* display = new DisplayModesPanel;
@@ -427,7 +431,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   gwRow->addWidget(gemWireBox_);
   dv->addLayout(gwRow);
   auto* displayDock = dock("Display Modes", "display", displayBox);
-  for (auto* d : {histDock, propDock, quickDock, layerDock, displayDock}) {
+  for (auto* d : {histDock, propDock, quickDock, projDock, layerDock, displayDock}) {
     docks_[d->objectName()] = d;
     addDockWidget(d == histDock || d == propDock ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea, d);  // each workspace arranges them
   }
@@ -626,7 +630,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 6;  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 7;  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -655,7 +659,9 @@ void MainWindow::defaultDocks(const QString& ws) {
   addDockWidget(Qt::LeftDockWidgetArea, D("quick"));
   splitDockWidget(D("quick"), D("layers"), Qt::Vertical);
   splitDockWidget(D("layers"), D("display"), Qt::Vertical);
-  for (const char* id : {"quick", "layers", "display"}) D(id)->show();
+  tabifyDockWidget(D("quick"), D("projects"));  // MatrixGold: Quick Commands | Projects tabs at the top left
+  for (const char* id : {"quick", "projects", "layers", "display"}) D(id)->show();
+  D("quick")->raise();
   resizeDocks({D("quick"), D("layers"), D("display")}, {170, 420, 110}, Qt::Vertical);
   resizeDocks({D("quick")}, {200}, Qt::Horizontal);
   // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
@@ -1510,7 +1516,7 @@ void MainWindow::buildTopMenus() {
   QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Workspaces") cmd(ws, c.id);
   win->addSeparator();
-  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"layers", "Layers"}, {"display", "Display Modes"},
+  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"projects", "Projects"}, {"layers", "Layers"}, {"display", "Display Modes"},
                                                                    {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {
     auto* a = win->addAction(title);
     a->setCheckable(true);
@@ -2561,12 +2567,26 @@ void MainWindow::openFile() {
 }
 bool MainWindow::saveFile(bool as) {
   QString f = doc_->path();
-  if (as || f.isEmpty()) f = QFileDialog::getSaveFileName(this, "Save design", f.isEmpty() ? "design.facet" : f, "Facet design (*.facet)");
+  if (as || f.isEmpty()) {
+    QDir().mkpath(ProjectsPanel::folder());  // new designs go to the projects folder, so they show in Projects
+    f = QFileDialog::getSaveFileName(this, "Save design", f.isEmpty() ? ProjectsPanel::folder() + "/design.facet" : f, "Facet design (*.facet)");
+  }
   if (f.isEmpty()) return false;
   if (!f.endsWith(".facet")) f += ".facet";
   QString err;
+  if (view_) {  // the picture Projects shows
+    const QImage shot = view_->grabFramebuffer();
+    if (!shot.isNull()) {
+      QByteArray png;
+      QBuffer buf(&png);
+      buf.open(QIODevice::WriteOnly);
+      shot.scaled(240, 180, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation).copy(0, 0, 240, 180).save(&buf, "PNG");
+      doc_->setThumbnail(png);
+    }
+  }
   if (!doc_->save(f, &err)) { QMessageBox::warning(this, "Facet", err); return false; }
   addRecent(f);
+  if (projects_) projects_->refresh();
   return true;
 }
 void MainWindow::exportStl(bool withGems, bool threeMf) {

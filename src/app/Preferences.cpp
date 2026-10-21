@@ -1,6 +1,8 @@
 #include "Preferences.h"
 
 #include <QAction>
+#include <QFileDialog>
+#include <QStandardPaths>
 #include <QApplication>
 #include <QPalette>
 #include <QRegularExpression>
@@ -164,6 +166,16 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
   for (auto& [k, m] : facet::metals()) metal->addItem(QString::fromStdString(m.label), QString::fromStdString(k));
   metal->setCurrentIndex(std::max(0, metal->findData(prefs::defaultMetal())));
   g->addRow("Metal for new parts", metal);
+  auto* projRow = new QWidget;
+  auto* ph = new QHBoxLayout(projRow);
+  ph->setContentsMargins(0, 0, 0, 0);
+  auto* projPath = new QLineEdit(s.value("prefs/projectsFolder", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Facet").toString());
+  auto* projPick = new QPushButton("…");
+  projPick->setFixedWidth(32);
+  connect(projPick, &QPushButton::clicked, this, [this, projPath] { const QString d = QFileDialog::getExistingDirectory(this, "Projects folder", projPath->text()); if (!d.isEmpty()) projPath->setText(d); });
+  ph->addWidget(projPath, 1);
+  ph->addWidget(projPick);
+  g->addRow("Projects folder", projRow);
   // Display
   QFormLayout* d = page("Display");
   auto* wire = new QCheckBox("Show stones as wireframe (see-through), like MatrixGold");
@@ -266,6 +278,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
     s.setValue("prefs/autosaveMinutes", autosave->value());
     s.setValue("prefs/defaultRegion", region->currentData());
     s.setValue("prefs/defaultMetal", metal->currentData());
+    if (!projPath->text().trimmed().isEmpty()) s.setValue("prefs/projectsFolder", projPath->text().trimmed());
     s.setValue("display/gemWire", wire->isChecked());
     s.setValue("prefs/startFolded", folded->isChecked());
     s.setValue("prefs/appearance", look->currentData());

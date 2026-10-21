@@ -21,6 +21,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QSettings>
+#include <QBuffer>
 #include <QShortcut>
 #include <QStyleHints>
 #include "Preferences.h"
@@ -931,6 +932,29 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       check(gd->selection().size() == 2, "Undo brings the group back");
       gd->removeNodes(QStringList{a, b, c} + cp);
       waitIdle(w);
+    }
+    // Projects: the designs in the projects folder, with the picture saved inside each .facet
+    {
+      QSettings st;
+      const QVariant savedFolder = st.value("prefs/projectsFolder");
+      QTemporaryDir pdir;
+      st.setValue("prefs/projectsFolder", pdir.path());
+      auto* pp = w.findChild<ProjectsPanel*>();
+      pp->refresh();
+      check(pp && pp->count() == 0, "Projects: an empty folder lists nothing");
+      QImage pic(240, 180, QImage::Format_RGB32);
+      pic.fill(QColor(200, 30, 30));
+      QByteArray png; QBuffer pb(&png); pb.open(QIODevice::WriteOnly); pic.save(&pb, "PNG");
+      w.document()->setThumbnail(png);
+      QString err;
+      const QString f = pdir.path() + "/ring-a.facet";
+      check(w.document()->save(f, &err), "save into the projects folder");
+      pp->refresh();
+      QFile ff(f); ff.open(QIODevice::ReadOnly);
+      QPixmap back; back.loadFromData(QByteArray::fromBase64(QJsonDocument::fromJson(ff.readAll()).object().value("thumbnail").toString().toLatin1()), "PNG");
+      check(pp->count() == 1 && !back.isNull() && back.toImage().pixelColor(10, 10).red() > 150, "Projects lists the saved design with its picture");
+      if (savedFolder.isValid()) st.setValue("prefs/projectsFolder", savedFolder); else st.remove("prefs/projectsFolder");
+      w.document()->setThumbnail({});
     }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {

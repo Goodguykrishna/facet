@@ -1,4 +1,19 @@
 #include "Panels.h"
+#include <map>
+#include <QPainter>
+#include <QDateTime>
+#include <QFileDialog>
+#include <QPushButton>
+#include <QUrl>
+#include <QDesktopServices>
+#include <QStandardPaths>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QFileSystemWatcher>
+#include <QListWidget>
 #include <QMenu>
 
 #include <QButtonGroup>
@@ -170,4 +185,103 @@ void DisplayModesPanel::addMode(const QString& name, const QIcon& icon, std::fun
   group_->addButton(b);
   connect(b, &QToolButton::clicked, this, apply);
   row_->insertWidget(row_->count() - 1, b);
+}
+
+// ---------------------------------------------------------------- Projects
+
+QString ProjectsPanel::folder() {
+  return QSettings().value("prefs/projectsFolder", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Facet").toString();
+}
+
+ProjectsPanel::ProjectsPanel(QWidget* parent) : QWidget(parent) {
+  setObjectName("projectsPanel");
+  auto* v = new QVBoxLayout(this);
+  v->setContentsMargins(6, 6, 6, 6);
+  v->setSpacing(4);
+  auto* row = new QHBoxLayout;
+  where_ = new QLabel;
+  where_->setObjectName("hint");
+  where_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  row->addWidget(where_, 1);
+  auto* pick = new QPushButton("Folder…");
+  pick->setToolTip("Choose the folder your designs are kept in");
+  connect(pick, &QPushButton::clicked, this, [this] {
+    const QString d = QFileDialog::getExistingDirectory(this, "Projects folder", folder());
+    if (d.isEmpty()) return;
+    QSettings().setValue("prefs/projectsFolder", d);
+    refresh();
+  });
+  row->addWidget(pick);
+  auto* reveal = new QPushButton("Show");
+  reveal->setToolTip("Open the folder in Finder / Explorer");
+  connect(reveal, &QPushButton::clicked, this, [] { QDir().mkpath(folder()); QDesktopServices::openUrl(QUrl::fromLocalFile(folder())); });
+  row->addWidget(reveal);
+  v->addLayout(row);
+  list_ = new QListWidget;
+  list_->setObjectName("projectsList");
+  list_->setViewMode(QListView::IconMode);
+  list_->setIconSize(QSize(96, 72));
+  list_->setGridSize(QSize(108, 100));
+  list_->setResizeMode(QListView::Adjust);
+  list_->setMovement(QListView::Static);
+  list_->setWordWrap(true);
+  list_->setTextElideMode(Qt::ElideMiddle);
+  connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem* it) { emit open(it->data(Qt::UserRole).toString()); });
+  v->addWidget(list_, 1);
+  watch_ = new QFileSystemWatcher(this);
+  connect(watch_, &QFileSystemWatcher::directoryChanged, this, [this] { refresh(); });
+}
+
+void ProjectsPanel::showEvent(QShowEvent* e) {
+  QWidget::showEvent(e);
+  refresh();
+}
+
+int ProjectsPanel::count() const {
+  int n = 0;
+  for (int i = 0; i < list_->count(); i++) n += !list_->item(i)->data(Qt::UserRole).toString().isEmpty();
+  return n;
+}
+
+void ProjectsPanel::refresh() {
+  const QString dir = folder();
+  where_->setText(QDir::toNativeSeparators(dir).replace(QDir::homePath(), "~"));
+  where_->setToolTip(dir);
+  if (!watch_->directories().isEmpty()) watch_->removePaths(watch_->directories());
+  if (QFileInfo(dir).isDir()) watch_->addPath(dir);
+  // the picture is read from inside each .facet, once per file version
+  static std::map<QString, std::pair<qint64, QIcon>> cache;
+  const QFileInfoList files = QDir(dir).entryInfoList({"*.facet"}, QDir::Files, QDir::Time);
+  list_->clear();
+  for (const QFileInfo& fi : files) {
+    QIcon icon;
+    auto c = cache.find(fi.absoluteFilePath());
+    if (c != cache.end() && c->second.first == fi.lastModified().toMSecsSinceEpoch()) icon = c->second.second;
+    else {
+      QPixmap pm;
+      QFile f(fi.absoluteFilePath());
+      if (fi.size() < (64 << 20) && f.open(QIODevice::ReadOnly)) {
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        pm.loadFromData(QByteArray::fromBase64(o.value("thumbnail").toString().toLatin1()), "PNG");
+      }
+      if (pm.isNull()) {  // saved before pictures were kept: a plain card
+        pm = QPixmap(96, 72);
+        pm.fill(QColor(48, 48, 54));
+        QPainter p(&pm);
+        p.setPen(QColor(150, 150, 158));
+        p.drawText(pm.rect(), Qt::AlignCenter, ".facet");
+      }
+      icon = QIcon(pm);
+      cache[fi.absoluteFilePath()] = {fi.lastModified().toMSecsSinceEpoch(), icon};
+    }
+    auto* it = new QListWidgetItem(icon, fi.completeBaseName());
+    it->setData(Qt::UserRole, fi.absoluteFilePath());
+    it->setToolTip(fi.fileName() + "\n" + fi.lastModified().toString("d MMM yyyy, HH:mm"));
+    list_->addItem(it);
+  }
+  if (files.isEmpty()) {
+    auto* it = new QListWidgetItem("Designs you save here show up as pictures");
+    it->setFlags(Qt::NoItemFlags);
+    list_->addItem(it);
+  }
 }

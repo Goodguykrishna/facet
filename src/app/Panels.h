@@ -66,3 +66,21 @@ class DisplayModesPanel : public QWidget {
   class QHBoxLayout* row_;
   QButtonGroup* group_;
 };
+
+/** MatrixGold's Projects: the designs in your projects folder with their pictures; double-click opens one. */
+class ProjectsPanel : public QWidget {
+  Q_OBJECT
+ public:
+  explicit ProjectsPanel(QWidget* parent = nullptr);
+  static QString folder();  // Settings ▸ General (default ~/Documents/Facet)
+  void refresh();
+  int count() const;
+ signals:
+  void open(const QString& file);
+ protected:
+  void showEvent(class QShowEvent* e) override;
+ private:
+  class QListWidget* list_;
+  class QLabel* where_;
+  class QFileSystemWatcher* watch_;
+};

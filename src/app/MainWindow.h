@@ -180,7 +180,8 @@ class MainWindow : public QMainWindow {
   GemLibrary* library_;
   LayersPanel* layers_;
   PropertiesEditor* propsEd_ = nullptr;    // right: Blender Properties editor (icon tabs)
-  QuickCommandsPanel* quickPanel_ = nullptr;  // optional left panel: Matrix categories as a list
+  QuickCommandsPanel* quickPanel_ = nullptr;
+  ProjectsPanel* projects_ = nullptr;  // optional left panel: Matrix categories as a list
   class QTabBar* wsTabs_ = nullptr;         // workspace tabs in the top bar
   ProductionPanel* production_ = nullptr;
   std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on

@@ -145,10 +145,13 @@ class Document : public QObject {
  public:
   /** MatrixGold's Dynamic Power: off = changes are kept but not recalculated until it is on again (or buildNow). */
   void setDynamicPower(bool on);
+  /** A small PNG saved inside the .facet (the Projects panel shows it). */
+  void setThumbnail(const QByteArray& png) { thumb_ = png; }
   bool dynamicPower() const { return power_; }
   void buildNow();  // one build even with Dynamic Power off (exports, reports, render)
  private:
   bool power_ = true, force_ = false;
+  QByteArray thumb_;
   void reset(std::vector<facet::Node> n, QString path);
   /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
       inside it. Steps share a value that didn't change, and it is freed with the last step that uses it. */
