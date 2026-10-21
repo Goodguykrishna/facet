@@ -1073,6 +1073,9 @@ void MainWindow::buildCommands() {
   add("earringPost", "Earring Post", "earringPost", "Tools", "Findings", true, "Post behind a stone or part", b("earringPost"));
   add("chain", "Chain", "chain", "Tools", "Findings", true, "Cable, rolo or box chain along a curve", b("chain"));
   // CUTTERS
+  add("scallopCutter", "Scallop Cutter", "paveCutter", "Cutters", "Pavé", false, "Pick a row of stones: a U under each one through the band's sides (then Boolean ▸ Difference)", [this] { runBuilder("paveCutter", {{"style", std::string("scallop")}}); });
+  add("microProngCutter", "Micro-prong Cutter", "paveCutter", "Cutters", "Pavé", false, "Pick a row of stones: clears the metal around them and leaves a small prong where they meet", [this] { runBuilder("paveCutter", {{"style", std::string("microprong")}}); });
+  add("azureCutter", "Azure / Honeycomb", "paveCutter", "Cutters", "Pavé", false, "Pick stones: round (azure) or hexagonal (honeycomb) light holes from the back", [this] { runBuilder("paveCutter", {{"style", std::string("azure")}}); });
   add("gemCutter", "Gem Cutter", "gemCutter", "Cutters", "Seats", true, "Seat cutters for stones (red tools)", b("gemCutter"));
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
   // ANALYZE

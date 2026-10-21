@@ -630,4 +630,90 @@ BuilderDef channelCutter() {
   return b;
 }
 
+// MatrixGold's pavé cutters (red tools, then Boolean ▸ Difference): Scallop, Micro-prong, Azure / Honeycomb
+BuilderDef paveCutter() {
+  BuilderDef b{"paveCutter", "Pavé Cutters", "Cutters", "Pick a row or group of stones: scallops, micro-prongs or light holes cut around them"};
+  b.params = {ref("gems", "Gems", Kind::Gems),
+              pick("style", "Style", {{"scallop", "Scallop (U under each stone, through the sides)"}, {"microprong", "Micro-prong (clears metal, leaves a prong between stones)"},
+                                      {"azure", "Azure (round light hole under each stone)"}, {"honeycomb", "Honeycomb (hexagonal light holes)"}}),
+              num("size", "Size % of stone", 30, 150, 1, "%"), num("depth", "Depth", 0.2, 12, 0.05, "mm", "How deep the cut goes"),
+              when(num("prong", "Prong Ø", 0.3, 1.5, 0.05, "mm", "The prong left standing between stones"), "style=microprong"),
+              when(num("drop", "Centre below girdle", 0, 5, 0.05, "mm", "Where each U is centred under the girdle"), "style=scallop")};
+  b.defaults = {{"gems", std::string()}, {"style", std::string("scallop")}, {"size", 80.0}, {"depth", 3.0}, {"prong", 0.6}, {"drop", 0.4}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("gems"), Kind::Gems, err);
+    if (!in || in->gems.empty()) return fail("pick stones (" + err + ")");
+    const std::string style = n.str("style");
+    const double k = n.num("size") / 100, depth = n.num("depth");
+    const auto& gs = in->gems;
+    std::vector<Manifold> parts;
+    auto along = [&](size_t i) {  // direction of the row at stone i (its own x if alone)
+      if (gs.size() < 2) return gs[i].frame.x;
+      const V3 a = gs[i == 0 ? 0 : i - 1].frame.o, b2 = gs[i + 1 < gs.size() ? i + 1 : i].frame.o;
+      V3 d = b2 - a;
+      d = d - gs[i].frame.z * dot(d, gs[i].frame.z);
+      return len(d) > 1e-9 ? norm(d) : gs[i].frame.x;
+    };
+    for (size_t i = 0; i < gs.size(); i++) {
+      const GemTemplate& t = gemTemplate(gs[i].spec);
+      double R = 0;
+      for (auto& q : t.outline) R = std::max(R, std::hypot(q.x, q.y));
+      const Frame& f = gs[i].frame;
+      const double gz = t.girdle / 2;
+      const V3 al = along(i), across = norm(cross(f.z, al));
+      if (style == "scallop") {
+        // a cylinder across the row, centred just under the girdle: the band's top edge gets a U under each stone
+        const double r = R * k;
+        const V3 c0 = f.o - f.z * (gz + n.num("drop"));
+        const double L = 40;
+        Manifold cyl = Manifold::Cylinder(L, r, r, 48, true);  // along z, centred
+        const V3 zAx = across, xAx = al, yAx = cross(zAx, xAx);
+        const double m[12] = {xAx.x, xAx.y, xAx.z, yAx.x, yAx.y, yAx.z, zAx.x, zAx.y, zAx.z, c0.x, c0.y, c0.z};
+        parts.push_back(cyl.Transform(manifold::mat3x4({m[0], m[1], m[2]}, {m[3], m[4], m[5]}, {m[6], m[7], m[8]}, {m[9], m[10], m[11]})));
+      } else if (style == "azure" || style == "honeycomb") {
+        // a hole from just under the culet down through the back
+        const double r = R * k, z0 = -gz - t.pav * 0.85;
+        Manifold hole = style == "azure" ? Manifold::Cylinder(depth, r, r, 48) : Manifold::Cylinder(depth, r, r, 6);
+        const V3 o = f.o + f.z * (z0 - depth), zAx = f.z, xAx = al, yAx = cross(zAx, xAx);
+        parts.push_back(hole.Transform(manifold::mat3x4({xAx.x, xAx.y, xAx.z}, {yAx.x, yAx.y, yAx.z}, {zAx.x, zAx.y, zAx.z}, {o.x, o.y, o.z})));
+      } else if (style == "microprong") {
+        // the metal around each stone, from just under the girdle up (the stone's seat stays)
+        const double r = R * std::max(1.0, k) + 0.05, z0 = -gz - 0.15;
+        Manifold well = Manifold::Cylinder(depth, r, r, 48);
+        const V3 o = f.o + f.z * z0, zAx = f.z, xAx = al, yAx = cross(zAx, xAx);
+        parts.push_back(well.Transform(manifold::mat3x4({xAx.x, xAx.y, xAx.z}, {yAx.x, yAx.y, yAx.z}, {zAx.x, zAx.y, zAx.z}, {o.x, o.y, o.z})));
+      } else return fail("unknown style");
+    }
+    Manifold cut = Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    if (style == "microprong" && gs.size() >= 2) {  // leave a prong standing at each side where two stones meet
+      const double pr = n.num("prong") / 2;
+      std::vector<Manifold> keep;
+      const size_t pairs = in->loop ? gs.size() : gs.size() - 1;
+      for (size_t i = 0; i < pairs; i++) {
+        const auto& a = gs[i];
+        const auto& b2 = gs[(i + 1) % gs.size()];
+        const GemTemplate& ta = gemTemplate(a.spec);
+        double R = 0;
+        for (auto& q : ta.outline) R = std::max(R, std::hypot(q.x, q.y));
+        const V3 mid = (a.frame.o + b2.frame.o) * 0.5, z = norm(a.frame.z + b2.frame.z), al = norm(b2.frame.o - a.frame.o), across = norm(cross(z, al));
+        const double half = len(b2.frame.o - a.frame.o) / 2, side = std::sqrt(std::max(0.0, R * R - half * half)) + pr * 0.4;
+        for (double sgn : {-1.0, 1.0}) {
+          const V3 o = mid + across * (sgn * side) - z * (ta.girdle / 2 + 0.2);
+          keep.push_back(Manifold::Cylinder(depth + 0.4, pr, pr, 20).Transform(
+              manifold::mat3x4({al.x, al.y, al.z}, {across.x, across.y, across.z}, {z.x, z.y, z.z}, {o.x, o.y, o.z})));
+        }
+      }
+      if (!keep.empty()) cut = cut - Manifold::BatchBoolean(keep, manifold::OpType::Add);
+    }
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = "cutter";
+    o.solid = fromManifold(cut);
+    return o;
+  };
+  return b;
+}
+
 }  // namespace facet

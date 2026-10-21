@@ -7,7 +7,7 @@ const std::vector<BuilderDef>& builders() {
   static const std::vector<BuilderDef> all = [] {
     std::vector<BuilderDef> v = {
         // Gems
-        gemFree(), customGem(), gemFromScan(), shank(), galleryRail(), underBezel(), bangleRail(), matchingBand(), gemsOnCurve(), gemsBetweenCurves(), halo(), gemOffsetCurve(),
+        gemFree(), customGem(), gemFromScan(), shank(), galleryRail(), underBezel(), bangleRail(), matchingBand(), paveCutter(), gemsOnCurve(), gemsBetweenCurves(), halo(), gemOffsetCurve(),
         // Settings
         head(), prongPlacer(), bezel(), pearlCup(), prongsOnSurface(),
         // Pavé

@@ -135,6 +135,7 @@ static QPixmap builderPixmap(const std::string& type, QColor ink, bool record) {
   else if (t == "underBezel") { p.setPen(accent); gem({32, 20}, 16); p.setPen(pen); QPolygonF cup{{12, 28}, {52, 28}, {42, 52}, {22, 52}}; p.drawPolygon(cup); }
   else if (t == "bangleRail") { p.drawEllipse(QPointF(32, 32), 26, 20); p.setPen(accent); p.drawLine(32, 6, 32, 16); }
   else if (t == "matchingBand") { p.drawEllipse(QPointF(26, 36), 16, 18); p.setPen(accent); p.drawEllipse(QPointF(40, 36), 16, 18); p.drawLine(18, 12, 30, 12); }
+  else if (t == "paveCutter") { p.setPen(QPen(QColor(230, 90, 80), 3.2)); p.drawLine(6, 22, 58, 22); for (int x : {14, 32, 50}) p.drawArc(QRectF(x - 8, 14, 16, 18), 180 * 16, 180 * 16); p.setPen(accent); for (int x : {14, 32, 50}) p.drawEllipse(QPointF(x, 12), 5, 5); }
   else if (t == "shank") { p.drawEllipse(QPointF(32, 36), 22, 20); p.drawEllipse(QPointF(32, 36), 14, 12); p.setPen(accent); QPainterPath c; c.moveTo(18, 18); c.quadTo(32, 2, 46, 18); p.drawPath(c); }
   else if (t == "signet") { p.drawEllipse(QPointF(32, 38), 18, 18); p.setBrush(ink); p.drawRoundedRect(QRectF(19, 8, 26, 16), 4, 4); }
   else {

@@ -698,6 +698,33 @@ int main(int argc, char** argv) {
       }
     }
 
+    // Pavé cutters: scallop, micro-prong, azure, honeycomb remove metal around a row and leave the band in one piece
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      for (std::string style : {"scallop", "microprong", "azure", "honeycomb"}) {
+        std::vector<Node> ns{mkN("r", "ringRail", {}), mkN("p", "profilePlacer", {{"rail", std::string("r")}, {"profile", std::string("flat")}, {"width", 3.0}, {"height", 2.2}}),
+                             mkN("s", "sweep1", {{"rail", std::string("r")}, {"profiles", std::string("p")}}),
+                             mkN("g", "gemsOnCurve", {{"curve", std::string("r")}, {"L", 1.8}, {"W", 1.8}, {"orient", std::string("out")}, {"place", std::string("girdle")}, {"offset", 2.3}, {"gap", 0.2}, {"autoSeat", false}}),
+                             mkN("c", "paveCutter", {{"gems", std::string("g")}, {"style", style}}),
+                             mkN("b", "boolean", {{"a", std::string("s")}, {"b", std::string("c")}, {"op", std::string("difference")}})};
+        Graph cg;
+        Result cr = cg.evaluate(ns);
+        double band = 0, cutBand = 0;
+        Graph g0;
+        std::vector<Node> plain(ns.begin(), ns.begin() + 4);
+        band = g0.evaluate(plain).stats.metalVolume;
+        cutBand = cr.stats.metalVolume;
+        const ProductionReport pr = productionCheck(cr, ns, rules);
+        const Check* sep = checkNamed(pr, "Separate pieces");
+        std::printf("  %-10s cutter: band %.1f → %.1f mm³, %s\n", style.c_str(), band, cutBand, sep ? sep->detail.c_str() : "?");
+        CHECK(cr.stats.errors.empty() && cutBand < band - 1 && cr.stats.watertight && sep && sep->level == Check::Pass, (style + " cutter cuts the band and leaves it one piece").c_str());
+      }
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
