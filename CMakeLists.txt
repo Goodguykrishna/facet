@@ -103,6 +103,7 @@ endif()
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
+qt_add_resources(Facet "docs" PREFIX "/" BASE src/app FILES src/app/guide.html)
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/mesh.vert src/app/shaders/mesh.frag
   src/app/shaders/line.vert src/app/shaders/line.frag

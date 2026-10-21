@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 
 #include "Document.h"
+#include "Icons.h"
 
 static QIcon swatch(QColor c) {
   QPixmap pm(16, 16);
@@ -102,11 +103,12 @@ void LayersPanel::refresh() {
     it->setText(0, l.name);
     it->setData(0, Qt::UserRole, l.id);
     it->setFlags(it->flags() | Qt::ItemIsEditable);
-    it->setText(1, l.visible ? "●" : "○");
+    const QColor on, off(110, 110, 118), gold(240, 200, 90);  // on: the theme's ink
+    it->setIcon(1, svgIcon(l.visible ? "eye" : "eye-off", l.visible ? on : off));
     it->setToolTip(1, l.visible ? "Hide layer" : "Show layer");
-    it->setText(2, l.locked ? "🔒" : "·");
+    it->setIcon(2, svgIcon(l.locked ? "lock" : "lock-open", l.locked ? on : off));
     it->setToolTip(2, l.locked ? "Unlock" : "Lock (can't be picked)");
-    it->setText(3, doc_->currentLayer() == l.id ? "★" : "☆");
+    it->setIcon(3, doc_->currentLayer() == l.id ? svgIcon("star-filled", gold) : svgIcon("star", off));
     it->setToolTip(3, "Current layer: new objects go here");
     for (int c = 1; c < 4; c++) it->setTextAlignment(c, Qt::AlignCenter);
   }

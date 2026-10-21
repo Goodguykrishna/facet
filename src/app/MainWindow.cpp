@@ -25,6 +25,12 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPdfWriter>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QTextBrowser>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QClipboard>
@@ -208,6 +214,7 @@ void MainWindow::toggleMaximize() {
 }
 
 MainWindow::MainWindow() : doc_(new Document(this)) {
+  setAcceptDrops(true);  // drop a .facet to open it, a mesh to import it
   windows().append(this);
   doc_->enableRecovery(Document::defaultRecoveryDir(), prefs::autosaveMinutes() * 60000);  // unsaved work survives a crash
   setWindowTitle("Facet");
@@ -631,6 +638,7 @@ void MainWindow::applySettings() {
   if (gemWireBox_) gemWireBox_->setChecked(QSettings().value("display/gemWire", true).toBool());
   if (metalTable_) refreshProduction();
   if (status_) refreshStatus();
+  prefs::applyKeys(this);  // the user's shortcuts (Settings ▸ Keys)
 }
 
 void MainWindow::storeWorkspace() {
@@ -1324,11 +1332,22 @@ void MainWindow::buildTopMenus() {
   QMenu* file = menuButton("File");
   cmd(file, "new", QKeySequence::New);
   cmd(file, "open", QKeySequence::Open);
+  QMenu* recent = file->addMenu(svgIcon("history"), "Open Recent");
+  connect(recent, &QMenu::aboutToShow, this, [this, recent] {
+    recent->clear();
+    const QStringList list = recentFiles();
+    for (const QString& f : list)
+      recent->addAction(QFileInfo(f).fileName(), this, [f] { MainWindow::openPath(f); })->setToolTip(f);
+    if (list.isEmpty()) recent->addAction("No recent designs")->setEnabled(false);
+    recent->addSeparator();
+    recent->addAction("Clear Menu", this, [] { QSettings().remove("recentFiles"); })->setEnabled(!list.isEmpty());
+  });
   QMenu* tpl = file->addMenu(svgIcon("artboard"), "New from Template");
   for (auto& c : cmds_) if (c.id.startsWith("tpl_")) cmd(tpl, c.id);
   file->addSeparator();
   cmd(file, "save", QKeySequence::Save);
   cmd(file, "saveas", QKeySequence::SaveAs);
+  addAction(file->addAction(svgIcon("x"), "Close Window", QKeySequence::Close, this, [this] { close(); }));
   file->addSeparator();
   cmd(file, "import");
   cmd(file, "exportstl", QKeySequence("Ctrl+E"));
@@ -1336,6 +1355,7 @@ void MainWindow::buildTopMenus() {
   for (auto& c : cmds_) if (c.tab == "File" && c.group == "Exchange" && c.id != "import") cmd(exp, c.id);
   QMenu* rep = file->addMenu(svgIcon("file-certificate"), "Reports");
   for (auto& c : cmds_) if (c.tab == "File" && c.group == "Report") cmd(rep, c.id);
+  addAction(file->addAction(svgIcon("printer"), "Print Tech Report…", QKeySequence::Print, this, [this] { printReport(); }));
   auto* settings = file->addAction(svgIcon("settings"), "Settings…", QKeySequence::Preferences, this, [this] {
     PreferencesDialog dlg(this);
     connect(&dlg, &PreferencesDialog::applied, this, [] { for (auto& w : MainWindow::windows()) if (w) w->applySettings(); });
@@ -1374,6 +1394,10 @@ void MainWindow::buildTopMenus() {
   view->addSeparator();
   view->addAction("Fold the Command Row   Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
   QMenu* win = menuButton("Window");
+  addAction(win->addAction("Minimise", QKeySequence("Ctrl+M"), this, [this] { showMinimized(); }));
+  win->addAction("Zoom", this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+  addAction(win->addAction("Enter / Exit Full Screen", QKeySequence::FullScreen, this, [this] { isFullScreen() ? showNormal() : showFullScreen(); }));
+  win->addSeparator();
   cmd(win, "newwindow", QKeySequence("Ctrl+Shift+N"));
   win->addSeparator();
   QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
@@ -1400,7 +1424,9 @@ void MainWindow::buildTopMenus() {
       }
   });
   QMenu* help = menuButton("Help");
-  help->addAction("Keys: G move · R rotate · S scale · Tab / F5 edit · Shift+A add · F3 search · Z shading · ` views · T panels · Ctrl+F1 command row", this, [] {});
+  help->addAction(svgIcon("help"), "Facet Guide", QKeySequence::HelpContents, this, [this] { showGuide(); });
+  help->addAction("Welcome Screen", this, [this] { showWelcome(); });
+  help->addAction("Keyboard Shortcuts…", this, [this] { PreferencesDialog dlg(this, "Keys"); connect(&dlg, &PreferencesDialog::applied, this, [] { for (auto& w : MainWindow::windows()) if (w) w->applySettings(); }); dlg.exec(); });
   auto* about = help->addAction("About Facet", this, [this] {
     QMessageBox::about(this, "Facet", "<b>Facet</b><br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · Rhino files: openNURBS (MIT) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
   });
@@ -1670,7 +1696,9 @@ void MainWindow::exportObj() {
 
 void MainWindow::importMesh() {
   QString f = QFileDialog::getOpenFileName(this, "Import mesh", {}, "Meshes (*.stl *.obj *.3mf *.3dm)");
-  if (f.isEmpty()) return;
+  if (!f.isEmpty()) importMeshFile(f);
+}
+void MainWindow::importMeshFile(const QString& f) {
   QFile file(f);
   if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Facet", file.errorString()); return; }
   if (file.size() > Document::kMaxFileBytes) { QMessageBox::warning(this, "Facet", QString("%1 is too large to import (the limit is %2 MB).").arg(QFileInfo(f).fileName()).arg(Document::kMaxFileBytes >> 20)); return; }
@@ -1687,13 +1715,28 @@ void MainWindow::techReport() {
   QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
   QString f = QFileDialog::getSaveFileName(this, "Tech report", base + "-tech-report.pdf", "PDF (*.pdf)");
   if (f.isEmpty()) return;
-  const auto rep = runProductionCheck("writing the report");
-  if (!rep) return;
-  const Result& r = doc_->result();
   QPdfWriter pdf(f);
   pdf.setPageSize(QPageSize(QPageSize::A4));
   pdf.setResolution(150);
   pdf.setTitle(base + " tech report");
+  if (paintTechReport(pdf, base)) statusBar()->showMessage("Tech report saved: " + f, 6000);
+}
+
+void MainWindow::printReport() {
+  QPrinter printer(QPrinter::HighResolution);
+  printer.setPageSize(QPageSize(QPageSize::A4));
+  const QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
+  printer.setDocName(base + " tech report");
+  QPrintDialog dlg(&printer, this);
+  dlg.setWindowTitle("Print Tech Report");
+  if (dlg.exec() != QDialog::Accepted) return;
+  if (paintTechReport(printer, base)) statusBar()->showMessage("Sent to the printer", 6000);
+}
+
+bool MainWindow::paintTechReport(QPagedPaintDevice& pdf, const QString& base) {
+  const auto rep = runProductionCheck("writing the report");
+  if (!rep) return false;
+  const Result& r = doc_->result();
   QPainter p(&pdf);
   const int W = pdf.width();
   int y = 0;
@@ -1768,7 +1811,7 @@ void MainWindow::techReport() {
     text("Not checked by Facet (check at the bench): " + nc.join("; ") + ".", 9, false, QColor(110, 110, 110));
   }
   p.end();
-  statusBar()->showMessage("Tech report saved: " + f, 6000);
+  return true;
 }
 
 void MainWindow::refreshHistory() {
@@ -1784,7 +1827,7 @@ void MainWindow::refreshHistory() {
     auto* item = history_->topLevelItem(row++);
     item->setText(0, qs(it->name));
     item->setIcon(0, builderIcon(it->type));
-    item->setText(1, it->visible ? "●" : "○");
+    item->setIcon(1, svgIcon(it->visible ? "eye" : "eye-off", it->visible ? QColor() : QColor(110, 110, 118)));
     item->setTextAlignment(1, Qt::AlignCenter);
     item->setToolTip(1, it->visible ? "Hide" : "Show");
     item->setData(0, Qt::UserRole, qs(it->id));
@@ -2344,10 +2387,7 @@ bool MainWindow::confirmDiscard() {
 }
 void MainWindow::openFile() {
   QString f = QFileDialog::getOpenFileName(this, "Open design", {}, "Facet design (*.facet)");
-  if (f.isEmpty()) return;
-  MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();  // keep this design open
-  QString err;
-  if (!w->doc_->open(f, &err)) QMessageBox::warning(w, "Facet", err);
+  if (!f.isEmpty()) openPath(f);  // keeps this design open unless this window is empty
 }
 bool MainWindow::saveFile(bool as) {
   QString f = doc_->path();
@@ -2356,6 +2396,7 @@ bool MainWindow::saveFile(bool as) {
   if (!f.endsWith(".facet")) f += ".facet";
   QString err;
   if (!doc_->save(f, &err)) { QMessageBox::warning(this, "Facet", err); return false; }
+  addRecent(f);
   return true;
 }
 void MainWindow::exportStl(bool withGems, bool threeMf) {
@@ -2415,6 +2456,131 @@ void MainWindow::closeEvent(QCloseEvent* e) {
   windows().removeAll(this);
   e->accept();
 }
+// ---------------------------------------------------------------- Mac basics: recent designs, drag & drop, guide
+
+QStringList MainWindow::recentFiles() {
+  QStringList out;
+  for (const QString& f : QSettings().value("recentFiles").toStringList()) if (QFileInfo::exists(f)) out << f;
+  return out;
+}
+void MainWindow::addRecent(const QString& file) {
+  if (file.isEmpty()) return;
+  QStringList l = QSettings().value("recentFiles").toStringList();
+  const QString abs = QFileInfo(file).absoluteFilePath();
+  l.removeAll(abs);
+  l.prepend(abs);
+  while (l.size() > 12) l.removeLast();
+  QSettings().setValue("recentFiles", l);
+}
+void MainWindow::openPath(const QString& file) {
+  // a design already open comes to the front; otherwise an untouched empty window takes it, else a new window
+  const QString want = QFileInfo(file).absoluteFilePath();
+  for (auto& w : windows())
+    if (w && !w->document()->path().isEmpty() && QFileInfo(w->document()->path()).absoluteFilePath() == want) { w->raise(); w->activateWindow(); return; }
+  MainWindow* target = nullptr;
+  for (auto& w : windows())
+    if (w && w->document()->nodes().empty() && !w->document()->dirty() && w->document()->path().isEmpty()) { target = w; break; }
+  if (!target) target = newWindow();
+  QString err;
+  if (!target->document()->open(file, &err)) QMessageBox::warning(target, "Facet", QFileInfo(file).fileName() + ": " + err);
+  else addRecent(file);
+  target->raise();
+  target->activateWindow();
+}
+static bool droppable(const QUrl& u) {
+  static const QStringList ext{"facet", "stl", "obj", "3mf", "3dm"};
+  return u.isLocalFile() && ext.contains(QFileInfo(u.toLocalFile()).suffix().toLower());
+}
+void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
+  if (e->mimeData()->hasUrls() && std::any_of(e->mimeData()->urls().begin(), e->mimeData()->urls().end(), droppable)) e->acceptProposedAction();
+}
+void MainWindow::dropEvent(QDropEvent* e) {
+  // .facet opens as a design; meshes (.stl / .obj / .3mf / .3dm) come into this design, like Import
+  for (const QUrl& u : e->mimeData()->urls()) {
+    if (!droppable(u)) continue;
+    const QString f = u.toLocalFile();
+    if (f.endsWith(".facet", Qt::CaseInsensitive)) openPath(f);
+    else importMeshFile(f);
+  }
+  e->acceptProposedAction();
+}
+
+void MainWindow::showGuide() {
+  auto* d = new QDialog(this);
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  d->setWindowTitle("Facet Guide");
+  d->resize(760, 820);
+  auto* v = new QVBoxLayout(d);
+  v->setContentsMargins(0, 0, 0, 0);
+  auto* b = new QTextBrowser;
+  b->setObjectName("guide");
+  b->setStyleSheet("QTextBrowser#guide { background: #ffffff; color: #1d1d1f; border: none; }");
+  b->setOpenExternalLinks(true);
+  QFile f(":/guide.html");
+  b->setHtml(f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString("<p>The guide is missing from this build.</p>"));
+  v->addWidget(b);
+  d->show();
+}
+
+void MainWindow::showWelcome() {
+  QDialog d(this);
+  d.setWindowTitle("Welcome to Facet");
+  d.setObjectName("welcome");
+  auto* v = new QVBoxLayout(&d);
+  v->setContentsMargins(28, 24, 28, 22);
+  v->setSpacing(12);
+  auto* t = new QLabel("<span style='font-size:22px;font-weight:600'>Welcome to Facet</span><br><span style='color:#9a9aa2'>Jewellery CAD: MatrixGold's tools, Blender's keys.</span>");
+  v->addWidget(t);
+  auto* grid = new QGridLayout;
+  grid->setSpacing(8);
+  int i = 0;
+  for (auto [id, label] : std::vector<std::pair<QString, QString>>{{"blank", "Blank design"}, {"solitaire", "Solitaire ring"}, {"halo", "Halo ring"}, {"eternity", "Eternity band"},
+                                                                   {"pendant", "Pendant"}, {"stud", "Stud earring"}}) {
+    auto* b = new QPushButton(label);
+    b->setMinimumHeight(40);
+    connect(b, &QPushButton::clicked, &d, [this, &d, id] {
+      d.accept();
+      if (id != "blank") doc_->newFromTemplate(id.toStdString());
+    });
+    grid->addWidget(b, i / 3, i % 3);
+    i++;
+  }
+  v->addLayout(grid);
+  const QStringList rec = recentFiles();
+  if (!rec.isEmpty()) {
+    auto* rl = new QLabel("RECENT");
+    rl->setObjectName("section");
+    v->addWidget(rl);
+    for (int k = 0; k < std::min<int>(4, int(rec.size())); k++) {
+      auto* b = new QPushButton(QFileInfo(rec[k]).fileName());
+      b->setToolTip(rec[k]);
+      b->setObjectName("linkBtn");
+      connect(b, &QPushButton::clicked, &d, [&d, f = rec[k]] { d.accept(); MainWindow::openPath(f); });
+      v->addWidget(b);
+    }
+  }
+  auto* tips = new QLabel("<b>Start:</b> pick a template, or a command on the ribbon (Gems, Settings, Tools…).<br>"
+                          "<b>Edit:</b> click an object, change it in Properties; F5 / Tab reopens its command; Enter accepts, Esc cancels.<br>"
+                          "<b>Select:</b> Shift-click adds, ⌘-drag draws a box, ⌘A selects all.<br>"
+                          "<b>Move:</b> G / R / S then X / Y / Z and a number, or drag the gumball.<br>"
+                          "<b>View:</b> drag to orbit, Shift-drag to pan, scroll or pinch to zoom, F frames everything.<br>"
+                          "<b>Render:</b> F12 for a photo of the piece. The full guide is under Help.");
+  tips->setWordWrap(true);
+  tips->setObjectName("hint");
+  v->addWidget(tips);
+  auto* row = new QHBoxLayout;
+  auto* again = new QCheckBox("Show at startup");
+  again->setChecked(QSettings().value("prefs/showWelcome", true).toBool());
+  connect(again, &QCheckBox::toggled, &d, [](bool on) { QSettings().setValue("prefs/showWelcome", on); });
+  row->addWidget(again);
+  row->addStretch();
+  auto* close = new QPushButton("Close");
+  connect(close, &QPushButton::clicked, &d, &QDialog::reject);
+  row->addWidget(close);
+  v->addLayout(row);
+  d.exec();
+}
+
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
   return QMainWindow::eventFilter(o, e);
 }

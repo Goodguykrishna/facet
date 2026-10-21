@@ -1,0 +1,87 @@
+<html><head><style>
+body { background: #ffffff; color: #1d1d1f; font-family: -apple-system, "Segoe UI", sans-serif; font-size: 13px; line-height: 1.5; margin: 22px 26px; }
+h1 { font-size: 22px; margin: 0 0 4px 0; } h2 { font-size: 16px; margin: 22px 0 6px 0; } h3 { font-size: 13px; margin: 14px 0 4px 0; }
+td { padding: 2px 14px 2px 0; vertical-align: top; } .k { font-family: Menlo, Consolas, monospace; white-space: nowrap; }
+.note { color: #5c5c63; }
+</style></head><body>
+<h1>Facet Guide</h1>
+<p class="note">Jewellery CAD with MatrixGold's way of working and Blender's keys. ⌘ is Ctrl on Windows; ⌥ is Alt.</p>
+
+<h2>1. The window</h2>
+<table>
+<tr><td><b>Ribbon</b></td><td>Categories along the top (Curve, Surface, Solid, Tools, Gems, Settings, Cutters, Transform, Analyze, Render, View). Each tab is one row of commands. ⌘F1 folds it.</td></tr>
+<tr><td><b>Quick Commands</b></td><td>Left: the commands you use most. Layers and Display Modes sit below.</td></tr>
+<tr><td><b>Dynamic Commands</b></td><td>Right: every step of the design, newest on top. Search it, or show All / Selected / Visible. Click to select, the eye to hide.</td></tr>
+<tr><td><b>Properties</b></td><td>Right: the selected object's settings. The tabs down its side open the Gem Library, Info, Metal Weights, Gem Report and Production Check.</td></tr>
+<tr><td><b>Command line</b></td><td>Under the views: tells you what to click next and takes typed values ("size 7", "12").</td></tr>
+<tr><td><b>Status bar</b></td><td>Workspace, timer, Grid Snap, Ortho, object snaps and the gumball.</td></tr>
+</table>
+
+<h2>2. Making and editing (Dynamic Commands)</h2>
+<p>Pick a command. It asks for its inputs on the command line (click a curve, a surface…), then opens <b>live</b>: change values in Properties, type them, or drag the cyan handles in the view. <span class="k">Enter</span> accepts, <span class="k">Esc</span> cancels everything the command did. Later, select the object and press <span class="k">F5</span> or <span class="k">Tab</span> (or double-click it) to open the same command again: everything built from it updates.</p>
+<p><b>StyleSheets</b> (Style button in the Properties header while editing) save a command's settings to reuse.</p>
+
+<h2>3. Selecting</h2>
+<table>
+<tr><td class="k">Click</td><td>select one object</td></tr>
+<tr><td class="k">Shift-click</td><td>add or remove an object</td></tr>
+<tr><td class="k">⌘-drag</td><td>selection box: drag right for objects wholly inside, drag left for anything the box touches (Shift+⌘ adds)</td></tr>
+<tr><td class="k">⌘A / ⇧⌘A</td><td>select all / none</td></tr>
+<tr><td class="k">H · ⇧H · ⌥H</td><td>hide selected · hide everything else · show all</td></tr>
+</table>
+<p>Delete, Duplicate, Hide, Layers and move / rotate / scale act on everything selected. Properties shows the last one you picked (the header says "+2 selected").</p>
+
+<h2>4. Moving things</h2>
+<p><b>Gumball</b>: drag an arrow to move along it, a ring to rotate (5° steps, Shift free), the square to scale. <b>Keys</b> (Blender): <span class="k">G</span> move, <span class="k">R</span> rotate, <span class="k">S</span> scale, then optionally <span class="k">X Y Z</span> for an axis and a number, <span class="k">Enter</span>. Example: <span class="k">G Z 1.5 Enter</span> lifts by 1.5 mm. <span class="k">Shift+D</span> duplicates and moves.</p>
+
+<h2>5. Curves and their points</h2>
+<p>Curve, Polyline and Line (Curve tab) click points in the view; right-click or Enter finishes; click the first point to close. Select a drawn curve and its <b>control points</b> appear: drag one to reshape (it slides in the construction plane, snaps apply), <span class="k">⌥-click</span> the curve to add a point, hover a point and press <span class="k">Delete</span> to remove it. Circles, ellipses and rectangles are edited by their values and handles.</p>
+<p><b>Snaps</b>: Grid Snap (with its size), Ortho, and object snaps End / Near / Mid / Cen / Quad / Gem under the views. Hold ⌥ to place freely.</p>
+
+<h2>6. Rings, gems and settings</h2>
+<ol>
+<li><b>Tools ▸ Ring Rail</b>: finger size in US, UK, EU, India, Japan or China; profile, width and thickness.</li>
+<li><b>Gems ▸ Gem</b>, <b>Gems on Curve</b>, <b>Gems on Surface</b> (click where stones go), <b>Between 2 Curves</b>, <b>Auto Pavé</b>, <b>Halo</b>. Shape and cut come from the Gem Library with real proportions; carats are computed.</li>
+<li><b>Settings ▸ Head</b>, <b>Prong Placer</b>, <b>Prongs on Surface</b>, <b>Pavé Prongs</b>, <b>Bezel</b>, <b>Bail</b>.</li>
+<li><b>Cutters</b>: Gem Cutter and Channel Cutter cut seats (stones also cut their own seats when "Cut seats in metal" is on).</li>
+</ol>
+<p>View ▸ <b>Gems as Wireframe</b> shows stones as their facet edges so you can see the metal behind.</p>
+
+<h2>7. Checking before you send it</h2>
+<table>
+<tr><td><b>Production Check</b></td><td>walls, prongs, beads, stone gaps and lift, one solid, watertight; the problems are marked in the view.</td></tr>
+<tr><td><b>Thickness</b> / <b>Distance</b></td><td>click on metal / two points.</td></tr>
+<tr><td><b>Clash Check</b></td><td>stones touching each other or the metal.</td></tr>
+<tr><td><b>Metal Weights</b></td><td>grams in every alloy; with prices in Settings, an estimated value too.</td></tr>
+<tr><td><b>Tech Report</b></td><td>PDF with four views, weights, stones and the check (File ▸ Reports), or File ▸ Print.</td></tr>
+</table>
+
+<h2>8. Files</h2>
+<p><b>.facet</b> keeps the whole history (every step stays editable). Export <b>STL / 3MF</b> for printing and casting (shrinkage added from Production Check), <b>STL / 3MF with stones</b> and <b>OBJ</b> for rendering, <b>.3dm</b> for Rhino and MatrixGold. Import STL, OBJ, 3MF and .3dm meshes, or drag the file onto the window. File ▸ Open Recent lists your last designs. Facet autosaves for crash recovery (Settings ▸ General).</p>
+
+<h2>9. Render</h2>
+<p><span class="k">F12</span> or the Render tab opens <b>Render Studio</b>: the design from the current view with polished metal and diamond fire. Choose White / Black / Warm studio, a size and the quality; it sharpens as you watch. Stop keeps the picture; Save PNG writes it.</p>
+
+<h2>10. Views</h2>
+<table>
+<tr><td class="k">Drag · Shift-drag · scroll</td><td>orbit · pan · zoom (trackpad: two fingers pan, pinch zooms)</td></tr>
+<tr><td class="k">F · Home</td><td>frame everything</td></tr>
+<tr><td class="k">1 3 7 5 · `</td><td>front, right, top, perspective · view pie</td></tr>
+<tr><td class="k">Z</td><td>shading pie (Material, Studio, Clay)</td></tr>
+<tr><td class="k">⌘Space</td><td>maximise the view under the mouse</td></tr>
+<tr><td class="k">T</td><td>hide / show the side panels</td></tr>
+</table>
+<p>Window ▸ Layout switches workspaces (Model, Stones, Four Views, Production) and saves your own.</p>
+
+<h2>11. All keys</h2>
+<table>
+<tr><td class="k">⌘N ⌘O ⌘S ⇧⌘S ⌘W</td><td>new, open, save, save as, close</td></tr>
+<tr><td class="k">⌘Z ⇧⌘Z ⌘C ⌘V ⌘D</td><td>undo, redo, copy, paste, duplicate</td></tr>
+<tr><td class="k">X · Delete</td><td>delete selected</td></tr>
+<tr><td class="k">⇧A · F3 · ⌘K</td><td>add menu · search commands</td></tr>
+<tr><td class="k">F5 · Tab</td><td>edit the selected object's command</td></tr>
+<tr><td class="k">F12 · ⌘P · ⌘,</td><td>render · print · settings</td></tr>
+<tr><td class="k">⌘M · ⌃⌘F</td><td>minimise · full screen</td></tr>
+</table>
+<p class="note">Change any menu shortcut in Settings ▸ Keys.</p>
+</body></html>

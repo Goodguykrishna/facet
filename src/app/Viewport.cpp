@@ -1171,7 +1171,11 @@ void Viewport::keyPressEvent(QKeyEvent* e) {
 }
 
 void Viewport::wheelEvent(QWheelEvent* e) {
-  if (!e->pixelDelta().isNull() && e->source() == Qt::MouseEventSynthesizedBySystem) {
+  // a trackpad (or Magic Mouse) scroll comes with a phase and pixel deltas; a wheel mouse has neither
+  const bool trackpad = !e->pixelDelta().isNull() && (e->phase() != Qt::NoScrollPhase || e->source() == Qt::MouseEventSynthesizedBySystem);
+  if (trackpad && (e->modifiers() & Qt::ControlModifier)) {  // ⌘-scroll on a trackpad zooms, like pinch
+    dist_ = std::clamp(dist_ * std::pow(0.995f, float(e->pixelDelta().y())), 1.f, 3000.f);
+  } else if (trackpad) {
     QPoint d = e->pixelDelta();  // MacBook trackpad: two-finger swipe orbits, Shift pans
     if (e->modifiers() & Qt::ShiftModifier || parallel_) {
       float k = dist_ * 0.0018f, y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
@@ -1195,6 +1199,8 @@ bool Viewport::event(QEvent* e) {
   if (e->type() == QEvent::NativeGesture) {
     auto* g = static_cast<QNativeGestureEvent*>(e);
     if (g->gestureType() == Qt::ZoomNativeGesture) { dist_ = std::clamp(dist_ / (1.f + float(g->value())), 1.f, 3000.f); update(); return true; }
+    if (g->gestureType() == Qt::RotateNativeGesture && !parallel_) { yaw_ += float(g->value()); update(); return true; }  // two-finger twist spins the view
+    if (g->gestureType() == Qt::SmartZoomNativeGesture) { frameAll(); return true; }                                   // two-finger double-tap
   }
   return QRhiWidget::event(e);
 }

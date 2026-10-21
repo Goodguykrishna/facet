@@ -21,6 +21,12 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QSettings>
+#include <QStyleHints>
+#include "Preferences.h"
+#include "Icons.h"
+#include <QDragEnterEvent>
+#include <QNativeGestureEvent>
+#include <QMimeData>
 #include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QAbstractButton>
@@ -83,7 +89,7 @@ QToolButton#quickBtn:hover { background: #34343a; }
 QTabBar#ribbonTabs QToolButton { background: #1d1d20; border: 0; border-radius: 0; padding: 0; min-width: 18px; }
 QTabBar#ribbonTabs::tab { background: transparent; color: #9b9ba3; padding: 5px 9px 4px 9px; margin-top: 2px; border: 0; font-size: 12px; font-weight: 600; border-top-left-radius: 5px; border-top-right-radius: 5px; }
 QTabBar#ribbonTabs::tab:hover { color: #e8e8ea; }
-QTabBar#ribbonTabs::tab:selected { color: #fff; background: #2c2c31; border-bottom: 2px solid #d4b35a; }
+QTabBar#ribbonTabs::tab:selected { color: #ffffff; background: #2c2c31; border-bottom: 2px solid #d4b35a; }
 QLineEdit#cmdSearch { background: #2a2a2f; border: 1px solid #36363c; border-radius: 13px; padding: 4px 10px; color: #e8e8ea; margin: 3px 0; }
 QLineEdit#cmdSearch:focus { border-color: #4772b3; }
 QStackedWidget#ribbonPages { background: #2c2c31; border-top: 1px solid #36363c; border-bottom: 1px solid #141416; }
@@ -194,7 +200,7 @@ QRadioButton#histMode::indicator:checked { background: #4772b3; border-color: #7
 
 /* panels */
 QTabBar::tab { background: #202024; color: #9b9ba3; padding: 5px 12px; border: 0; border-top: 2px solid transparent; }
-QTabBar::tab:selected { background: #26262a; color: #fff; border-top: 2px solid #4772b3; }
+QTabBar::tab:selected { background: #26262a; color: #ffffff; border-top: 2px solid #4772b3; }
 QTabBar::tab:hover { color: #e8e8ea; }
 QTreeWidget, QListWidget, QTextBrowser, QTableWidget { background: #222226; color: #dcdcdf; border: 0; outline: 0; }
 QTreeWidget::item { padding: 4px 2px; border-radius: 3px; }
@@ -682,6 +688,85 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       check(npts() == 3 && cd->node(c), "Delete over a point removes the point, not the curve");
       cd->removeNode(c);
       waitIdle(w);
+    }
+    // Mac basics: menus, Open Recent, drag & drop, custom keys, the guide, trackpad gestures
+    {
+      auto actionNamed = [&](const QString& n) -> QAction* {
+        for (QAction* a : w.findChildren<QAction*>()) if (prefs::actionName(a) == n) return a;
+        return nullptr;
+      };
+      for (auto n : {"Open Recent", "Close Window", "Print Tech Report…", "Minimise", "Zoom", "Enter / Exit Full Screen", "Facet Guide", "Welcome Screen", "Keyboard Shortcuts…", "Select All"})
+        check(actionNamed(n) != nullptr, qPrintable(QString("menu has %1").arg(n)));
+      check(actionNamed("Close Window") && actionNamed("Close Window")->shortcut() == QKeySequence(QKeySequence::Close), "⌘W closes the window");
+      check(actionNamed("Minimise") && actionNamed("Minimise")->shortcut() == QKeySequence("Ctrl+M"), "⌘M minimises");
+      QSettings st;
+      const QVariant savedRecent = st.value("recentFiles"), savedKey = st.value("keys/Duplicate");
+      const QString tmp = QDir::temp().filePath("facet-selftest-recent.facet");
+      QFile::remove(tmp);
+      { QFile f(tmp); f.open(QIODevice::WriteOnly); f.write("{}"); }
+      MainWindow::addRecent(tmp);
+      check(MainWindow::recentFiles().value(0) == QFileInfo(tmp).absoluteFilePath(), "Open Recent lists the last design first");
+      QFile::remove(tmp);
+      check(!MainWindow::recentFiles().contains(QFileInfo(tmp).absoluteFilePath()), "Open Recent leaves out files that are gone");
+      if (savedRecent.isValid()) st.setValue("recentFiles", savedRecent); else st.remove("recentFiles");
+      // custom shortcut, then back to the default
+      st.setValue("keys/Duplicate", "Ctrl+Shift+J");
+      w.applySettings();
+      check(actionNamed("Duplicate") && actionNamed("Duplicate")->shortcut() == QKeySequence("Ctrl+Shift+J"), "Settings ▸ Keys: a changed shortcut takes effect");
+      if (savedKey.isValid()) st.setValue("keys/Duplicate", savedKey); else st.remove("keys/Duplicate");
+      w.applySettings();
+      check(actionNamed("Duplicate")->shortcut() == QKeySequence("Ctrl+D") || savedKey.isValid(), "…and goes back to ⌘D");
+      // drop an STL onto the window → imported
+      const QString stl = QDir::temp().filePath("facet-selftest-drop.stl");
+      QString err;
+      if (w.document()->exportStl(stl, false, &err)) {
+        const size_t n0 = w.document()->nodes().size();
+        QMimeData md;
+        md.setUrls({QUrl::fromLocalFile(stl)});
+        QDragEnterEvent de(QPoint(200, 200), Qt::CopyAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &de);
+        check(de.isAccepted(), "dragging an STL over the window is accepted");
+        QDropEvent dr(QPointF(200, 200), Qt::CopyAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &dr);
+        waitIdle(w);
+        check(w.document()->nodes().size() == n0 + 1 && w.document()->nodes().back().type == "importedMesh", "dropping an STL imports it");
+        w.document()->removeNode(QString::fromStdString(w.document()->nodes().back().id));
+        waitIdle(w);
+        QFile::remove(stl);
+      } else check(false, qPrintable("could not write a test STL: " + err));
+      QFile guide(":/guide.html");
+      check(guide.open(QIODevice::ReadOnly) && guide.size() > 4000, "Help ▸ Facet Guide is in the app");
+      // trackpad: pinch zooms, two-finger swipe orbits, twist spins, double-tap frames
+      Viewport* tv = w.viewport();
+      const float d0 = tv->cameraEye().distanceToPoint(tv->cameraTarget());
+      const QPointingDevice* tp = QPointingDevice::primaryPointingDevice();
+      QNativeGestureEvent pinch(Qt::ZoomNativeGesture, tp, 0, QPointF(100, 100), QPointF(100, 100), tv->mapToGlobal(QPointF(100, 100)), 0.25, QPointF(), 0);
+      QApplication::sendEvent(tv, &pinch);
+      const float d1 = tv->cameraEye().distanceToPoint(tv->cameraTarget());
+      check(d1 < d0 * 0.9f, "trackpad pinch zooms in");
+      const QVector3D e0 = tv->cameraEye();
+      QWheelEvent swipe(QPointF(100, 100), tv->mapToGlobal(QPointF(100, 100)), QPoint(40, 0), QPoint(0, 0), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+      QApplication::sendEvent(tv, &swipe);
+      check((tv->cameraEye() - e0).length() > 0.5f && std::fabs(tv->cameraEye().distanceToPoint(tv->cameraTarget()) - d1) < 0.01f, "two-finger swipe orbits (doesn't zoom)");
+      const QVector3D e1 = tv->cameraEye();
+      QWheelEvent wheel(QPointF(100, 100), tv->mapToGlobal(QPointF(100, 100)), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+      QApplication::sendEvent(tv, &wheel);
+      check(tv->cameraEye().distanceToPoint(tv->cameraTarget()) < d1, "a mouse wheel zooms");
+      QNativeGestureEvent twist(Qt::RotateNativeGesture, tp, 0, QPointF(100, 100), QPointF(100, 100), tv->mapToGlobal(QPointF(100, 100)), 20, QPointF(), 0);
+      const QVector3D e2 = tv->cameraEye();
+      QApplication::sendEvent(tv, &twist);
+      check((tv->cameraEye() - e2).length() > 0.5f, "two-finger twist spins the view");
+      (void)e1;
+      tv->frameAll();
+      waitIdle(w);
+    }
+    // every command, step type and menu entry has a real icon (none falls back to letters)
+    {
+      for (auto& b : facet::builders()) builderIcon(b.type);
+      QStringList miss = missingIcons();
+      miss.removeDuplicates();
+      std::printf("    icons drawn as letters: %s\n", miss.isEmpty() ? "none" : qPrintable(miss.join(", ")));
+      check(miss.isEmpty(), "every command and step has a real icon");
     }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
@@ -1197,19 +1282,7 @@ after3dm:
 
 /** Open a design from the Finder / Explorer or the command line: in the window that already has it, else an empty
     untouched window, else a new one. Problems are shown, not swallowed. */
-static void openDesign(const QString& file) {
-  const QString want = QFileInfo(file).absoluteFilePath();
-  for (auto& w : MainWindow::windows())
-    if (w && !w->document()->path().isEmpty() && QFileInfo(w->document()->path()).absoluteFilePath() == want) { w->raise(); w->activateWindow(); return; }
-  MainWindow* target = nullptr;
-  for (auto& w : MainWindow::windows())
-    if (w && w->document()->nodes().empty() && !w->document()->dirty() && w->document()->path().isEmpty()) { target = w; break; }
-  if (!target) target = MainWindow::newWindow();
-  QString err;
-  if (!target->document()->open(file, &err)) QMessageBox::warning(target, "Facet", QFileInfo(file).fileName() + ": " + err);
-  target->raise();
-  target->activateWindow();
-}
+static void openDesign(const QString& file) { MainWindow::openPath(file); }
 
 /** macOS hands over a double-clicked .facet as an event, not a command-line argument. */
 class FileOpenFilter : public QObject {
@@ -1254,17 +1327,9 @@ int main(int argc, char** argv) {
   QApplication::setApplicationVersion("0.6.0");
   app.setWindowIcon(QIcon(":/icons/facet-mark.svg"));
   QApplication::setStyle(QStyleFactory::create("Fusion"));
-  QPalette pal;
-  pal.setColor(QPalette::Window, QColor(43, 43, 43));
-  pal.setColor(QPalette::WindowText, QColor(226, 226, 226));
-  pal.setColor(QPalette::Base, QColor(38, 38, 38));
-  pal.setColor(QPalette::Text, QColor(226, 226, 226));
-  pal.setColor(QPalette::Button, QColor(61, 61, 61));
-  pal.setColor(QPalette::ButtonText, QColor(226, 226, 226));
-  pal.setColor(QPalette::Highlight, QColor(71, 114, 179));
-  pal.setColor(QPalette::HighlightedText, Qt::white);
-  app.setPalette(pal);
-  app.setStyleSheet(kStyle);
+  prefs::setBaseStyle(kStyle);
+  prefs::applyTheme();  // dark, light, or the system's (and follows it when it changes)
+  QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &app, [] { if (prefs::appearance() == "system") prefs::applyTheme(); });
 
   // Text builder: glyph outlines from the system font engine (core stays UI-free)
   facet::setTextOutlines([](const std::string& text, const std::string& family, double size, bool bold, double spacing) {
@@ -1326,6 +1391,9 @@ int main(int argc, char** argv) {
   if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
   if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
+  // first start (and until switched off): the welcome screen with templates, recent designs and the main keys
+  if (!automated && cli.positionalArguments().isEmpty() && !cli.isSet(tplOpt) && QSettings().value("prefs/showWelcome", true).toBool())
+    QTimer::singleShot(400, &w, [&w] { w.showWelcome(); });
   // Facet stopped unexpectedly last time: offer what it autosaved (not in the automated modes)
   if (const QStringList orphans = Document::orphanedRecoveries(Document::defaultRecoveryDir()); !orphans.isEmpty() && !automated) {
     QMessageBox box(QMessageBox::Warning, "Facet",

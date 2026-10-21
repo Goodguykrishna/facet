@@ -1,6 +1,16 @@
 #include "Preferences.h"
 
+#include <QAction>
+#include <QApplication>
+#include <QPalette>
+#include <QRegularExpression>
+#include <QStyleHints>
 #include <QCheckBox>
+#include <QKeySequenceEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QToolButton>
+#include <QHBoxLayout>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -17,7 +27,7 @@
 #include "core/data.h"
 
 namespace prefs {
-static QSettings& st() { static QSettings s; return s; }
+static QSettings st() { return QSettings(); }  // never cached: the self-test points settings at a scratch file after start-up
 int autosaveMinutes() { return std::clamp(st().value("prefs/autosaveMinutes", 1).toInt(), 1, 60); }
 QString defaultRegion() { return st().value("prefs/defaultRegion", "us").toString(); }
 QString defaultMetal() { return st().value("prefs/defaultMetal", "au18y").toString(); }
@@ -30,13 +40,94 @@ bool hasPrices() {
   for (auto& [k, s] : facet::stones()) if (stonePricePerCarat(k) > 0) return true;
   return false;
 }
+QString appearance() { return st().value("prefs/appearance", "system").toString(); }
+static QString& baseStyle() { static QString s; return s; }
+void setBaseStyle(const QString& css) { baseStyle() = css; }
+static bool& appliedLight() { static bool b = false; return b; }
+bool lightTheme() { return appliedLight(); }  // the look on screen (icons follow it, not a fresh read of the setting)
+static bool wantLight() {
+  const QString a = appearance();
+  if (a == "light") return true;
+  if (a == "dark") return false;
+  return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
+}
+static QColor lightOf(const QColor& c) {
+  // greys: lightness flipped (dark panels → light panels, light text → dark text); accents (blue, gold) stay;
+  // dark tinted backgrounds become pale tints of the same hue
+  float h, sat, l, a;
+  c.getHslF(&h, &sat, &l, &a);
+  if (sat < 0.18f) return QColor::fromHslF(h, sat, std::clamp(0.985f - l * 0.93f, 0.08f, 0.98f), a);
+  if (l < 0.3f) return QColor::fromHslF(h, std::min(sat, 0.45f), 0.88f, a);
+  if (l > 0.7f) return QColor::fromHslF(h, sat, 0.38f, a);  // pale accents (light gold text) darken to stay readable
+  return c;
+}
+void applyTheme() {
+  const bool light = wantLight();
+  appliedLight() = light;
+  QPalette pal;
+  auto col = [&](int r, int g, int b) { QColor c(r, g, b); return light ? lightOf(c) : c; };
+  pal.setColor(QPalette::Window, col(43, 43, 43));
+  pal.setColor(QPalette::WindowText, col(226, 226, 226));
+  pal.setColor(QPalette::Base, col(38, 38, 38));
+  pal.setColor(QPalette::AlternateBase, col(48, 48, 48));
+  pal.setColor(QPalette::Text, col(226, 226, 226));
+  pal.setColor(QPalette::Button, col(61, 61, 61));
+  pal.setColor(QPalette::ButtonText, col(226, 226, 226));
+  pal.setColor(QPalette::ToolTipBase, col(30, 30, 33));
+  pal.setColor(QPalette::ToolTipText, col(226, 226, 226));
+  pal.setColor(QPalette::PlaceholderText, col(130, 130, 136));
+  pal.setColor(QPalette::Highlight, QColor(71, 114, 179));
+  pal.setColor(QPalette::HighlightedText, Qt::white);
+  qApp->setPalette(pal);
+  QString css = baseStyle();
+  if (light) {
+    static const QRegularExpression hex("#([0-9a-fA-F]{6})\\b");
+    QString out;
+    qsizetype last = 0;
+    for (auto it = hex.globalMatch(css); it.hasNext();) {
+      auto m = it.next();
+      out += css.mid(last, m.capturedStart() - last) + lightOf(QColor("#" + m.captured(1))).name();
+      last = m.capturedEnd();
+    }
+    css = out + css.mid(last);
+  }
+  qApp->setStyleSheet(css);
+}
+QString actionName(const QAction* a) {
+  QString t = a->text();
+  t.remove('&');
+  return t.section("   ", 0, 0).trimmed();  // "Edit Selected   F5" → "Edit Selected"
+}
+static QList<QAction*> editableActions(QWidget* window) {
+  QList<QAction*> out;
+  QStringList seen;
+  for (QAction* a : window->findChildren<QAction*>()) {
+    const QString n = actionName(a);
+    if (n.isEmpty() || a->isSeparator() || a->menu() || a->property("windowEntry").toBool() || seen.contains(n)) continue;
+    if (!qobject_cast<QMenu*>(a->parent()) && a->shortcut().isEmpty() && a->associatedObjects().isEmpty()) continue;
+    seen << n;
+    out << a;
+  }
+  std::sort(out.begin(), out.end(), [](QAction* x, QAction* y) { return actionName(x).localeAwareCompare(actionName(y)) < 0; });
+  return out;
+}
+void applyKeys(QWidget* window) {
+  QSettings s;
+  for (QAction* a : window->findChildren<QAction*>()) {
+    const QString n = actionName(a);
+    if (n.isEmpty()) continue;
+    if (!a->property("defaultKey").isValid()) a->setProperty("defaultKey", a->shortcut().toString(QKeySequence::PortableText));
+    const QString k = s.contains("keys/" + n) ? s.value("keys/" + n).toString() : a->property("defaultKey").toString();
+    a->setShortcut(QKeySequence::fromString(k, QKeySequence::PortableText));
+  }
+}
 QString money(double v) {
   if (v <= 0) return {};
   return currency() + " " + QLocale(QLocale::English).toString(v, 'f', v >= 100 ? 0 : 2);
 }
 }  // namespace prefs
 
-PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
+PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : QDialog(parent) {
   setWindowTitle("Settings");
   setObjectName("prefsDialog");
   resize(560, 620);
@@ -78,6 +169,12 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
   auto* wire = new QCheckBox("Show stones as wireframe (see-through), like MatrixGold");
   wire->setChecked(s.value("display/gemWire", true).toBool());
   d->addRow("Gems", wire);
+  auto* look = new QComboBox;
+  look->addItem("Same as the system", "system");
+  look->addItem("Dark", "dark");
+  look->addItem("Light", "light");
+  look->setCurrentIndex(std::max(0, look->findData(prefs::appearance())));
+  d->addRow("Appearance", look);
   auto* folded = new QCheckBox("Start with the command row folded (more room for the view)");
   folded->setChecked(prefs::startFolded());
   d->addRow("Command row", folded);
@@ -118,6 +215,44 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
     stonePrices.push_back({k, b});
     p->addRow(QString::fromStdString(st.label), b);
   }
+  // Keys: every menu command's shortcut; a clash with another command is shown in red and not saved
+  std::vector<std::pair<QString, QKeySequenceEdit*>> keyEdits;
+  if (parent) {
+    QFormLayout* k = page("Keys");
+    auto* kn = new QLabel("Click a box and press the new keys. Backspace in an empty box clears it. Blender's single keys "
+                          "(G, R, S, Tab, H, Shift+A, Z…) work in the views and are fixed.");
+    kn->setWordWrap(true);
+    kn->setObjectName("hint");
+    k->addRow(kn);
+    for (QAction* act : prefs::editableActions(parent->window())) {
+      const QString n = prefs::actionName(act);
+      auto* row = new QWidget;
+      auto* h = new QHBoxLayout(row);
+      h->setContentsMargins(0, 0, 0, 0);
+      auto* e = new QKeySequenceEdit(act->shortcut());
+      e->setProperty("def", act->property("defaultKey"));
+      e->setMaximumSequenceLength(1);
+      e->setClearButtonEnabled(true);
+      auto* reset = new QToolButton;
+      reset->setText("↺");
+      reset->setToolTip("Back to " + (act->property("defaultKey").toString().isEmpty() ? QString("none") : QKeySequence::fromString(act->property("defaultKey").toString(), QKeySequence::PortableText).toString(QKeySequence::NativeText)));
+      connect(reset, &QToolButton::clicked, e, [e, act] { e->setKeySequence(QKeySequence::fromString(act->property("defaultKey").toString(), QKeySequence::PortableText)); });
+      h->addWidget(e, 1);
+      h->addWidget(reset);
+      auto* lab = new QLabel(n);
+      lab->setWordWrap(true);
+      k->addRow(lab, row);
+      keyEdits.push_back({n, e});
+    }
+    auto mark = [keyEdits] {  // clashes in red
+      std::map<QString, int> count;
+      for (auto& [n, e] : keyEdits) if (!e->keySequence().isEmpty()) count[e->keySequence().toString()]++;
+      for (auto& [n, e] : keyEdits) e->setStyleSheet(!e->keySequence().isEmpty() && count[e->keySequence().toString()] > 1 ? "color:#ff7a6a" : "");
+    };
+    for (auto& [n, e] : keyEdits) connect(e, &QKeySequenceEdit::keySequenceChanged, this, mark);
+    mark();
+  }
+  for (int i = 0; i < tabs->count(); i++) if (tabs->tabText(i) == openTab) tabs->setCurrentIndex(i);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   v->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -128,10 +263,19 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
     s.setValue("prefs/defaultMetal", metal->currentData());
     s.setValue("display/gemWire", wire->isChecked());
     s.setValue("prefs/startFolded", folded->isChecked());
+    s.setValue("prefs/appearance", look->currentData());
     s.setValue("prefs/currency", cur->text().trimmed().isEmpty() ? QString("₹") : cur->text().trimmed());
     for (auto& [k, b] : metalPrices) s.setValue("prefs/price/metal/" + QString::fromStdString(k), b->value());
     for (auto& [k, b] : stonePrices) s.setValue("prefs/price/stone/" + QString::fromStdString(k), b->value());
+    std::map<QString, int> count;
+    for (auto& [n, e] : keyEdits) if (!e->keySequence().isEmpty()) count[e->keySequence().toString()]++;
+    for (auto& [n, e] : keyEdits)
+      if (e->keySequence().isEmpty() || count[e->keySequence().toString()] == 1) {
+        const QString k = e->keySequence().toString(QKeySequence::PortableText);
+        if (k == e->property("def").toString()) s.remove("keys/" + n); else s.setValue("keys/" + n, k);  // only real changes are kept
+      }
     s.sync();
+    prefs::applyTheme();
     emit applied();
     accept();
   });

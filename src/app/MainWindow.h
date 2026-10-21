@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+class QPagedPaintDevice;
+class QDragEnterEvent;
+class QDropEvent;
 #include "Panels.h"
 #include "RenderWindow.h"
 #include "Ribbon.h"
@@ -107,6 +110,19 @@ class MainWindow : public QMainWindow {
   void importMesh();
   void saveImage();
   void techReport();
+  void printReport();
+  bool paintTechReport(QPagedPaintDevice& dev, const QString& base);
+  void importMeshFile(const QString& file);
+ public:
+  static QStringList recentFiles();
+  static void addRecent(const QString& file);
+  static void openPath(const QString& file);  // open a design (Finder, drag & drop, Open Recent)
+  void showGuide();
+  void showWelcome();
+ protected:
+  void dragEnterEvent(QDragEnterEvent* e) override;
+  void dropEvent(QDropEvent* e) override;
+ private:
   void clashCheck();
   /** Analyze ▸ Production Check: run it on the current design and show the panel and the markers. */
   void productionCheck();

@@ -28,8 +28,10 @@ void ScrubField::paintEvent(QPaintEvent*) {
   p.setRenderHint(QPainter::Antialiasing);
   QRectF r = rect().adjusted(0.5, 0.5, -0.5, -0.5);
   bool hover = underMouse();
-  p.setPen(QColor(30, 30, 30));
-  p.setBrush(hover ? QColor(100, 100, 100) : QColor(84, 84, 84));
+  const QColor btn = palette().color(QPalette::Button);
+  const bool light = btn.lightnessF() > 0.5;
+  p.setPen(light ? btn.darker(130) : QColor(30, 30, 30));
+  p.setBrush(light ? (hover ? btn.lighter(104) : btn.lighter(110)) : (hover ? btn.lighter(164) : btn.lighter(138)));
   p.drawRoundedRect(r, 4, 4);
   double t = (value_ - min_) / (max_ - min_);
   if (t > 0) {
@@ -40,7 +42,7 @@ void ScrubField::paintEvent(QPaintEvent*) {
     p.drawRoundedRect(r, 4, 4);
     p.restore();
   }
-  p.setPen(QColor(235, 235, 235));
+  p.setPen(palette().color(QPalette::ButtonText));
   p.drawText(r, Qt::AlignCenter, text());
 }
 
