@@ -650,7 +650,7 @@ void MainWindow::showPanel(const QString& id) {
 }
 
 bool MainWindow::defaultFolded() const {
-  return prefs::startFolded();  // MatrixGold shows its command row; Settings can start it folded (Ctrl+F1 toggles)
+  return prefs::startFolded();  // MatrixGold shows its command row; Settings can start it folded (⇧Ctrl+F1 toggles)
 }
 
 void MainWindow::applySettings() {
@@ -826,6 +826,8 @@ void MainWindow::buildStatusBar() {
   orthoBtn_ = toggle("Ortho", false, "Draw at 90° steps from the last point");
   osnapBtn_ = toggle("Osnaps", true, "Object snaps (the kinds are under the views)");
   gumballBtn_ = toggle("Gumball", true, "Move / rotate / scale handles on the selection");
+  auto* power = toggle("Dynamic Power", true, "Off: change many values without waiting; the design rebuilds once when it is on again");
+  connect(power, &QCheckBox::toggled, this, [this](bool on) { doc_->setDynamicPower(on); setPrompt(on ? QString() : QString("Dynamic Power is off: the design updates when you switch it back on")); });
   statusBar()->addPermanentWidget(aids);
   auto applySnap = [this, snapSize] {
     double v = snapBtn_->isChecked() ? snapSize->currentText().split(' ')[0].toDouble() : 0;
@@ -1438,6 +1440,13 @@ void MainWindow::buildTopMenus() {
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
   {
+    auto* bb = view->addAction("Bounding Box Sizes");
+    bb->setCheckable(true);
+    bb->setChecked(QSettings().value("display/boxSizes", true).toBool());
+    connect(bb, &QAction::toggled, this, [this](bool on) { QSettings().setValue("display/boxSizes", on); for (auto* v : views_) v->setShowBox(on); });
+    for (auto* v : views_) v->setShowBox(bb->isChecked());
+  }
+  {
     auto* gw = view->addAction("Gems as Wireframe");
     gw->setCheckable(true);
     connect(view, &QMenu::aboutToShow, gw, [this, gw] { gw->setChecked(gemWireBox_->isChecked()); });
@@ -1448,7 +1457,7 @@ void MainWindow::buildTopMenus() {
   view->addSeparator();
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Areas") cmd(view, c.id);
   view->addSeparator();
-  view->addAction("Fold the Command Row   Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
+  view->addAction("Fold the Command Row   ⇧Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
   QMenu* win = menuButton("Window");
   addAction(win->addAction("Minimise", QKeySequence("Ctrl+M"), this, [this] { showMinimized(); }));
   win->addAction("Zoom", this, [this] { isMaximized() ? showNormal() : showMaximized(); });
@@ -1556,7 +1565,12 @@ void MainWindow::buildKeymap() {
   });
   key(QKeySequence(Qt::Key_Home), [this] { for (auto* v : views_) v->frameAll(); });
   key(QKeySequence(Qt::CTRL | Qt::Key_Space), [this] { toggleMaximize(); });
-  key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { ribbon_->setFolded(!ribbon_->folded()); });
+  key(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F1), [this] { ribbon_->setFolded(!ribbon_->folded()); });  // Ctrl+F1 / F2 are Matrix's mirror
+  key(QKeySequence(Qt::Key_F4), [this] {  // Matrix: F4 toggles the Centre object snap everywhere
+    osnapMask_ ^= Viewport::Cen;
+    for (auto* cb : findChildren<QCheckBox*>()) if (cb->text() == "Cen") cb->setChecked(osnapMask_ & Viewport::Cen);
+    setPrompt(osnapMask_ & Viewport::Cen ? "Centre snap on (F4)" : "Centre snap off (F4)");
+  });
   auto cycle = [this](int step) {
     const QStringList names = workspaceNames();
     const int i = int(names.indexOf(workspace_));
@@ -1603,24 +1617,36 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::Key_F7), [this] { for (auto* v : views_) v->setGrid(!v->gridOn()); });
   key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { runBuilder("mirror", {{"axis", std::string("x")}}); });
   key(QKeySequence(Qt::CTRL | Qt::Key_F2), [this] { runBuilder("mirror", {{"axis", std::string("y")}}); });
-  key(QKeySequence::Copy, [this] {
-    Node* n = doc_->node(doc_->selected());
-    if (!n) return;
-    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson({*n})).toJson(QJsonDocument::Compact)));
-    setPrompt(QString("Copied <b>%1</b>: ⌘V to paste").arg(qs(n->name)));
+  auto selectedNodes = [this] {  // in design order, so inputs come before what uses them
+    std::vector<Node> out;
+    const QStringList sel = doc_->selection();
+    for (auto& n : doc_->nodes()) if (sel.contains(qs(n.id))) out.push_back(n);
+    return out;
+  };
+  key(QKeySequence::Copy, [this, selectedNodes] {
+    const auto nodes = selectedNodes();
+    if (nodes.empty()) return;
+    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson(nodes)).toJson(QJsonDocument::Compact)));
+    setPrompt(nodes.size() == 1 ? QString("Copied <b>%1</b>: ⌘V to paste").arg(qs(nodes.front().name)) : QString("Copied %1 objects: ⌘V to paste").arg(nodes.size()));
   });
   key(QKeySequence::Paste, [this] {
-    const auto nodes = Document::fromJson(QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8()).object());
-    if (nodes.empty() || !builder(nodes.front().type)) return;
-    auto p = nodes.front().p;
-    p.erase("_layer");
-    doc_->addNodeWith(nodes.front().type, p, false);
+    auto nodes = Document::fromJson(QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8()).object());
+    std::erase_if(nodes, [](const Node& n) { return !builder(n.type); });
+    if (nodes.empty()) return;
+    if (nodes.size() == 1) {  // one object: opens as a command, like making it (Esc takes it back)
+      auto p = nodes.front().p;
+      p.erase("_layer");
+      doc_->addNodeWith(nodes.front().type, p, false);
+      return;
+    }
+    for (auto& n : nodes) n.p.erase("_layer");
+    doc_->pasteNodes(nodes);
   });
-  key(QKeySequence::Cut, [this] {
-    Node* n = doc_->node(doc_->selected());
-    if (!n) return;
-    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson({*n})).toJson(QJsonDocument::Compact)));
-    doc_->removeNode(qs(n->id));
+  key(QKeySequence::Cut, [this, selectedNodes] {
+    const auto nodes = selectedNodes();
+    if (nodes.empty()) return;
+    QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(Document::toJson(nodes)).toJson(QJsonDocument::Compact)));
+    doc_->removeNodes(doc_->selection());
   });
   (void)views;
 }
@@ -1629,6 +1655,7 @@ void MainWindow::buildKeymap() {
 
 bool MainWindow::waitForCurrentResult(const QString& purpose) {
   if (doc_->resultMatchesNodes()) return true;
+  doc_->buildNow();  // Dynamic Power off still builds once for an export / report
   QProgressDialog dlg(QString("Finishing the rebuild before %1…").arg(purpose), "Cancel", 0, 0, this);
   dlg.setWindowModality(Qt::WindowModal);
   dlg.setMinimumDuration(300);

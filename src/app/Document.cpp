@@ -44,6 +44,8 @@ Document::Document(QObject* parent) : QObject(parent) {
     result_ = watcher_.result();
     builtRev_ = runningRev_;
     busy_ = false;
+    if (builtRev_ == rev_ && !pending_) force_ = false;
+    if (force_ && !pending_ && builtRev_ != rev_) pending_ = true;  // forced but something changed meanwhile: once more
     emit evaluated();
     if (pending_) { pending_ = false; rebuild(); }
   });
@@ -58,8 +60,19 @@ Node* Document::node(const QString& id) {
   return nullptr;
 }
 
+void Document::setDynamicPower(bool on) {
+  if (power_ == on) return;
+  power_ = on;
+  if (on && !resultMatchesNodes()) { --rev_; rebuild(); }  // catch up once
+}
+void Document::buildNow() {
+  if (resultMatchesNodes()) return;
+  force_ = true;  // until a result matches the nodes, even with Dynamic Power off
+  if (!busy_) { --rev_; rebuild(); }
+}
 void Document::rebuild() {
   ++rev_;  // every change asks for a build; the result is current only when it was built from the latest one
+  if (!power_ && !force_) return;  // Dynamic Power off: remembered (rev_), built when it comes back on
   if (busy_) { pending_ = true; return; }
   runningRev_ = rev_;  // coalesce: only the latest state gets built next
   busy_ = true;
@@ -219,7 +232,8 @@ QString Document::addNode(const std::string& type) {
 void Document::removeNode(const QString& id) {
   if (editing_ == id) { editing_.clear(); emit editChanged(); }
   std::erase_if(nodes_, [&](const Node& n) { return QString::fromStdString(n.id) == id; });
-  if (selected_ == id) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
+  if (selected_ == id) selected_.clear();  // like MatrixGold: nothing is selected after a delete
+  selection_.removeAll(id);
   dirty_ = true;
   commit();
   emit structureChanged();
@@ -279,21 +293,36 @@ void Document::removeNodes(const QStringList& ids) {
   if (ids.contains(editing_)) { editing_.clear(); emit editChanged(); }
   std::erase_if(nodes_, [&](const Node& n) { return ids.contains(QString::fromStdString(n.id)); });
   selection_.clear();
-  if (ids.contains(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
+  if (ids.contains(selected_)) selected_.clear();  // like MatrixGold: nothing is selected after a delete
   dirty_ = true;
   commit();
   emit structureChanged();
   rebuild();
 }
 QStringList Document::duplicateNodes(const QStringList& ids) {
+  std::vector<Node> src;
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id))) src.push_back(n);  // in design order: inputs first
+  return pasteNodes(src, " copy");
+}
+QStringList Document::pasteNodes(std::vector<Node> src, const std::string& suffix) {
   if (!editing_.isEmpty()) acceptEdit();
+  // new ids; references inside the set follow the copies (a copied head holds the copied stone), others stay
+  std::map<std::string, std::string> remap;
+  for (auto& n : src) remap[n.id] = "n" + std::to_string(nextId_++);
   QStringList out;
-  for (auto& id : ids) {
-    Node* src = node(id);
-    if (!src) continue;
-    Node n = *src;
-    n.id = "n" + std::to_string(nextId_++);
-    n.name += " copy";
+  for (auto& n : src) {
+    if (const BuilderDef* def = builder(n.type)) {
+      for (auto& pd : def->params) {
+        if ((pd.kind != PKind::Ref && pd.kind != PKind::RefList) || !n.p.count(pd.key)) continue;
+        auto* v = std::get_if<std::string>(&n.p[pd.key]);
+        if (!v) continue;
+        QStringList parts = QString::fromStdString(*v).split(',', Qt::SkipEmptyParts);
+        for (auto& part : parts) if (auto it = remap.find(part.trimmed().toStdString()); it != remap.end()) part = QString::fromStdString(it->second);
+        *v = parts.join(',').toStdString();
+      }
+    }
+    n.id = remap[n.id];
+    n.name += suffix;
     nodes_.push_back(n);
     out << QString::fromStdString(n.id);
   }

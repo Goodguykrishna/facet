@@ -60,7 +60,9 @@ class Document : public QObject {
   void removeNode(const QString& id);
   void removeNodes(const QStringList& ids);  // one undo step
   QString duplicateNode(const QString& id);
-  QStringList duplicateNodes(const QStringList& ids);  // one undo step; the copies become the selection
+  QStringList duplicateNodes(const QStringList& ids);
+  /** Add copies of nodes (paste, duplicate): new ids, references among them re-pointed to the copies. One undo step. */
+  QStringList pasteNodes(std::vector<facet::Node> nodes, const std::string& nameSuffix = {});  // one undo step; the copies become the selection
   void renameNode(const QString& id, const QString& name);
   void setVisible(const QString& id, bool v);
   void setVisible(const QStringList& ids, bool v);  // one undo step
@@ -135,6 +137,13 @@ class Document : public QObject {
   QTimer recoveryTimer_;
   QByteArray recoveryWritten_;
   void rebuild();
+ public:
+  /** MatrixGold's Dynamic Power: off = changes are kept but not recalculated until it is on again (or buildNow). */
+  void setDynamicPower(bool on);
+  bool dynamicPower() const { return power_; }
+  void buildNow();  // one build even with Dynamic Power off (exports, reports, render)
+ private:
+  bool power_ = true, force_ = false;
   void reset(std::vector<facet::Node> n, QString path);
   /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
       inside it. Steps share a value that didn't change, and it is freed with the last step that uses it. */

@@ -12,6 +12,7 @@
 #include "Document.h"
 
 class QRubberBand;
+class QLabel;
 
 namespace facet { class Bvh; }
 
@@ -177,6 +178,16 @@ class Viewport : public QRhiWidget {
   std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
   bool captureXforms();
   bool boxing_ = false;
+  bool showBox_ = true;
+  mutable std::shared_ptr<const facet::Result> boundsFor_;  // held, so a new result can never reuse its address
+  mutable QStringList boundsSel_;
+  mutable facet::V3 boundsLo_{}, boundsHi_{};
+  mutable bool boundsOk_ = false;
+  QLabel* boxLabels_[3] = {nullptr, nullptr, nullptr};
+ public:
+  void setShowBox(bool on) { showBox_ = on; update(); }
+  bool showBox() const { return showBox_; }
+ private:
   // control points of a drawn curve (Rhino F10 / Matrix edit points): shown whenever one curve is selected
   int cpHot_ = -1, cpDrag_ = -1;
   bool editablePoints(QString& id, std::vector<facet::V3>& world, facet::Frame& f, double& scale, bool& closed);

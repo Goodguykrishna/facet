@@ -21,6 +21,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QSettings>
+#include <QShortcut>
 #include <QStyleHints>
 #include "Preferences.h"
 #include "Icons.h"
@@ -173,6 +174,7 @@ QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; 
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
 QToolButton#rowCmd { color: #d6d6da; font-size: 10px; padding: 3px 2px 2px 2px; border-radius: 5px; }
 QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
 QToolButton#rowCmd:pressed { background: #4772b3; }
 QFrame#ribbonDivider { background: #3a3a40; margin: 8px 0; }
 
@@ -798,6 +800,63 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.rebuildQuick();
       waitIdle(w);
     }
+    // no two commands share a key (Qt fires neither when they clash: Ctrl+F1 was folding AND mirroring, so it did nothing)
+    {
+      std::map<QString, QStringList> owners;
+      for (QShortcut* sc : w.findChildren<QShortcut*>()) if (!sc->key().isEmpty() && sc->isEnabled()) owners[sc->key().toString()] << "shortcut";
+      for (QAction* a : w.findChildren<QAction*>())
+        if (!a->shortcut().isEmpty() && a->isEnabled() && !a->associatedObjects().isEmpty()) {
+          bool inWindow = false;  // counted once however many menus show it
+          for (QObject* o : a->associatedObjects()) inWindow |= o == &w;
+          if (inWindow) owners[a->shortcut().toString()] << prefs::actionName(a);
+        }
+      QStringList clashes;
+      for (auto& [k, who] : owners) if (who.size() > 1) clashes << k + " (" + who.join(", ") + ")";
+      std::printf("    shortcut clashes: %s\n", clashes.isEmpty() ? "none" : qPrintable(clashes.join("; ")));
+      check(clashes.isEmpty(), "every key does one thing");
+    }
+    // Dynamic Power off: changes wait; an export still gets current geometry
+    {
+      Document* pd = w.document();
+      const QString bx = pd->addNodeWith("box", {}, false);
+      pd->acceptEdit();
+      waitIdle(w);
+      pd->setDynamicPower(false);
+      pd->setParam(bx, "sx", 9.0);
+      for (int i = 0; i < 20; i++) QApplication::processEvents(QEventLoop::AllEvents, 20);
+      check(!pd->resultMatchesNodes(), "Dynamic Power off: a change doesn't rebuild");
+      pd->buildNow();
+      QElapsedTimer t; t.start();
+      while (!pd->resultMatchesNodes() && t.elapsed() < 10000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+      check(pd->resultMatchesNodes(), "…but an export / report still builds it once");
+      pd->setParam(bx, "sx", 10.0);
+      pd->setDynamicPower(true);
+      waitIdle(w);
+      check(pd->resultMatchesNodes(), "switching it back on catches up");
+      // copy a stone and its head together: the pasted head holds the pasted stone
+      const QString g = pd->addNodeWith("gem", {{"x", 30.0}}, false);
+      pd->acceptEdit();
+      const QString h = pd->addNodeWith("head", {{"gem", g.toStdString()}}, false);
+      pd->acceptEdit();
+      waitIdle(w);
+      const QStringList copies = pd->duplicateNodes({g, h});
+      waitIdle(w);
+      check(copies.size() == 2 && pd->node(copies[1])->str("gem") == copies[0].toStdString(), "duplicating a stone with its head: the copy's head holds the copied stone");
+      pd->setParams(bx, {{"sx", 10.0}, {"sy", 4.0}, {"sz", 2.5}});
+      pd->select(bx);
+      waitIdle(w);
+      w.viewport()->grabFramebuffer();  // draw a frame: the sizes are placed while the overlay is built
+      QStringList dims;
+      for (auto* l : w.viewport()->findChildren<QLabel*>("boxDim")) if (l->isVisible()) dims << l->text();
+      std::printf("    bounding box: %s\n", qPrintable(dims.join(" · ")));
+      check(dims.join(" ").contains("X 10.00 mm") && dims.join(" ").contains("Y 4.00 mm") && dims.join(" ").contains("Z 2.50 mm"), "the selection's bounding box sizes show in the view");
+      pd->removeNodes(QStringList{bx, g, h} + copies);
+      waitIdle(w);
+      w.viewport()->grabFramebuffer();
+      bool anyShown = false;
+      for (auto* l : w.viewport()->findChildren<QLabel*>("boxDim")) anyShown |= l->isVisible();
+      check(!anyShown, "…and go when nothing is selected");
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();
@@ -1351,6 +1410,10 @@ int main(int argc, char** argv) {
       std::free(sy);
 #endif
     });
+  {  // Settings ▸ Display ▸ Interface size: Qt reads the scale before the application exists
+    const int pc = QSettings("Facet", "Facet").value("prefs/uiScale", 100).toInt();
+    if (pc != 100 && pc >= 80 && pc <= 200 && !qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) qputenv("QT_SCALE_FACTOR", QByteArray::number(pc / 100.0));
+  }
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");

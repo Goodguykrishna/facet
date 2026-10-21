@@ -65,10 +65,10 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   pin_->setAutoRaise(true);
   pin_->setCheckable(true);
   pin_->setChecked(true);
-  pin_->setToolTip("Keep the ribbon open, or fold it to its tabs for a bigger view (Ctrl+F1)");
+  pin_->setToolTip("Keep the ribbon open, or fold it to its tabs for a bigger view (⇧Ctrl+F1)");
   connect(pin_, &QToolButton::clicked, this, [this](bool open) { setFolded(!open); });
   h->addWidget(pin_);
-  pin_->hide();  // folding: Ctrl+F1 or double-click a tab
+  pin_->hide();  // folding: ⇧Ctrl+F1 or double-click a tab
   v->addWidget(top);
   pages_ = new QStackedWidget;
   pages_->setObjectName("ribbonPages");

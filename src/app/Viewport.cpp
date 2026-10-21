@@ -1,5 +1,6 @@
 #include "Viewport.h"
 
+#include <QLabel>
 #include <QRubberBand>
 
 #include <QFile>
@@ -489,6 +490,10 @@ bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
 bool Viewport::selectionBounds(V3& lo, V3& hi) const {
   const QStringList sel = doc_->selection();
   if (sel.isEmpty()) return false;
+  // exact (every vertex), cached per result and selection: this runs on every frame
+  if (boundsFor_ == doc_->resultPtr() && boundsSel_ == sel) { lo = boundsLo_; hi = boundsHi_; return boundsOk_; }
+  boundsFor_ = doc_->resultPtr();
+  boundsSel_ = sel;
   lo = {1e18, 1e18, 1e18};
   hi = {-1e18, -1e18, -1e18};
   bool any = false;
@@ -496,8 +501,11 @@ bool Viewport::selectionBounds(V3& lo, V3& hi) const {
   for (auto& p : doc_->result().parts) {
     if (!sel.contains(QString::fromStdString(p.nodeId))) continue;
     if (p.role == Part::Line) for (size_t i = 0; i < p.lines.size(); i += 3) grow({p.lines[i], p.lines[i + 1], p.lines[i + 2]});
-    else for (auto& f : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}}) for (size_t i = 0; i < p.mesh.pos.size(); i += 9) grow(f.apply({p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]}));
+    else for (auto& f : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}}) for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) grow(f.apply({p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]}));
   }
+  boundsLo_ = lo;
+  boundsHi_ = hi;
+  boundsOk_ = any;
   return any;
 }
 
@@ -574,6 +582,37 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     V3 x = norm(std::fabs(hoverN_.z) < 0.95 ? facet::cross({0, 0, 1}, hoverN_) : facet::cross({0, 1, 0}, hoverN_)), y = facet::cross(hoverN_, x);
     loop(hover_ + hoverN_ * 0.02, x, y, placeR_, placeR_, accent, 48);
     seg(hover_, hover_ + hoverN_ * (placeR_ * 1.5), accent);
+  }
+  // MatrixGold 3.11: the selection's bounding box with its sizes, live while it is moved or edited
+  {
+    V3 lo, hi;
+    const bool show = showBox_ && tool_ == Tool::Select && selectionBounds(lo, hi);
+    if (show) {
+      const QVector4D bc(0.95f, 0.78f, 0.3f, 0.55f);
+      const V3 c[8] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}, {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+      static const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+      for (auto& k : e) {  // dashed, so it never reads as geometry
+        const V3 a = c[k[0]], b = c[k[1]];
+        for (int i = 0; i < 12; i += 2) seg(a + (b - a) * (i / 12.0), a + (b - a) * ((i + 1) / 12.0), bc);
+      }
+      const V3 mids[3] = {(c[0] + c[1]) * 0.5, (c[1] + c[2]) * 0.5, (c[1] + c[5]) * 0.5};
+      const double dims[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+      for (int i = 0; i < 3; i++) {
+        if (!boxLabels_[i]) {
+          boxLabels_[i] = new QLabel(this);
+          boxLabels_[i]->setObjectName("boxDim");
+          boxLabels_[i]->setAttribute(Qt::WA_TransparentForMouseEvents);
+        }
+        const QString t = QString("%1 %2 mm").arg(QString("XYZ")[i]).arg(dims[i], 0, 'f', 2);
+        if (boxLabels_[i]->text() != t) { boxLabels_[i]->setText(t); boxLabels_[i]->adjustSize(); }
+        const QPointF sp = project(mids[i]);
+        const QPoint at(int(sp.x()) - boxLabels_[i]->width() / 2, int(sp.y()) + 4);
+        // only on change: moving a child repaints the view, and this runs on every frame
+        if (boxLabels_[i]->pos() != at) boxLabels_[i]->move(at);
+        if (!boxLabels_[i]->isVisible()) boxLabels_[i]->show();
+      }
+    } else
+      for (auto* l : boxLabels_) if (l && l->isVisible()) l->hide();
   }
   // control points of the selected drawn curve: drag to reshape, ⌥-click the curve to add one, Delete to remove the one under the mouse
   {
