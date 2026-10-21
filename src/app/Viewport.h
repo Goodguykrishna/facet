@@ -2,6 +2,7 @@
 // Interactive: drawing tools on construction planes, click-to-place gems, gumball, pick prompts.
 #pragma once
 #include <QMatrix4x4>
+#include <QLabel>
 #include <QRhiWidget>
 #include <QVector3D>
 #include <memory>
@@ -190,7 +191,8 @@ class Viewport : public QRhiWidget {
   std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
   bool captureXforms();
   bool boxing_ = false;
-  bool showBox_ = true;
+  bool showBox_ = true, gemLabels_ = false;
+  std::vector<QLabel*> gemLabelPool_;
   mutable std::shared_ptr<const facet::Result> boundsFor_;  // held, so a new result can never reuse its address
   mutable QStringList boundsSel_;
   mutable facet::V3 boundsLo_{}, boundsHi_{};
@@ -198,6 +200,9 @@ class Viewport : public QRhiWidget {
   QLabel* boxLabels_[3] = {nullptr, nullptr, nullptr};
  public:
   void setShowBox(bool on) { showBox_ = on; update(); }
+  void setGemLabels(bool on) { gemLabels_ = on; update(); }
+  bool gemLabels() const { return gemLabels_; }
+  int gemLabelsShown() const { int n = 0; for (auto* l : gemLabelPool_) n += l->isVisible(); return n; }
   bool showBox() const { return showBox_; }
  private:
   // control points of a drawn curve (Rhino F10 / Matrix edit points): shown whenever one curve is selected

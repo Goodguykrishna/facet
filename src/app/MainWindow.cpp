@@ -949,6 +949,30 @@ void MainWindow::buildCommands() {
     showPanel("object");
     setPrompt("Gem Override: the fields at the top of Properties change every selected stone set");
   });
+  add("orientToGem", "Orient to Gem", "clash", "Gems", "Gem", false, "Select an object (a head, a cutter, a bezel made at the origin), then Shift-click a stone set: it sits on every stone", [this, gemNodes] {
+    cancelCommand();
+    const QString gem = doc_->selected();
+    QStringList objs = doc_->selection();
+    objs.removeAll(gem);
+    const Part* gp = nullptr;
+    for (auto& p : doc_->result().parts) if (qs(p.nodeId) == gem && p.role == Part::Gem && !p.frames.empty()) gp = &p;
+    if (objs.isEmpty() || !gp) { setPrompt("Orient to Gem: select the object first, then Shift-click the stones it should sit on"); return; }
+    std::vector<Frame> frames = gp->frames;
+    // each object goes onto the first stone; copies go onto the others (all one undo step each)
+    QStringList placed;
+    for (size_t k = 0; k < frames.size(); k++) {
+      QStringList ids = k == 0 ? objs : doc_->duplicateNodes(objs);
+      for (auto& id : ids)
+        if (Node* n = doc_->node(id)) {
+          double sc; bool ident;
+          nodeXform(*n, sc, ident);
+          doc_->setParams(id, {{"_xf", xformString(frames[k])}, {"_s", sc}});
+        }
+      placed << ids;
+    }
+    doc_->setSelection(placed);
+    setPrompt(QString("Placed on %1 stone(s)").arg(frames.size()));
+  });
   add("proxyGem", "Proxy Gem", "gem", "Gems", "Gem", false, "Select stone sets, the base one last: the others follow its shape, size and cut", [this, gemNodes] {
     cancelCommand();
     const QStringList g = gemNodes(doc_->selection());
@@ -1507,6 +1531,12 @@ void MainWindow::buildTopMenus() {
   addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
+  {
+    auto* gl = view->addAction("Gem Labels");
+    gl->setCheckable(true);
+    gl->setToolTip("Each stone's size on it, one colour per size");
+    connect(gl, &QAction::toggled, this, [this](bool on) { for (auto* v : views_) v->setGemLabels(on); });
+  }
   {
     auto* bb = view->addAction("Bounding Box Sizes");
     bb->setCheckable(true);

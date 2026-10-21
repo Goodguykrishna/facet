@@ -175,6 +175,7 @@ QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; 
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
 QToolButton#rowCmd { color: #d6d6da; font-size: 10px; padding: 3px 2px 2px 2px; border-radius: 5px; }
 QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
 QToolButton#rowCmd:pressed { background: #4772b3; }
 QFrame#ribbonDivider { background: #3a3a40; margin: 8px 0; }
@@ -987,8 +988,44 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       od->removeNodes(gs + cp);
       waitIdle(w);
     }
+    // Orient to Gem (an object onto every stone) and 3D gem labels
+    {
+      Document* od = w.document();
+      const QString circ = od->addNodeWith("circle", {{"d", 14.0}, {"plane", std::string("top")}, {"cx", -80.0}}, false);
+      od->acceptEdit();
+      const QString stones = od->addNodeWith("gemsOnCurve", {{"curve", circ.toStdString()}, {"L", 2.0}, {"W", 2.0}}, false);
+      od->acceptEdit();
+      const QString cup = od->addNodeWith("cylinder", {{"d", 1.0}, {"h", 1.0}}, false);
+      od->acceptEdit();
+      waitIdle(w);
+      int nStones = 0;
+      for (auto& p : od->result().parts) if (QString::fromStdString(p.nodeId) == stones) nStones = int(p.frames.size());
+      const size_t before = od->nodes().size();
+      od->setSelection({cup, stones});
+      w.runCommand("orientToGem");
+      waitIdle(w);
+      std::printf("    Orient to Gem: %d stones, %zu objects added\n", nStones, od->nodes().size() - before);
+      check(nStones > 2 && int(od->nodes().size() - before) == nStones - 1, "Orient to Gem puts the object on the first stone and a copy on every other");
+      Viewport* lv = w.viewport();
+      lv->frameAll();
+      lv->setGemLabels(true);
+      waitIdle(w);
+      lv->grabFramebuffer();
+      std::printf("    gem labels shown: %d\n", lv->gemLabelsShown());
+      check(lv->gemLabelsShown() >= nStones / 2, "View ▸ Gem Labels writes the size on the stones");
+      if (!shotDir.isEmpty()) w.grab().save(shotDir + "/gem-labels.png");
+      lv->setGemLabels(false);
+      lv->grabFramebuffer();
+      check(lv->gemLabelsShown() == 0, "…and they go when switched off");
+      QStringList added;
+      for (size_t i = before; i < od->nodes().size(); i++) added << QString::fromStdString(od->nodes()[i].id);
+      od->removeNodes(QStringList{circ, stones, cup} + added);
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
+      w.viewport()->frameAll();  // the render takes the active view's camera
+      waitIdle(w);
       RenderWindow* rw = w.openRender();
       rw->start();
       QElapsedTimer rt;

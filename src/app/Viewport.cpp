@@ -689,6 +689,43 @@ void Viewport::buildOverlay(std::vector<float>& v) {
   }
   for (auto& [a, b] : trackLines_)  // SmartTrack alignment, dotted
     for (int i = 0; i < 24; i += 2) seg(a + (b - a) * (i / 24.0), a + (b - a) * ((i + 1) / 24.0), QVector4D(0.4f, 0.85f, 1.0f, 0.8f));
+  // MatrixGold 4.0 3D gem labels: each stone's size on it, one colour per size
+  {
+    int used = 0;
+    if (gemLabels_) {
+      static const QStringList palette{"#ffd25a", "#6fd3ff", "#ff8fb1", "#9be37a", "#c7a6ff", "#ffa25a", "#5affd2", "#f5f5f5"};
+      std::map<QString, int> colourOf;
+      const QVector3D e3 = eye();
+      for (auto& p : doc_->result().parts) {
+        if (p.role != Part::Gem || p.frames.empty()) continue;
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) { x0 = std::min<double>(x0, p.mesh.pos[i]); x1 = std::max<double>(x1, p.mesh.pos[i]); y0 = std::min<double>(y0, p.mesh.pos[i + 1]); y1 = std::max<double>(y1, p.mesh.pos[i + 1]); }
+        const double L = y1 - y0, W = x1 - x0;
+        const QString text = std::fabs(L - W) < 0.02 ? QString::number(L, 'f', 2) : QString("%1×%2").arg(L, 0, 'f', 2).arg(W, 0, 'f', 2);
+        if (!colourOf.count(text)) colourOf[text] = int(colourOf.size()) % int(palette.size());
+        for (auto& f : p.frames) {
+          if (used >= 400) break;  // a label per stone; past 400 the view is all labels anyway
+          const V3 at = f.o + f.z * 0.3;
+          const QVector3D d = QVector3D(float(at.x), float(at.y), float(at.z)) - e3;
+          if (QVector3D::dotProduct(d, QVector3D(float(f.z.x), float(f.z.y), float(f.z.z))) > 0.2f * d.length()) continue;  // facing away
+          if (used >= int(gemLabelPool_.size())) {
+            auto* l = new QLabel(this);
+            l->setObjectName("gemLabel");
+            l->setAttribute(Qt::WA_TransparentForMouseEvents);
+            gemLabelPool_.push_back(l);
+          }
+          QLabel* l = gemLabelPool_[size_t(used++)];
+          const QString style = "color:" + palette[colourOf[text]];
+          if (l->text() != text || l->styleSheet() != style) { l->setText(text); l->setStyleSheet(style); l->adjustSize(); }
+          const QPointF sp = project(at);
+          const QPoint pos(int(sp.x()) - l->width() / 2, int(sp.y()) - l->height() / 2);
+          if (l->pos() != pos) l->move(pos);
+          if (!l->isVisible()) l->show();
+        }
+      }
+    }
+    for (size_t i = size_t(used); i < gemLabelPool_.size(); i++) if (gemLabelPool_[i]->isVisible()) gemLabelPool_[i]->hide();
+  }
   // MatrixGold 3.11: the selection's bounding box with its sizes, live while it is moved or edited
   {
     V3 lo, hi;
