@@ -193,7 +193,9 @@ class Viewport : public QRhiWidget {
   std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
   bool captureXforms();
   bool boxing_ = false;
-  bool showBox_ = true, gemLabels_ = false;
+  bool showBox_ = true, gemLabels_ = false, gemGuides_ = false;
+  double guideGap_ = 0.15;
+  int guideClashes_ = 0;
   std::vector<QLabel*> gemLabelPool_;
   mutable std::shared_ptr<const facet::Result> boundsFor_;  // held, so a new result can never reuse its address
   mutable QStringList boundsSel_;
@@ -203,6 +205,9 @@ class Viewport : public QRhiWidget {
  public:
   void setShowBox(bool on) { showBox_ = on; update(); }
   void setGemLabels(bool on) { gemLabels_ = on; update(); }
+  /** Gem Guides: rings at half the minimum stone gap around each girdle (red where stones are too close). */
+  void setGemGuides(bool on, double gap) { gemGuides_ = on; guideGap_ = gap; update(); }
+  int guideClashes() const { return guideClashes_; }  // stones whose guide ring overlaps another (last drawn frame)
   bool gemLabels() const { return gemLabels_; }
   int gemLabelsShown() const { int n = 0; for (auto* l : gemLabelPool_) n += l->isVisible(); return n; }
   bool showBox() const { return showBox_; }

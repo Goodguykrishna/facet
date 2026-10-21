@@ -689,6 +689,24 @@ void Viewport::buildOverlay(std::vector<float>& v) {
   }
   for (auto& [a, b] : trackLines_)  // SmartTrack alignment, dotted
     for (int i = 0; i < 24; i += 2) seg(a + (b - a) * (i / 24.0), a + (b - a) * ((i + 1) / 24.0), QVector4D(0.4f, 0.85f, 1.0f, 0.8f));
+  // MatrixGold Gem Guides: a ring at half the minimum gap around each girdle; overlapping rings (too close) turn red
+  if (gemGuides_) {
+    struct G { V3 c, x, y, z; double r; };
+    std::vector<G> gs;
+    for (auto& p : doc_->result().parts) {
+      if (p.role != Part::Gem) continue;
+      double r = 0;
+      for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) r = std::max<double>(r, std::hypot(p.mesh.pos[i], p.mesh.pos[i + 1]));
+      for (auto& f : p.frames) { if (gs.size() >= 600) break; gs.push_back({f.o, f.x, f.y, f.z, r + guideGap_ / 2}); }
+    }
+    std::vector<char> close(gs.size(), 0);
+    for (size_t i = 0; i < gs.size(); i++)
+      for (size_t j = i + 1; j < gs.size(); j++)
+        if (len(gs[i].c - gs[j].c) < gs[i].r + gs[j].r - 1e-4) close[i] = close[j] = 1;
+    guideClashes_ = int(std::count(close.begin(), close.end(), 1));
+    for (size_t i = 0; i < gs.size(); i++)
+      loop(gs[i].c, gs[i].x, gs[i].y, gs[i].r, gs[i].r, close[i] ? QVector4D(1.0f, 0.35f, 0.3f, 0.95f) : QVector4D(0.35f, 0.95f, 0.6f, 0.75f), 40);
+  }
   // MatrixGold 4.0 3D gem labels: each stone's size on it, one colour per size
   {
     int used = 0;

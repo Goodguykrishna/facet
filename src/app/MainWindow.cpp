@@ -1555,6 +1555,12 @@ void MainWindow::buildTopMenus() {
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
   {
+    auto* gg = view->addAction("Gem Guides");
+    gg->setCheckable(true);
+    gg->setToolTip("A ring around each stone at half the Production Check's stone spacing: red rings are too close");
+    connect(gg, &QAction::toggled, this, [this](bool on) { for (auto* v : views_) v->setGemGuides(on, production_ ? production_->rules().minStoneGap : 0.15); });
+  }
+  {
     auto* gl = view->addAction("Gem Labels");
     gl->setCheckable(true);
     gl->setToolTip("Each stone's size on it, one colour per size");

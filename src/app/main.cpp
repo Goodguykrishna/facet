@@ -1057,6 +1057,21 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       mv->frameAll();
       waitIdle(w);
     }
+    // Gem Guides: rings at half the spacing; stones closer than the spacing show red
+    {
+      Document* gd = w.document();
+      const QString two = gd->addNodeWith("gemsOnSurface", {{"points", std::string("50 0 0 0 0 1; 51.6 0 0 0 0 1; 60 0 0 0 0 1")}, {"L", 1.5}, {"W", 1.5}}, false);
+      gd->acceptEdit();
+      waitIdle(w);
+      Viewport* gv = w.viewport();
+      gv->setGemGuides(true, 0.15);
+      gv->grabFramebuffer();
+      std::printf("    gem guides: %d stone(s) too close\n", gv->guideClashes());
+      check(gv->guideClashes() == 2, "Gem Guides mark the two stones 1.6 mm apart (1.5 mm stones need 1.65), not the one far away");
+      gv->setGemGuides(false, 0.15);
+      gd->removeNode(two);
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       w.viewport()->frameAll();  // the render takes the active view's camera
