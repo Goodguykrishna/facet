@@ -131,6 +131,8 @@ static QPixmap builderPixmap(const std::string& type, QColor ink, bool record) {
   else if (t == "paveBeads") { p.setPen(accent); for (QPointF q : {QPointF(20, 22), QPointF(44, 22), QPointF(32, 44)}) p.drawEllipse(q, 10, 10); p.setBrush(ink); p.setPen(pen); p.drawEllipse(QPointF(32, 30), 3.5, 3.5); }
   else if (t == "gemCutter") { p.setPen(QPen(QColor(230, 90, 80), 3.2)); p.drawRect(QRectF(18, 8, 28, 20)); QPolygonF c{{18, 28}, {46, 28}, {32, 52}}; p.drawPolygon(c); }
   else if (t == "channelCutter") { p.setPen(QPen(QColor(230, 90, 80), 3.2)); p.drawRect(QRectF(6, 20, 52, 18)); p.setPen(accent); for (int x : {16, 32, 48}) p.drawEllipse(QPointF(x, 29), 6, 6); }
+  else if (t == "galleryRail") { p.setPen(accent); gem({32, 22}, 16); p.setPen(pen); p.drawLine(10, 48, 54, 48); p.drawLine(16, 56, 48, 56); }
+  else if (t == "underBezel") { p.setPen(accent); gem({32, 20}, 16); p.setPen(pen); QPolygonF cup{{12, 28}, {52, 28}, {42, 52}, {22, 52}}; p.drawPolygon(cup); }
   else if (t == "shank") { p.drawEllipse(QPointF(32, 36), 22, 20); p.drawEllipse(QPointF(32, 36), 14, 12); p.setPen(accent); QPainterPath c; c.moveTo(18, 18); c.quadTo(32, 2, 46, 18); p.drawPath(c); }
   else if (t == "signet") { p.drawEllipse(QPointF(32, 38), 18, 18); p.setBrush(ink); p.drawRoundedRect(QRectF(19, 8, 26, 16), 4, 4); }
   else {

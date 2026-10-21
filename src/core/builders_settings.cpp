@@ -128,6 +128,86 @@ BuilderDef prongPlacer() {
   return b;
 }
 
+// MatrixGold Gallery Rail: wire loops following the stone's outline under the girdle
+BuilderDef galleryRail() {
+  BuilderDef b{"galleryRail", "Gallery Rail", "Settings", "Pick the gem(s): wire rails that follow the stone's outline under the girdle"};
+  b.params = {ref("gem", "Gem", Kind::Gems), num("rails", "Rails", 1, 3, 1), num("depth", "First rail depth", 0.05, 0.9, 0.01, "", "Down the pavilion: 0 = at the girdle, 1 = at the culet"),
+              num("step", "Rail spacing", 0.3, 4, 0.05, "mm"), num("clear", "Clearance", 0, 1.5, 0.02, "mm", "Space between the stone and the wire"),
+              num("wire", "Wire Ø", 0.3, 2, 0.05, "mm"), metalParam()};
+  b.defaults = {{"gem", std::string()}, {"rails", 1.0}, {"depth", 0.3}, {"step", 0.9}, {"clear", 0.05}, {"wire", 0.7}, {"metal", std::string("au18w")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto gem = c.input(n.str("gem"), Kind::Gems, err);
+    if (!gem) return fail("pick a gem (" + err + ")");
+    std::vector<Mesh> out;
+    for (auto& gi : gem->gems) {
+      const GemTemplate& t = gemTemplate(gi.spec);
+      const double gz = t.girdle / 2, r = n.num("wire") / 2;
+      double R = 0;
+      for (auto& q : t.outline) R = std::max(R, std::hypot(q.x, q.y));
+      std::vector<Manifold> rails;
+      for (int k = 0; k < int(n.num("rails")); k++) {
+        const double down = n.num("depth") * t.pav + k * n.num("step");
+        if (down > t.pav * 0.97) break;
+        const double z = -gz - down, frac = 1 - down / t.pav;  // the pavilion's size at that depth (it narrows to the culet)
+        // clearance measured square to the sloping pavilion, or the wire's upper side runs into the stone
+        const double slope = R / std::max(0.05, t.pav);
+        const double scale = std::max(0.05, (R * frac + (n.num("clear") + r) * std::sqrt(1 + slope * slope)) / R);
+        rails.push_back(toManifold(loopWire(t.outline, scale, z, r)));
+      }
+      if (rails.empty()) continue;
+      out.push_back(transform(fromManifold(Manifold::BatchBoolean(rails, manifold::OpType::Add)), gi.frame));
+    }
+    if (out.empty()) return fail("no rail fits: make the depth or spacing smaller");
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = concat(out);
+    return o;
+  };
+  return b;
+}
+
+// MatrixGold Under Bezel: a collar under the girdle that follows the pavilion (the stone sits on it; open above)
+BuilderDef underBezel() {
+  BuilderDef b{"underBezel", "Under Bezel", "Settings", "Pick the gem(s): a tapered collar under the girdle, following the pavilion"};
+  b.params = {ref("gem", "Gem", Kind::Gems), num("start", "Starts below girdle", 0, 3, 0.05, "mm"), num("height", "Height", 0.4, 10, 0.05, "mm"),
+              num("wall", "Wall thickness", 0.3, 3, 0.05, "mm"), num("clear", "Clearance", 0, 1, 0.02, "mm"), metalParam()};
+  b.defaults = {{"gem", std::string()}, {"start", 0.1}, {"height", 1.8}, {"wall", 0.6}, {"clear", 0.03}, {"metal", std::string("au18w")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto gem = c.input(n.str("gem"), Kind::Gems, err);
+    if (!gem) return fail("pick a gem (" + err + ")");
+    std::vector<Mesh> out;
+    for (auto& gi : gem->gems) {
+      const GemTemplate& t = gemTemplate(gi.spec);
+      const double gz = t.girdle / 2;
+      double R = 0;
+      for (auto& q : t.outline) R = std::max(R, std::hypot(q.x, q.y));
+      const double zTop = -gz - n.num("start"), zBot = zTop - n.num("height");
+      auto scaleAt = [&](double z) { return std::max(0.08, 1 - (-gz - z) / t.pav); };  // pavilion size at depth
+      const double sTop = scaleAt(zTop), sBot = scaleAt(zBot), clear = n.num("clear"), wall = n.num("wall");
+      CrossSection cs = outlineSection(t.outline);
+      // built from the bottom up, each wall scaled to the pavilion at its height
+      auto ring = [&](double s, double grow) { return cs.Scale({s, s}).Offset(clear + grow, CrossSection::JoinType::Round, 2, 96); };
+      const CrossSection outerBot = ring(sBot, wall), innerBot = ring(sBot, 0);
+      const double k = sTop / sBot;  // how much bigger the top is
+      Manifold body = Manifold::Extrude(outerBot.ToPolygons(), zTop - zBot, 0, 0, {k, k}).Translate({0, 0, zBot}) -
+                      Manifold::Extrude(innerBot.ToPolygons(), zTop - zBot + 0.02, 0, 0, {k, k}).Translate({0, 0, zBot - 0.01});
+      body = body - toManifold(gemCutter(gi.spec, CutStyle::Hug, 0.01, 0, 1.0));
+      out.push_back(transform(fromManifold(body), gi.frame));
+    }
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = concat(out);
+    return o;
+  };
+  return b;
+}
+
 BuilderDef bezel() {
   BuilderDef b{"bezel", "Bezel", "Settings", "Pick the gem(s): a metal wall that wraps the girdle (any shape)"};
   b.params = {ref("gem", "Gem", Kind::Gems),

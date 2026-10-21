@@ -1014,6 +1014,8 @@ void MainWindow::buildCommands() {
     setPrompt("Click on the metal wherever you want a prong. Each click adds one");
   });
   add("paveBeads", "Pavé Prongs", "paveBeads", "Settings", "Prongs", false, "A bead in every gap between pavé stones", b("paveBeads"));
+  add("underBezel", "Under Bezel", "underBezel", "Settings", "Bezels", false, "A tapered collar under the girdle following the pavilion: the stone sits on it", b("underBezel"));
+  add("galleryRail", "Gallery Rail", "galleryRail", "Settings", "Heads", false, "Wire rails following the stone's outline under the girdle", b("galleryRail"));
   add("bezel", "Bezel", "bezel", "Settings", "Bezels", true, "Bezel cup for any shape", b("bezel"));
   add("pearlCup", "Pearl Cup", "pearlCup", "Settings", "Pearls", true, "Cup and peg for pearls (optional post)", b("pearlCup"));
   // PAVÉ

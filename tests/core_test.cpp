@@ -643,6 +643,23 @@ int main(int argc, char** argv) {
       CHECK(vol[1] > vol[0] && reach[1] < reach[0] - 0.5, "Round the ends adds a dome past each end");
     }
 
+    // Gallery Rail and Under Bezel: metal around the pavilion that never cuts into the stone
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      for (std::string kind : {"galleryRail", "underBezel"}) {
+        std::vector<Node> ns{mkN("g", "gem", {{"L", 6.5}, {"W", 6.5}, {"autoSeat", false}}), mkN("m", kind, {{"gem", std::string("g")}, {"rails", 2.0}})};
+        Graph kg;
+        Result kr = kg.evaluate(ns);
+        const auto cl = findClashes(kr);
+        std::printf("  %s: %.1f mm³ metal, %zu clash(es)\n", kind.c_str(), kr.stats.metalVolume, cl.metal.size());
+        CHECK(kr.stats.errors.empty() && kr.stats.metalVolume > 1 && cl.metal.empty(), (kind + " wraps the pavilion without cutting into the stone").c_str());
+      }
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
