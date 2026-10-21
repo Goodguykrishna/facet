@@ -1466,8 +1466,8 @@ bool Viewport::editablePoints(QString& id, std::vector<V3>& world, Frame& f, dou
   id = doc_->selected();
   Node* n = doc_->node(id);
   // a drawn curve's control points, or (MatrixGold MSR on gems) each hand-placed stone of Gems on Surface
-  if (!n || (n->type != "drawnCurve" && n->type != "gemsOnSurface") || !n->visible || doc_->isLocked(id)) return false;
-  cpGems_ = n->type == "gemsOnSurface";
+  if (!n || (n->type != "drawnCurve" && n->type != "gemsOnSurface" && n->type != "prongsOnSurface") || !n->visible || doc_->isLocked(id)) return false;
+  cpGems_ = n->type != "drawnCurve";  // stones or prongs on a surface (Matrix MSR on gems / Edit Prong): each slides on its surface
   bool ident;
   f = nodeXform(*n, sc, ident);
   closed = !cpGems_ && n->flag("closed");
