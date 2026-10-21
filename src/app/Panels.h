@@ -44,10 +44,16 @@ class QuickCommandsPanel : public QWidget {
   explicit QuickCommandsPanel(QWidget* parent = nullptr);
   /** extra: tools that are not commands (select, move…) as {label, icon, run}. */
   void build(const std::vector<Command>& cmds, const QStringList& ids, const std::vector<Command>& extra);
+  /** MatrixGold's Recent Commands: the last few, newest first, above the grid. */
+  void setRecent(const std::vector<Command>& cmds, const QStringList& ids);
  signals:
   void run(const QString& commandId);
+  void removeRequested(const QString& commandId);
+  void resetRequested();
  private:
   class QGridLayout* grid_;
+  class QHBoxLayout* recent_ = nullptr;
+  class QLabel* recentLabel_ = nullptr;
 };
 
 /** MatrixGold's Display Modes: big buttons, one per shading. */

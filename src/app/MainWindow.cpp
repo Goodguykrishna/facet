@@ -293,10 +293,11 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   // right column: [History | Layers] / Properties / [Info | Metal Weights | Gem Report]
   history_ = new QTreeWidget;
   history_->setHeaderHidden(true);
-  history_->setColumnCount(2);
+  history_->setColumnCount(3);
   history_->header()->setStretchLastSection(false);
   history_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   history_->setColumnWidth(1, 28);
+  history_->setColumnWidth(2, 24);
   history_->setEditTriggers(QAbstractItemView::NoEditTriggers);  // double-click = Edit (F5); rename from the ⋮ menu
   history_->setContextMenuPolicy(Qt::CustomContextMenu);
   auto dock = [this](const char* title, const char* id, QWidget* w) {
@@ -469,29 +470,37 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     QString id = it->data(0, Qt::UserRole).toString();
     if (col == 0) if (Node* n = doc_->node(id); n && qs(n->name) != it->text(0)) doc_->renameNode(id, it->text(0));
   });
-  connect(history_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it, int col) {
-    if (col != 1) return;
+  // MatrixGold's ⋮ on each entry (and right-click): Edit, Style, Rename, Duplicate, Hide, layer, metal, Delete.
+  // With several rows selected, everything but Edit / Rename applies to all of them.
+  auto rowMenu = [this](QTreeWidgetItem* it, QPoint global) {
     QString id = it->data(0, Qt::UserRole).toString();
-    if (Node* n = doc_->node(id)) doc_->setVisible(id, !n->visible);
-  });
-  connect(history_, &QTreeWidget::customContextMenuRequested, this, [this](QPoint pt) {
-    auto* it = history_->itemAt(pt);
-    if (!it) return;
-    QString id = it->data(0, Qt::UserRole).toString();
+    QStringList ids = doc_->selection().contains(id) ? doc_->selection() : QStringList{id};
     QMenu m;
     m.addAction(svgIcon("adjustments"), "Edit (F5)", [=] { doc_->select(id); editSelected(); });
     m.addAction("Rename", [=] { history_->editItem(it, 0); });
-    m.addAction(svgIcon("copy"), "Duplicate", [=] { doc_->duplicateNode(id); });
-    m.addAction(svgIcon("eye"), doc_->node(id) && doc_->node(id)->visible ? "Hide" : "Show", [=] { doc_->setVisible(id, !doc_->node(id)->visible); });
+    m.addAction(svgIcon("copy"), ids.size() > 1 ? QString("Duplicate %1").arg(ids.size()) : QString("Duplicate"), [=] { doc_->duplicateNodes(ids); });
+    const bool shown = doc_->node(id) && doc_->node(id)->visible;
+    m.addAction(svgIcon(shown ? "eye-off" : "eye"), shown ? "Hide" : "Show", [=] { doc_->setVisible(ids, !shown); });
     auto* lm = m.addMenu(svgIcon("stack-2"), "Move to layer");
-    for (auto& l : doc_->layers()) lm->addAction(l.name, [=] { doc_->assignLayer(id, l.id); });
+    for (auto& l : doc_->layers()) lm->addAction(l.name, [=] { for (auto& x : ids) doc_->assignLayer(x, l.id); });
     if (Node* n = doc_->node(id); n && n->p.count("metal") && n->str("metal") != "cutter") {
       auto* mm = m.addMenu(svgIcon("palette"), "Metal");
-      for (auto& [k, mt] : metals()) mm->addAction(qs(mt.label), [=, key = k] { doc_->setParam(id, "metal", key); refreshProperties(); });
+      for (auto& [k, mt] : metals()) mm->addAction(qs(mt.label), [=, key = k] {
+        for (auto& x : ids) if (Node* nx = doc_->node(x); nx && nx->p.count("metal") && nx->str("metal") != "cutter") doc_->setParam(x, "metal", key);
+        refreshProperties();
+      });
     }
     m.addSeparator();
-    m.addAction(svgIcon("trash"), "Delete", [=] { doc_->removeNode(id); });
-    m.exec(history_->viewport()->mapToGlobal(pt));
+    m.addAction(svgIcon("trash"), ids.size() > 1 ? QString("Delete %1").arg(ids.size()) : QString("Delete"), [=] { doc_->removeNodes(ids); });
+    m.exec(global);
+  };
+  connect(history_, &QTreeWidget::itemClicked, this, [this, rowMenu](QTreeWidgetItem* it, int col) {
+    QString id = it->data(0, Qt::UserRole).toString();
+    if (col == 1) { if (Node* n = doc_->node(id)) doc_->setVisible(id, !n->visible); }
+    if (col == 2) rowMenu(it, QCursor::pos());
+  });
+  connect(history_, &QTreeWidget::customContextMenuRequested, this, [this, rowMenu](QPoint pt) {
+    if (auto* it = history_->itemAt(pt)) rowMenu(it, history_->viewport()->mapToGlobal(pt));
   });
   // never leave the window without keyboard focus: when the focused widget disappears (panels rebuild),
   // macOS stops delivering shortcuts until the user clicks. Give focus back to the active view.
@@ -499,7 +508,19 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     if (now || !isActiveWindow()) return;
     QTimer::singleShot(0, this, [this] { if (!QApplication::focusWidget() && isActiveWindow() && view_) view_->setFocus(); });
   });
-  connect(doc_, &Document::editChanged, this, [this] { if (!pending_ && view_ && view_->tool() == Viewport::Tool::Select) setPrompt({}); });
+  connect(doc_, &Document::editChanged, this, [this] {
+    if (!pending_ && view_ && view_->tool() == Viewport::Tool::Select) setPrompt({});
+    // an accepted command's values become "last time's" for Shift + the command
+    if (doc_->editing().isEmpty() && !lastEditing_.isEmpty())
+      if (Node* n = doc_->node(lastEditing_))
+        if (const BuilderDef* def = builder(n->type)) {
+          std::map<std::string, Value> keep;
+          for (auto& pd : def->params)
+            if (pd.kind != PKind::Ref && pd.kind != PKind::RefList && n->p.count(pd.key)) keep[pd.key] = n->p.at(pd.key);
+          lastParams_[n->type] = keep;
+        }
+    lastEditing_ = doc_->editing();
+  });
   connect(history_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) { if (col == 0) { doc_->select(it->data(0, Qt::UserRole).toString()); editSelected(); } });
   connect(doc_, &Document::structureChanged, this, [this] { refreshHistory(); refreshProperties(); refreshTitle(); refreshInfo(); });
   connect(doc_, &Document::paramsChanged, this, &MainWindow::refreshTitle);
@@ -825,6 +846,7 @@ void MainWindow::buildStatusBar() {
 
 void MainWindow::buildCommands() {
   auto add = [this](QString id, QString label, QString icon, QString tab, QString group, bool big, QString tip, std::function<void()> run, bool dialog = false) {
+    if (tab != "File" && tab != "View" && tab != "Render") run = [this, id, r = std::move(run)] { noteRecent(id); r(); };  // Recent Commands
     cmds_.push_back({id, label, tip, tab, group, commandIcon(icon.toStdString()), big, std::move(run), dialog});
   };
   auto b = [this](const char* type) { return [this, type] { runBuilder(type); }; };
@@ -1058,6 +1080,11 @@ void MainWindow::runBuilder(const std::string& type, std::map<std::string, Value
   const BuilderDef* def = builder(type);
   if (!def) return;
   cancelCommand();
+  // MatrixGold: Shift + the command runs it with the values you used last time
+  const bool reuse = (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) && lastParams_.count(type);
+  if (reuse)
+    for (auto& [k, v] : lastParams_[type])
+      if (!preset.count(k)) preset[k] = v;
   Pending p{type, preset};
   Node* s = doc_->node(doc_->selected());
   bool usedSelection = false;
@@ -1293,9 +1320,38 @@ void MainWindow::buildToolbar() {
       modal("Move", "arrows-move", 'G', "Move (G) · X / Y / Z lock an axis · type a value · Enter"),
       modal("Rotate", "rotate", 'R', "Rotate (R) · X / Y / Z axis · type degrees · Enter"),
       modal("Scale", "resize", 'S', "Scale (S) · type a factor · Enter")};
-  quickPanel_->build(cmds_, {"undo", "redo", "duplicate", "library", "gem", "gemsOnSurface", "gemsOnCurve", "head", "prongPlacer", "ringRail",
-                             "ringFromCurve", "profilePlacer", "sweep1", "drawnCurve", "circle", "offsetCurve", "union", "difference", "mirror",
-                             "polarArray", "measure", "thickness", "v_frame"}, extra);
+  quickExtra_ = extra;
+  rebuildQuick();
+  // MatrixGold: Quick Commands are yours: right-click a ribbon command to add it, a Quick Command to remove it
+  for (auto* b : ribbon_->findChildren<QToolButton*>("rowCmd")) {
+    b->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(b, &QWidget::customContextMenuRequested, this, [this, b](QPoint pt) {
+      const QString id = b->property("cmdId").toString();
+      QStringList q = quickIds();
+      QMenu m;
+      if (q.contains(id)) m.addAction(svgIcon("x"), "Remove from Quick Commands", this, [this, id] { setQuickIds([&] { auto l = quickIds(); l.removeAll(id); return l; }()); });
+      else m.addAction(svgIcon("star"), "Add to Quick Commands", this, [this, id] { setQuickIds(quickIds() << id); });
+      m.exec(b->mapToGlobal(pt));
+    });
+  }
+  connect(quickPanel_, &QuickCommandsPanel::removeRequested, this, [this](const QString& id) { auto l = quickIds(); l.removeAll(id); setQuickIds(l); });
+  connect(quickPanel_, &QuickCommandsPanel::resetRequested, this, [this] { QSettings().remove("quickCommands"); for (auto& w : windows()) if (w) w->rebuildQuick(); });
+}
+
+QStringList MainWindow::quickIds() const {
+  static const QStringList defaults{"undo", "redo", "duplicate", "library", "gem", "gemsOnSurface", "gemsOnCurve", "head", "prongPlacer", "ringRail",
+                                    "ringFromCurve", "profilePlacer", "sweep1", "drawnCurve", "circle", "offsetCurve", "union", "difference", "mirror",
+                                    "polarArray", "measure", "thickness", "v_frame"};
+  return QSettings().value("quickCommands", defaults).toStringList();
+}
+void MainWindow::setQuickIds(const QStringList& ids) {
+  QSettings().setValue("quickCommands", ids);
+  for (auto& w : windows()) if (w) w->rebuildQuick();
+}
+void MainWindow::rebuildQuick() {
+  if (!quickPanel_) return;
+  quickPanel_->build(cmds_, quickIds(), quickExtra_);
+  quickPanel_->setRecent(cmds_, QSettings().value("recentCommands").toStringList());
 }
 
 void MainWindow::buildTopMenus() {
@@ -1830,6 +1886,8 @@ void MainWindow::refreshHistory() {
     item->setIcon(1, svgIcon(it->visible ? "eye" : "eye-off", it->visible ? QColor() : QColor(110, 110, 118)));
     item->setTextAlignment(1, Qt::AlignCenter);
     item->setToolTip(1, it->visible ? "Hide" : "Show");
+    item->setIcon(2, svgIcon("dots-vertical"));
+    item->setToolTip(2, "Edit, rename, duplicate, layer, metal, delete…");
     item->setData(0, Qt::UserRole, qs(it->id));
     item->setFlags(item->flags() | Qt::ItemIsEditable);
     QFont f = item->font(0);
@@ -2608,4 +2666,13 @@ RenderWindow* MainWindow::openRender() {
   renderWin_->raise();
   renderWin_->activateWindow();
   return renderWin_;
+}
+
+void MainWindow::noteRecent(const QString& id) {
+  QStringList r = QSettings().value("recentCommands").toStringList();
+  r.removeAll(id);
+  r.prepend(id);
+  while (r.size() > 6) r.removeLast();
+  QSettings().setValue("recentCommands", r);
+  for (auto& w : windows()) if (w && w->quickPanel_) w->quickPanel_->setRecent(w->cmds_, r);
 }

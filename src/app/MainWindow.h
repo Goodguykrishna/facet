@@ -149,6 +149,17 @@ class MainWindow : public QMainWindow {
   Document* doc_;
   Viewport* view_ = nullptr;
   QPointer<RenderWindow> renderWin_;
+  QString lastEditing_;
+  std::map<std::string, std::map<std::string, facet::Value>> lastParams_;  // Shift + command: last accepted values
+  void noteRecent(const QString& id);
+  std::vector<Command> quickExtra_;
+ public:
+  QStringList quickIds() const;
+  QTreeWidget* historyTree() const { return history_; }
+  const std::map<std::string, std::map<std::string, facet::Value>>& lastParams() const { return lastParams_; }
+  void setQuickIds(const QStringList& ids);
+  void rebuildQuick();
+ private:
  public:
   RenderWindow* openRender();
  private:

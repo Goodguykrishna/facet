@@ -768,6 +768,36 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       std::printf("    icons drawn as letters: %s\n", miss.isEmpty() ? "none" : qPrintable(miss.join(", ")));
       check(miss.isEmpty(), "every command and step has a real icon");
     }
+    // MatrixGold panels: ⋮ on each Dynamic Commands row, Recent Commands, your own Quick Commands, Shift + command = last values
+    {
+      auto* hist = w.historyTree();
+      check(hist && hist->columnCount() == 3 && hist->topLevelItemCount() > 0 && !hist->topLevelItem(0)->icon(2).isNull(), "Dynamic Commands: every row has its ⋮ menu");
+      auto quickTexts = [&] { QStringList t; for (auto* b : w.findChild<QuickCommandsPanel*>()->findChildren<QToolButton*>("quickCmd")) if (!b->property("deleting").toBool()) t << b->text(); return t; };
+      QSettings st;
+      const QVariant savedQuick = st.value("quickCommands"), savedRecent = st.value("recentCommands");
+      w.setQuickIds(w.quickIds() << "torus");
+      QApplication::processEvents();
+      QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      check(quickTexts().contains("Torus"), "a command added to Quick Commands appears there");
+      { auto l = w.quickIds(); l.removeAll("torus"); w.setQuickIds(l); }
+      QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      check(!quickTexts().contains("Torus"), "…and goes again when removed");
+      w.runCommand("sphere");
+      waitIdle(w);
+      w.escape();
+      waitIdle(w);
+      QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      check(st.value("recentCommands").toStringList().value(0) == "sphere" && quickTexts().count("Sphere") >= 1, "Recent Commands shows the last command run");
+      const QString bx = w.document()->addNodeWith("box", {{"sx", 7.25}}, false);
+      w.document()->acceptEdit();
+      waitIdle(w);
+      check(w.lastParams().count("box") && std::get<double>(w.lastParams().at("box").at("sx")) == 7.25, "an accepted command's values are kept for Shift + the command");
+      w.document()->removeNode(bx);
+      if (savedQuick.isValid()) st.setValue("quickCommands", savedQuick); else st.remove("quickCommands");
+      if (savedRecent.isValid()) st.setValue("recentCommands", savedRecent); else st.remove("recentCommands");
+      w.rebuildQuick();
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

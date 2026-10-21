@@ -206,6 +206,7 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
         if (c.tab != t || c.group != groupName) continue;
         auto* b = new QToolButton;
         b->setObjectName("rowCmd");
+        b->setProperty("cmdId", c.id);
         b->setIcon(c.icon);
         b->setIconSize(QSize(24, 24));
         QFont small = b->font();
