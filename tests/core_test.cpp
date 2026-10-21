@@ -13,6 +13,7 @@
 #include <string>
 
 #include "../src/core/analysis.h"
+#include "../src/core/builder_util.h"
 #include "../src/core/data.h"
 #include "../src/core/exchange.h"
 #include "../src/core/graph.h"
@@ -586,6 +587,17 @@ int main(int argc, char** argv) {
       std::printf("  scanned oval 8 × 6 × 3.6: came back %.2f × %.2f × %.2f mm, %.3f ct (real %.3f ct), table axis · true axis %.3f\n", L, W, D, gp ? gp->weight : 0, rt.carat, cz);
       CHECK(gp && std::fabs(L - 8) < 0.15 && std::fabs(W - 6) < 0.15 && std::fabs(D - 3.6) < 0.3, "Scanned Gem: the converted stone has the scan's size and depth");
       CHECK(cz > 0.999, "Scanned Gem: the table faces the way the scan's table did");
+    }
+
+    // Gem Springs: crowded stones on a plane push apart to the spacing, staying on it
+    {
+      std::vector<V3> pts, nrm;
+      for (int i = 0; i < 12; i++) { pts.push_back({std::cos(i * 0.9) * 0.6, std::sin(i * 1.3) * 0.6, 0}); nrm.push_back({0, 0, 1}); }
+      const int left = facet::bu::springApart(pts, nrm, 1.5 + 0.15, 200);
+      double closest = 1e9, maxZ = 0;
+      for (size_t i = 0; i < pts.size(); i++) { maxZ = std::max(maxZ, std::fabs(pts[i].z)); for (size_t j = i + 1; j < pts.size(); j++) closest = std::min(closest, len(pts[i] - pts[j])); }
+      std::printf("  gem springs: 12 stones of 1.5 mm, closest centres %.3f mm, %d pair(s) left, off the surface %.4f mm\n", closest, left, maxZ);
+      CHECK(left == 0 && closest >= 1.65 - 1e-3 && maxZ < 1e-9, "Gem Springs spaces crowded stones to 1.5 + 0.15 mm and keeps them on the surface");
     }
 
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating

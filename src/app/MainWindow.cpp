@@ -981,6 +981,28 @@ void MainWindow::buildCommands() {
     doc_->makeProxies(doc_->selected(), g);
     setPrompt(QString("%1 stone set(s) now follow <b>%2</b>: change it and they change too").arg(g.size() - 1).arg(qs(doc_->node(doc_->selected())->name)));
   });
+  add("gemSprings", "Gem Springs", "gemsOnSurface", "Gems", "Pavé", false, "Stones placed by hand push apart to an even gap (the Production Check's stone spacing)", [this] {
+    cancelCommand();
+    Node* n = doc_->node(doc_->selected());
+    if (!n || n->type != "gemsOnSurface") { setPrompt("Gem Springs: select a Gems on Surface group first"); return; }
+    std::vector<V3> pts, normals;
+    for (const QString& t : qs(n->str("points")).split(';', Qt::SkipEmptyParts)) {
+      const QStringList c = t.simplified().split(' ');
+      if (c.size() < 6) continue;
+      pts.push_back({c[0].toDouble(), c[1].toDouble(), c[2].toDouble()});
+      normals.push_back(norm(V3{c[3].toDouble(), c[4].toDouble(), c[5].toDouble()}));
+    }
+    if (pts.size() < 2) { setPrompt("Gem Springs needs two or more stones"); return; }
+    const double gap = production_ ? production_->rules().minStoneGap : 0.15;
+    const double dia = std::max(n->num("L"), n->num("W"));
+    const int left = facet::bu::springApart(pts, normals, dia + gap, 80);
+    QStringList out;
+    for (size_t i = 0; i < pts.size(); i++)
+      out << QString("%1 %2 %3 %4 %5 %6").arg(pts[i].x, 0, 'g', 9).arg(pts[i].y, 0, 'g', 9).arg(pts[i].z, 0, 'g', 9).arg(normals[i].x, 0, 'g', 9).arg(normals[i].y, 0, 'g', 9).arg(normals[i].z, 0, 'g', 9);
+    doc_->setParam(qs(n->id), "points", out.join("; ").toStdString());
+    setPrompt(left ? QString("Gem Springs: %1 pair(s) still too close: there isn't room for all the stones").arg(left)
+                   : QString("Gem Springs: every stone at least %1 mm from its neighbours").arg(gap, 0, 'f', 2));
+  });
   add("gemOffsetCurve", "Gem Offset Curve", "gemOffsetCurve", "Gems", "Pavé", false, "A curve following a girdle at a distance", b("gemOffsetCurve"));
   // SETTINGS
   add("head", "Head", "head", "Settings", "Heads", true, "Prong head on any stone: prongs, basket, rails", b("head"));

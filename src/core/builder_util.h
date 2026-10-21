@@ -81,6 +81,10 @@ Frame planeFrom(const Node& n);
 Output curveOutput(std::vector<V3> pts, bool closed, V3 normal);
 
 /** Prongs around/between gems (used by Prong Placer and Halo). */
+/** MatrixGold Gem Springs: stones push apart until no two centres are closer than minDist, each sliding in its own
+    tangent plane (normals kept). Returns how many pairs were still too close after the last pass. */
+int springApart(std::vector<V3>& pts, const std::vector<V3>& normals, double minDist, int iterations = 60);
+
 struct ProngSpec {
   std::string layout; double dia, above, below, nudge; bool rails; double railDia;
   /** A stone that sits on a support (ring rail): its prongs carry on down into the shank, converging to baseWidth. */

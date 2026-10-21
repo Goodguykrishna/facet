@@ -1,4 +1,7 @@
 #include "builder_util.h"
+
+#include <map>
+#include <tuple>
 #include "exchange.h"
 
 #include <algorithm>
@@ -307,6 +310,42 @@ Output transformOutput(const Output& in, const Frame& f, double s, bool mirror) 
   return o;
 }
 
+int springApart(std::vector<V3>& pts, const std::vector<V3>& normals, double minDist, int iterations) {
+  const size_t n = pts.size();
+  int tooClose = 0;
+  for (int it = 0; it < iterations; it++) {
+    // neighbours through a grid of minDist cells
+    std::map<std::tuple<long, long, long>, std::vector<size_t>> grid;
+    auto cell = [&](V3 p) { return std::make_tuple(std::lround(std::floor(p.x / minDist)), std::lround(std::floor(p.y / minDist)), std::lround(std::floor(p.z / minDist))); };
+    for (size_t i = 0; i < n; i++) grid[cell(pts[i])].push_back(i);
+    std::vector<V3> push(n, V3{0, 0, 0});
+    tooClose = 0;
+    for (size_t i = 0; i < n; i++) {
+      auto [cx, cy, cz] = cell(pts[i]);
+      for (long dx = -1; dx <= 1; dx++)
+        for (long dy = -1; dy <= 1; dy++)
+          for (long dz = -1; dz <= 1; dz++) {
+            auto g = grid.find({cx + dx, cy + dy, cz + dz});
+            if (g == grid.end()) continue;
+            for (size_t j : g->second) {
+              if (j <= i) continue;
+              V3 d = pts[i] - pts[j];
+              double l = len(d);
+              if (l >= minDist - 1e-6) continue;
+              tooClose++;
+              if (l < 1e-9) { d = cross(normals[i], V3{1, 0, 0}); if (len(d) < 1e-6) d = cross(normals[i], V3{0, 1, 0}); l = 0; }
+              const V3 u = norm(d) * ((minDist - l) * 0.5 * 1.05);
+              push[i] = push[i] + u;
+              push[j] = push[j] - u;
+            }
+          }
+    }
+    if (!tooClose) break;
+    for (size_t i = 0; i < n; i++) pts[i] = pts[i] + push[i] - normals[i] * dot(push[i], normals[i]);  // slide along the surface
+  }
+  return tooClose;
+}
+
 }  // namespace facet::bu
 
 namespace facet {
@@ -338,4 +377,5 @@ std::string xformString(const Frame& f) {
   for (int i = 0; i < 12; i++) s += (i ? " " : "") + numText(v[i], 9);  // '.' in every locale: read back with C++ streams
   return s;
 }
+
 }  // namespace facet
