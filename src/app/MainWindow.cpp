@@ -26,6 +26,7 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QBuffer>
+#include <optional>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QDragEnterEvent>
@@ -936,6 +937,25 @@ void MainWindow::buildCommands() {
   add("gemOnRail", "Gem on Ring Rail", "gemOnRail", "Gems", "Placement", false, "A centre stone above 12 o'clock on a ring rail", b("gemOnRail"));
   add("halo", "Halo", "halo", "Gems", "Pavé", true, "Small stones, metal and prongs around any centre shape", b("halo"));
   add("autoPave", "Auto Pavé", "autoPave", "Gems", "Pavé", false, "Fill a region of any surface with packed stones", withGem("autoPave"));
+  auto gemNodes = [this](const QStringList& from) { QStringList g; for (auto& id : from) if (Node* n = doc_->node(id); n && n->p.count("shape") && n->p.count("L") && n->p.count("cut")) g << id; return g; };
+  add("gemOverride", "Gem Override", "library", "Gems", "Gem", false, "Change size, shape, cut or stone of many stones at once (selects every stone set when fewer than two are selected)", [this, gemNodes] {
+    cancelCommand();
+    if (gemNodes(doc_->selection()).size() < 2) {
+      QStringList all;
+      for (auto& n : doc_->nodes()) all << qs(n.id);
+      doc_->setSelection(gemNodes(all));
+    }
+    if (gemNodes(doc_->selection()).size() < 2) { setPrompt("Gem Override needs two or more stone sets in the design"); return; }
+    showPanel("object");
+    setPrompt("Gem Override: the fields at the top of Properties change every selected stone set");
+  });
+  add("proxyGem", "Proxy Gem", "gem", "Gems", "Gem", false, "Select stone sets, the base one last: the others follow its shape, size and cut", [this, gemNodes] {
+    cancelCommand();
+    const QStringList g = gemNodes(doc_->selection());
+    if (g.size() < 2 || !g.contains(doc_->selected())) { setPrompt("Proxy Gem: Shift-click the stone sets to link, the base one last (it is the one they follow)"); return; }
+    doc_->makeProxies(doc_->selected(), g);
+    setPrompt(QString("%1 stone set(s) now follow <b>%2</b>: change it and they change too").arg(g.size() - 1).arg(qs(doc_->node(doc_->selected())->name)));
+  });
   add("gemOffsetCurve", "Gem Offset Curve", "gemOffsetCurve", "Gems", "Pavé", false, "A curve following a girdle at a distance", b("gemOffsetCurve"));
   // SETTINGS
   add("head", "Head", "head", "Settings", "Heads", true, "Prong head on any stone: prongs, basket, rails", b("head"));
@@ -2144,6 +2164,86 @@ void MainWindow::refreshProperties() {
   pv->addWidget(bar);
   auto later = [this] { QTimer::singleShot(0, this, &MainWindow::refreshProperties); };
 
+  // MatrixGold 4.0 Gem Override: with several stones selected, one set of fields writes to all of them
+  {
+    QStringList gemIds;
+    for (auto& id : doc_->selection()) if (Node* g = doc_->node(id); g && g->p.count("shape") && g->p.count("L") && g->p.count("cut")) gemIds << id;
+    if (gemIds.size() >= 2) {
+      auto* of = new QFormLayout;
+      of->setLabelAlignment(Qt::AlignRight);
+      auto common = [&](const std::string& key) -> std::optional<Value> {  // the shared value, or nothing when they differ
+        std::optional<Value> v;
+        for (auto& id : gemIds) {
+          const Value& x = doc_->node(id)->p.at(key);
+          if (!v) v = x; else if (!(*v == x)) return std::nullopt;
+        }
+        return v;
+      };
+      auto choice = [&](const std::string& key, const QString& label, const std::vector<std::pair<std::string, std::string>>& opts) {
+        auto* c = new QComboBox;
+        c->setObjectName("gemOverride_" + qs(key));
+        const auto cur = common(key);
+        if (!cur) c->addItem("(mixed)", QString());
+        for (auto& [k, l] : opts) c->addItem(qs(l), qs(k));
+        if (cur) c->setCurrentIndex(std::max(0, c->findData(qs(std::get<std::string>(*cur)))));
+        connect(c, &QComboBox::activated, this, [this, c, gemIds, key, later] {
+          if (c->currentData().toString().isEmpty()) return;
+          doc_->setParamOn(gemIds, key, c->currentData().toString().toStdString());
+          later();
+        });
+        of->addRow(label, c);
+      };
+      auto number = [&](const std::string& key, const QString& label, double mn, double mx, double st, const QString& unit) {
+        auto* f = new ScrubField(mn, mx, st, unit);
+        f->setObjectName("gemOverride_" + qs(key));
+        const auto cur = common(key);
+        f->setValue(cur ? std::get<double>(*cur) : doc_->node(gemIds.last())->num(key));
+        if (!cur) f->setToolTip("Mixed: a new value sets all of them");
+        connect(f, &ScrubField::changed, this, [this, gemIds, key, later](double v, bool live) {
+          if (live) return;  // all at once when the drag ends: one undo step
+          doc_->setParamOn(gemIds, key, v);
+          later();
+        });
+        of->addRow(label + (cur ? QString() : QString(" ·mixed")), f);
+      };
+      std::vector<std::pair<std::string, std::string>> shapes, cuts{{"diamond", "Natural (by shape)"}}, stoneOpts;
+      for (auto& [k, g] : gemShapes()) shapes.push_back({k, g.label});
+      for (auto& c : cutStyles()) cuts.push_back({c.key, c.label});
+      for (auto& [k, st] : stones()) stoneOpts.push_back({k, st.label});
+      choice("shape", "Shape", shapes);
+      choice("cut", "Cut", cuts);
+      number("L", "Length", 0.3, 40, 0.01, "mm");
+      number("W", "Width", 0.3, 40, 0.01, "mm");
+      number("depth", "Depth %", 15, 120, 0.5, "%");
+      choice("stone", "Stone", stoneOpts);
+      auto* note = new QLabel(QString("Changes all %1 selected stone sets at once.").arg(gemIds.size()));
+      note->setObjectName("hint");
+      note->setWordWrap(true);
+      of->addRow(note);
+      pv->addWidget(foldSection(QString("Gem Override  (%1)").arg(gemIds.size()), of, true));
+    }
+  }
+
+  if (auto pit = n->p.find("_proxy"); pit != n->p.end()) {  // Proxy Gem: this one follows its base
+    const QString baseId = qs(std::get<std::string>(pit->second));
+    Node* base = doc_->node(baseId);
+    auto* row = new QWidget;
+    auto* rl = new QHBoxLayout(row);
+    rl->setContentsMargins(8, 2, 8, 2);
+    auto* t = new QLabel(base ? QString("Follows <b>%1</b> (Proxy Gem): change the base to change this").arg(qs(base->name).toHtmlEscaped()) : QString("Its Proxy Gem base is gone"));
+    t->setObjectName("hint");
+    t->setWordWrap(true);
+    rl->addWidget(t, 1);
+    auto* un = new QPushButton("Unlink");
+    connect(un, &QPushButton::clicked, this, [this, id = qs(n->id), later] { doc_->unlinkProxy({id}); later(); });
+    rl->addWidget(un);
+    pv->addWidget(row);
+  } else if (const QStringList px = doc_->proxyOf(qs(n->id)); !px.isEmpty()) {
+    auto* t = new QLabel(QString("Proxy Gem base: %1 stone set(s) follow this one").arg(px.size()));
+    t->setObjectName("hint");
+    t->setContentsMargins(8, 2, 8, 2);
+    pv->addWidget(t);
+  }
   const bool hasGem = n->p.count("cut") && n->p.count("shape");
   for (auto& pd : def->params) {
     if (!showIf(*n, pd.showIf)) continue;

@@ -94,6 +94,56 @@ void Document::rebuild() {
   }));
 }
 
+// Proxy Gem: the stone settings a proxy copies from its base
+static const std::set<std::string> kGemKeys{"cut", "shape", "L", "W", "depth", "stone", "detail", "table", "crown", "girdle", "rows", "culet"};
+void Document::followBase(const std::string& baseId) {
+  const Node* base = nullptr;
+  for (auto& n : nodes_) if (n.id == baseId) base = &n;
+  if (!base) return;
+  for (auto& n : nodes_) {
+    auto it = n.p.find("_proxy");
+    auto* b = it == n.p.end() ? nullptr : std::get_if<std::string>(&it->second);
+    if (!b || *b != baseId) continue;
+    for (auto& k : kGemKeys) if (base->p.count(k) && n.p.count(k)) n.p[k] = base->p.at(k);
+  }
+}
+QStringList Document::proxyOf(const QString& baseId) const {
+  QStringList out;
+  for (auto& n : nodes_)
+    if (auto it = n.p.find("_proxy"); it != n.p.end())
+      if (auto* b = std::get_if<std::string>(&it->second); b && QString::fromStdString(*b) == baseId) out << QString::fromStdString(n.id);
+  return out;
+}
+void Document::makeProxies(const QString& baseId, const QStringList& ids) {
+  if (!editing_.isEmpty()) acceptEdit();
+  for (auto& n : nodes_)
+    if (ids.contains(QString::fromStdString(n.id)) && QString::fromStdString(n.id) != baseId && n.p.count("shape")) n.p["_proxy"] = baseId.toStdString();
+  followBase(baseId.toStdString());
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  emit paramsChanged();
+  rebuild();
+}
+void Document::unlinkProxy(const QStringList& ids) {
+  bool any = false;
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id)) && n.p.erase("_proxy")) any = true;
+  if (!any) return;
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+}
+void Document::setParamOn(const QStringList& ids, const std::string& key, const Value& v) {
+  if (!editing_.isEmpty()) acceptEdit();
+  bool any = false;
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id)) && n.p.count(key)) { n.p[key] = v; any = true; }
+  if (!any) return;
+  if (kGemKeys.count(key)) for (auto& id : ids) followBase(id.toStdString());
+  dirty_ = true;
+  emit paramsChanged();
+  rebuild();
+  commit();
+}
 void Document::setParam(const QString& id, const std::string& key, const Value& v, bool live) {
   Node* n = node(id);
   if (!n) return;
@@ -101,6 +151,7 @@ void Document::setParam(const QString& id, const std::string& key, const Value& 
   if (key == "region" && n->p.count("size") && std::holds_alternative<std::string>(v) && n->str("region") != std::get<std::string>(v))
     n->p["size"] = facet::convertSize(n->num("size"), n->str("region"), std::get<std::string>(v));
   n->p[key] = v;
+  if (kGemKeys.count(key)) followBase(n->id);  // its proxies follow
   dirty_ = true;
   emit paramsChanged();
   rebuild();
@@ -187,6 +238,7 @@ void Document::setParams(const QString& id, const std::map<std::string, Value>& 
   Node* n = node(id);
   if (!n) return;
   for (auto& [k, v] : params) n->p[k] = v;
+  followBase(n->id);
   dirty_ = true;
   emit paramsChanged();
   rebuild();
@@ -381,6 +433,8 @@ QStringList Document::pasteNodes(std::vector<Node> src, const std::string& suffi
         *v = parts.join(',').toStdString();
       }
     }
+    if (auto it = n.p.find("_proxy"); it != n.p.end())  // a copied base takes its copied proxies along
+      if (auto* b = std::get_if<std::string>(&it->second); b && remap.count(*b)) *b = remap[*b];
     n.id = remap[n.id];
     n.name += suffix;
     nodes_.push_back(n);

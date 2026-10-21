@@ -956,6 +956,37 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       if (savedFolder.isValid()) st.setValue("prefs/projectsFolder", savedFolder); else st.remove("prefs/projectsFolder");
       w.document()->setThumbnail({});
     }
+    // Gem Override (many stones at once) and Proxy Gem (stones that follow a base)
+    {
+      Document* od = w.document();
+      QStringList gs;
+      for (int i = 0; i < 3; i++) { gs << od->addNodeWith("gem", {{"x", 60.0 + i * 8}, {"L", 3.0 + i}}, false); od->acceptEdit(); }
+      od->setSelection(gs);
+      waitIdle(w);
+      auto* ovL = w.findChild<ScrubField*>("gemOverride_L");
+      auto* ovShape = w.findChild<QComboBox*>("gemOverride_shape");
+      check(ovL && ovShape && ovShape->currentText() != "(mixed)", "Properties shows Gem Override when several stones are selected");
+      od->setParamOn(gs, "L", 4.5);
+      od->setParamOn(gs, "shape", std::string("oval"));
+      bool all = true;
+      for (auto& g : gs) all = all && od->node(g)->num("L") == 4.5 && od->node(g)->str("shape") == "oval";
+      check(all, "Gem Override sets size and shape on every selected stone");
+      od->undo();
+      od->undo();
+      check(od->node(gs[0])->num("L") == 3.0 && od->node(gs[2])->num("L") == 5.0, "…and each change is one undo step");
+      od->makeProxies(gs[0], gs);
+      od->setParam(gs[0], "L", 6.0);
+      od->setParam(gs[0], "shape", std::string("pear"));
+      check(od->node(gs[1])->num("L") == 6.0 && od->node(gs[2])->str("shape") == "pear", "Proxy Gem: changing the base changes the proxies");
+      const QStringList cp = od->duplicateNodes(gs);
+      od->setParam(cp[0], "L", 7.0);
+      check(od->node(cp[1])->num("L") == 7.0 && od->node(gs[1])->num("L") == 6.0, "a duplicated base leads its own duplicated proxies");
+      od->unlinkProxy({gs[1]});
+      od->setParam(gs[0], "L", 6.5);
+      check(od->node(gs[1])->num("L") == 6.0 && od->node(gs[2])->num("L") == 6.5, "Unlink stops a proxy following");
+      od->removeNodes(gs + cp);
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

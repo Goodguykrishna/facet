@@ -51,6 +51,12 @@ class Document : public QObject {
   /** Add with explicit params (drawn curves, picked inputs). Unset refs are auto-wired only when unambiguous. */
   QString addNodeWith(const std::string& type, const std::map<std::string, facet::Value>& params, bool autoWire = true);
   void setParams(const QString& id, const std::map<std::string, facet::Value>& params, bool live = false);
+  /** One value on many objects (Gem Override): those that have the parameter, one undo step. */
+  void setParamOn(const QStringList& ids, const std::string& key, const facet::Value& v);
+  /** MatrixGold Proxy Gem: these stone sets copy the base's shape, size and cut from now on (param "_proxy"). */
+  void makeProxies(const QString& baseId, const QStringList& ids);
+  void unlinkProxy(const QStringList& ids);
+  QStringList proxyOf(const QString& baseId) const;
 
   // layers
   const std::vector<Layer>& layers() const { return layers_; }
@@ -151,6 +157,7 @@ class Document : public QObject {
   void buildNow();  // one build even with Dynamic Power off (exports, reports, render)
  private:
   bool power_ = true, force_ = false;
+  void followBase(const std::string& baseId);
   QByteArray thumb_;
   void reset(std::vector<facet::Node> n, QString path);
   /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
