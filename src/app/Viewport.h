@@ -75,6 +75,8 @@ class Viewport : public QRhiWidget {
   float gizmoLength() const { return dist_ * 0.1f; }
 
  signals:
+  /** A text parameter changed in the view (dragged curve points). */
+  void textParamEdited(const QString& id, const std::string& key, const std::string& text, bool live);
   void picked(const QString& nodeId);                                            // Select / Pick click
   void drawn(Viewport::Tool tool, const std::vector<facet::V3>& pts, const QString& plane);
   void surfacePoint(const facet::V3& p, const facet::V3& n);                     // PlaceGems click on metal
@@ -175,6 +177,15 @@ class Viewport : public QRhiWidget {
   std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
   bool captureXforms();
   bool boxing_ = false;
+  // control points of a drawn curve (Rhino F10 / Matrix edit points): shown whenever one curve is selected
+  int cpHot_ = -1, cpDrag_ = -1;
+  bool editablePoints(QString& id, std::vector<facet::V3>& world, facet::Frame& f, double& scale, bool& closed);
+  std::string pointsText(const std::vector<facet::V3>& world, const facet::Frame& f, double scale) const;
+  void cpMove(QPointF p, bool snapIt, bool live);
+  bool cpInsert(QPointF p);
+ public:
+  int cpAt(QPointF p);  // control point under p (−1: none)
+ private:
   QRubberBand* band_ = nullptr;
   void boxSelect(const QRectF& r, bool crossing, bool add);
   void emitXforms(const facet::Frame& activeNew, double activeScale, bool live);

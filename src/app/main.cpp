@@ -640,6 +640,49 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       md->removeNodes({a, b});
       waitIdle(w);
     }
+    // Control points: drag one to reshape a drawn curve, ⌥-click the curve to add one, Delete removes the one under the mouse
+    {
+      Document* cd = w.document();
+      const QString c = cd->addNodeWith("drawnCurve", {{"points", std::string("0 0 0; 10 0 0; 20 0 0")}, {"style", std::string("poly")}}, false);
+      cd->acceptEdit();
+      cd->select(c);
+      Viewport* cv = w.viewport();
+      cv->frameAll();
+      waitIdle(w);
+      auto ev = [&](QEvent::Type t, QPointF p, Qt::MouseButton b, Qt::MouseButtons bs, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QMouseEvent me(t, p, cv->mapToGlobal(p), b, bs, m);
+        QApplication::sendEvent(cv, &me);
+      };
+      auto npts = [&] { return QString::fromStdString(cd->node(c)->str("points")).split(';', Qt::SkipEmptyParts).size(); };
+      const QPointF mid = cv->screenOf({10, 0, 0});
+      ev(QEvent::MouseMove, mid, Qt::NoButton, Qt::NoButton);
+      check(cv->cpAt(mid) == 1, "the middle control point is under the mouse");
+      ev(QEvent::MouseButtonPress, mid, Qt::LeftButton, Qt::LeftButton);
+      ev(QEvent::MouseMove, mid + QPointF(0, -20), Qt::NoButton, Qt::LeftButton);
+      ev(QEvent::MouseMove, mid + QPointF(0, -60), Qt::NoButton, Qt::LeftButton, Qt::AltModifier);  // ⌥: no snapping
+      ev(QEvent::MouseButtonRelease, mid + QPointF(0, -60), Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
+      waitIdle(w);
+      const QString after = QString::fromStdString(cd->node(c)->str("points"));
+      std::printf("    dragged point: %s\n", qPrintable(after));
+      const QStringList p1 = after.split(';')[1].simplified().split(' ');
+      check(npts() == 3 && std::hypot(p1[0].toDouble() - 10, p1[1].toDouble(), p1[2].toDouble()) > 0.5, "dragging a control point reshapes the curve");
+      cd->undo();
+      waitIdle(w);
+      check(cd->node(c)->str("points") == "0 0 0; 10 0 0; 20 0 0", "one Undo puts the point back");
+      const QPointF span = cv->screenOf({5, 0, 0});
+      ev(QEvent::MouseButtonPress, span, Qt::LeftButton, Qt::LeftButton, Qt::AltModifier);
+      ev(QEvent::MouseButtonRelease, span, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
+      waitIdle(w);
+      check(npts() == 4, "⌥-click on the curve adds a point");
+      const QPointF p20 = cv->screenOf({20, 0, 0});
+      ev(QEvent::MouseMove, p20, Qt::NoButton, Qt::NoButton);
+      QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+      QApplication::sendEvent(cv, &del);
+      waitIdle(w);
+      check(npts() == 3 && cd->node(c), "Delete over a point removes the point, not the curve");
+      cd->removeNode(c);
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

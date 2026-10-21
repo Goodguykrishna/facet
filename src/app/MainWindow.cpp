@@ -182,6 +182,11 @@ void MainWindow::wireViewport(Viewport* v) {
     doc_->setParam(id, key, val, live);
     if (!live) { refreshProperties(); setPrompt({}); }
   });
+  connect(v, &Viewport::textParamEdited, this, [this](const QString& id, const std::string& key, const std::string& text, bool live) {
+    if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();
+    doc_->setParam(id, key, text, live);
+    if (!live) { refreshProperties(); setPrompt("Drag points to reshape  ·  ⌥-click the curve to add a point  ·  Delete removes the point under the mouse"); }
+  });
   connect(v, &Viewport::xformEdited, this, [this](const QString& id, const std::string& xf, double s, bool live) {
     if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // moving something else ends the open command
     doc_->setParams(id, {{"_xf", xf}, {"_s", s}}, live);

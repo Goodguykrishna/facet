@@ -575,6 +575,23 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     loop(hover_ + hoverN_ * 0.02, x, y, placeR_, placeR_, accent, 48);
     seg(hover_, hover_ + hoverN_ * (placeR_ * 1.5), accent);
   }
+  // control points of the selected drawn curve: drag to reshape, ⌥-click the curve to add one, Delete to remove the one under the mouse
+  {
+    QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
+    if (const_cast<Viewport*>(this)->editablePoints(id, pts, f, sc, closed)) {
+      QVector3D e3 = eye();
+      for (size_t i = 0; i + 1 < pts.size() + (closed ? 1 : 0); i++) seg(pts[i], pts[(i + 1) % pts.size()], QVector4D(0.55f, 0.6f, 0.7f, 0.6f));  // control polygon
+      for (int i = 0; i < int(pts.size()); i++) {
+        V3 c = pts[size_t(i)];
+        V3 toEye = norm(V3{e3.x() - c.x, e3.y() - c.y, e3.z() - c.z});
+        V3 a = norm(facet::cross(toEye, std::fabs(toEye.z) < 0.9 ? V3{0, 0, 1} : V3{1, 0, 0})), b = facet::cross(toEye, a);
+        const double r = dist_ * (i == cpHot_ || i == cpDrag_ ? 0.009 : 0.006);
+        const QVector4D col = i == cpHot_ || i == cpDrag_ ? accent : QVector4D(1, 1, 1, 1);
+        seg(c + a * r + b * r, c - a * r + b * r, col); seg(c - a * r + b * r, c - a * r - b * r, col);
+        seg(c - a * r - b * r, c + a * r - b * r, col); seg(c + a * r - b * r, c + a * r + b * r, col);
+      }
+    }
+  }
   // Viewport Control Handles (open Dynamic Command): cyan diamonds with a direction arrow, gold when hot
   if (auto it = doc_->result().handles.find(doc_->editing().toStdString()); tool_ == Tool::Select && !doc_->editing().isEmpty() && it != doc_->result().handles.end()) {
     const double L = dist_ * 0.03;
@@ -887,6 +904,12 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       vpV0_ = n ? n->num(vpGrab_.key) : 0;
       return;
     }
+    if (int ci = cpAt(e->position()); ci >= 0) {
+      if (e->modifiers() & Qt::AltModifier) return;
+      cpDrag_ = ci;
+      return;
+    }
+    if ((e->modifiers() & Qt::AltModifier) && cpInsert(e->position())) { button_ = Qt::NoButton; return; }  // ⌥-click on the curve: new point
     Handle h = handleAt(e->position());
     if (h == Handle::None && (e->modifiers() & Qt::ControlModifier)) { boxing_ = true; return; }  // ⌘-drag: selection box
     if (h != Handle::None) {
@@ -931,6 +954,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     update();
   } else if (button_ == Qt::NoButton) {
     if (int vi = ctrlHandleAt(mouse_); vi != vpHot_) { vpHot_ = vi; setCursor(vi >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor); update(); }
+    if (int ci = cpAt(mouse_); ci != cpHot_) { cpHot_ = ci; setCursor(ci >= 0 ? Qt::CrossCursor : Qt::ArrowCursor); update(); }
     Handle h = handleAt(mouse_);
     if (h != hot_) { hot_ = h; update(); }
     V3 q;
@@ -940,6 +964,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
   if ((e->position() - press_).manhattanLength() > 3) dragged_ = true;
   if (!dragged_) return;
 
+  if (cpDrag_ >= 0) { cpMove(e->position(), !(e->modifiers() & Qt::AltModifier), true); return; }
   if (boxing_) {
     if (!band_) band_ = new QRubberBand(QRubberBand::Rectangle, this);
     band_->setGeometry(QRect(press_.toPoint(), e->position().toPoint()).normalized());
@@ -1008,6 +1033,12 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
   const Qt::MouseButton b = button_;
   button_ = Qt::NoButton;
+  if (cpDrag_ >= 0) {
+    if (dragged_) cpMove(e->position(), !(e->modifiers() & Qt::AltModifier), false);
+    cpDrag_ = -1;
+    update();
+    return;
+  }
   if (boxing_) {
     boxing_ = false;
     if (band_) band_->hide();
@@ -1109,6 +1140,15 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
+  if (!modal_ && cpHot_ >= 0 && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)) {  // remove the point under the mouse
+    QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
+    if (editablePoints(id, pts, f, sc, closed) && cpHot_ < int(pts.size()) && pts.size() > 2) {
+      pts.erase(pts.begin() + cpHot_);
+      cpHot_ = -1;
+      emit textParamEdited(id, "points", pointsText(pts, f, sc), false);
+    }
+    return;
+  }
   if (modal_) {
     const int k = e->key();
     if (k == Qt::Key_Escape) { modalEnd(false); return; }
@@ -1210,4 +1250,89 @@ void Viewport::boxSelect(const QRectF& r, bool crossing, bool add) {
     if (crossing ? r.intersects(b) : r.contains(b)) sel << id;
   }
   doc_->setSelection(sel);
+}
+
+bool Viewport::editablePoints(QString& id, std::vector<V3>& world, Frame& f, double& sc, bool& closed) {
+  if (tool_ != Tool::Select || modal_ || doc_->selection().size() != 1) return false;
+  id = doc_->selected();
+  Node* n = doc_->node(id);
+  if (!n || n->type != "drawnCurve" || !n->visible || doc_->isLocked(id)) return false;
+  bool ident;
+  f = nodeXform(*n, sc, ident);
+  closed = n->flag("closed");
+  world.clear();
+  for (const QString& t : QString::fromStdString(n->str("points")).split(';', Qt::SkipEmptyParts)) {
+    const QStringList c = t.simplified().split(' ');
+    if (c.size() < 3) continue;
+    world.push_back(f.apply(V3{c[0].toDouble(), c[1].toDouble(), c[2].toDouble()} * sc));
+  }
+  return world.size() >= 2;
+}
+
+std::string Viewport::pointsText(const std::vector<V3>& world, const Frame& f, double sc) const {
+  QStringList out;  // back into the curve's own coordinates (before its gumball move)
+  for (auto& w : world) {
+    V3 d = w - f.o;
+    V3 l = V3{dot(d, f.x), dot(d, f.y), dot(d, f.z)} * (1 / sc);
+    out << QString("%1 %2 %3").arg(l.x, 0, 'g', 9).arg(l.y, 0, 'g', 9).arg(l.z, 0, 'g', 9);
+  }
+  return out.join("; ").toStdString();
+}
+
+int Viewport::cpAt(QPointF p) {
+  QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
+  if (!editablePoints(id, pts, f, sc, closed)) return -1;
+  int best = -1;
+  double bd = 9;
+  for (int i = 0; i < int(pts.size()); i++) {
+    QPointF q = project(pts[size_t(i)]);
+    if (double d = std::hypot(p.x() - q.x(), p.y() - q.y()); d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+void Viewport::cpMove(QPointF p, bool snapIt, bool live) {
+  QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
+  if (!editablePoints(id, pts, f, sc, closed) || cpDrag_ >= int(pts.size())) return;
+  const V3 old = pts[size_t(cpDrag_)];
+  V3 q;
+  QString lab;
+  if (!(snapIt && snapPoint(p, q, lab))) {  // object snaps first, else slide in the plane facing the camera through the point
+    V3 o, d;
+    rayAt(p, o, d);
+    // like Rhino: slide in the construction plane at the point's own height; edge-on, face the camera instead
+    V3 nrm = planeFrame(cplane().toStdString(), {0, 0, 0}).z;
+    if (std::fabs(dot(d, nrm)) < 0.15) nrm = norm(d);
+    const double den = dot(d, nrm);
+    if (std::fabs(den) < 1e-9) return;
+    q = o + d * (dot(old - o, nrm) / den);
+    if (snapIt && snap_ > 0) {  // grid: round in the construction plane, keep the depth
+      Frame pf = planeFrame(cplane().toStdString(), {0, 0, 0});
+      const double u = std::round(dot(q, pf.x) / snap_) * snap_, v = std::round(dot(q, pf.y) / snap_) * snap_;
+      q = pf.x * u + pf.y * v + pf.z * dot(q, pf.z);
+    }
+  }
+  pts[size_t(cpDrag_)] = q;
+  emit textParamEdited(id, "points", pointsText(pts, f, sc), live);
+  update();
+}
+
+bool Viewport::cpInsert(QPointF p) {
+  QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
+  if (!editablePoints(id, pts, f, sc, closed)) return false;
+  // nearest span of the control polygon on screen; the new point goes there, at the clicked depth
+  int best = -1;
+  double bd = 14, bt = 0;
+  const size_t spans = pts.size() - 1 + (closed ? 1 : 0);
+  for (size_t i = 0; i < spans; i++) {
+    QPointF a = project(pts[i]), b = project(pts[(i + 1) % pts.size()]), ab = b - a, ap = p - a;
+    double t = std::clamp(QPointF::dotProduct(ap, ab) / std::max(1e-9, QPointF::dotProduct(ab, ab)), 0.0, 1.0);
+    QPointF c = a + ab * t;
+    if (double d = std::hypot(p.x() - c.x(), p.y() - c.y()); d < bd) { bd = d; best = int(i); bt = t; }
+  }
+  if (best < 0) return false;
+  const V3 q = pts[size_t(best)] + (pts[(size_t(best) + 1) % pts.size()] - pts[size_t(best)]) * bt;
+  pts.insert(pts.begin() + best + 1, q);
+  emit textParamEdited(id, "points", pointsText(pts, f, sc), false);
+  return true;
 }
