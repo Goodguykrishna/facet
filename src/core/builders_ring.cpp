@@ -87,6 +87,94 @@ BuilderDef sweep1() {
   return b;
 }
 
+// MatrixGold's shank tools in one builder: Plain, Cathedral (shoulders rise to the head), Split (two arms open at the top),
+// Bypass (the two ends pass each other). Sizes stay when the style changes.
+BuilderDef shank() {
+  BuilderDef b{"shank", "Shank", "Ring", "Pick a ring rail: a whole shank, plain, cathedral, split or bypass"};
+  b.params = {ref("rail", "Ring rail", Kind::Curve),
+              pick("style", "Style", {{"plain", "Plain"}, {"cathedral", "Cathedral"}, {"split", "Split shank"}, {"bypass", "Bypass"}}),
+              pick("profile", "Profile", opts(profiles())),
+              num("topW", "Width at top", 0.8, 20, 0.05, "mm"), num("botW", "Width at bottom", 0.8, 20, 0.05, "mm"),
+              num("topH", "Thickness at top", 0.6, 10, 0.05, "mm"), num("botH", "Thickness at bottom", 0.6, 10, 0.05, "mm"),
+              when(num("rise", "Shoulder rise", 0, 8, 0.05, "mm", "How far the shoulders climb toward the head"), "style=cathedral"),
+              when(num("reach", "Shoulder length", 0.02, 0.25, 0.005, "", "Part of the ring the shoulders cover (from the top)"), "style=cathedral"),
+              when(num("gap", "Split gap", 0.2, 12, 0.05, "mm", "Space between the two arms at the top"), "style=split"),
+              when(num("split", "Split length", 0.03, 0.3, 0.005, "", "Part of the ring that is split (from the top)"), "style=split"),
+              when(num("pass", "Pass distance", 0.5, 12, 0.05, "mm", "How far apart the two ends run side by side"), "style=bypass"),
+              when(num("overlap", "Overlap", 0.02, 0.2, 0.005, "", "How far each end runs past the top"), "style=bypass"),
+              metalParam()};
+  b.defaults = {{"rail", std::string()}, {"style", std::string("plain")}, {"profile", std::string("comfort")}, {"topW", 2.4}, {"botW", 2.0}, {"topH", 2.0},
+                {"botH", 1.6}, {"rise", 2.0}, {"reach", 0.1}, {"gap", 2.5}, {"split", 0.12}, {"pass", 3.0}, {"overlap", 0.06}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto rail = c.input(n.str("rail"), Kind::Curve, err);
+    if (!rail) return fail("pick a ring rail (" + err + ")");
+    const Curve& cv = *rail->curve;
+    if (!cv.closed) return fail("needs a closed rail (a ring rail or circle)");
+    const std::string style = n.str("style");
+    const std::vector<Station> st{{0.0, 1, 1, n.str("profile")}};
+    const Section prof = sectionAt(st, 0, true);
+    auto fromTop = [](double u) { return std::min(u, 1 - u); };                 // 0 at 12 o'clock, 0.5 at 6
+    auto t = [&](double u) { return (1 - std::cos(2 * PI * u)) / 2; };            // 0 top → 1 bottom
+    auto width = [&](double u) { return lerp(n.num("topW"), n.num("botW"), t(u)); };
+    auto height = [&](double u) {
+      double h = lerp(n.num("topH"), n.num("botH"), t(u));
+      if (style == "cathedral") {  // shoulders: a smooth climb near the top
+        const double r = n.num("reach"), d = fromTop(u);
+        if (d < r) h += n.num("rise") * std::pow(std::cos(PI / 2 * d / r), 2);
+      }
+      return h;
+    };
+    const int N = std::clamp(int(cv.length / 0.12), 160, 900);
+    // one arm: lateral offset and width as functions of u, over [u0, u1] (open) or the whole ring
+    auto arm = [&](std::function<double(double)> side, std::function<double(double)> w, double u0, double u1, bool loop,
+                   std::function<double(double)> endScale = nullptr) {  // endScale(raw u): thins the free ends of a bypass
+      std::vector<std::vector<V3>> rings;
+      const int steps = loop ? N : std::max(8, int(N * (u1 - u0)));
+      for (int i = 0; i < (loop ? steps : steps + 1); i++) {
+        double u = u0 + (u1 - u0) * double(i) / steps;
+        double uu = u - std::floor(u);
+        Frame f = cv.frame(uu);
+        std::vector<V3> ring;
+        const double k = endScale ? endScale(u) : 1.0;
+        for (auto& q : prof.pts) ring.push_back(f.apply({0, q.x * w(uu) * k + side(uu), q.y * height(uu) * k}));
+        rings.push_back(std::move(ring));
+      }
+      return toManifold(loft(rings, loop));
+    };
+    Manifold m;
+    if (style == "plain" || style == "cathedral") {
+      m = arm([](double) { return 0.0; }, width, 0, 1, true);
+    } else if (style == "split") {
+      // two full arms that coincide below the split (they fuse into one shank) and part at the top
+      const double sp = n.num("split"), gap = n.num("gap");
+      auto open = [&](double u) { const double d = fromTop(u); return d >= sp ? 0.0 : std::pow(std::cos(PI / 2 * d / sp), 2); };
+      auto armW = [&](double u) { return lerp(width(u), std::max(0.6, width(u) * 0.55), open(u)); };
+      auto off = [&](double u) { return (gap / 2 + armW(u) / 2) * open(u); };
+      m = arm([&](double u) { return off(u); }, armW, 0, 1, true) + arm([&](double u) { return -off(u); }, armW, 0, 1, true);
+    } else if (style == "bypass") {
+      // each half runs from 6 o'clock past the top; near the top the two ends sit side by side
+      const double ov = n.num("overlap"), pass = n.num("pass");
+      auto near = [&](double u) { const double d = fromTop(u); return d >= 0.2 ? 0.0 : std::pow(std::cos(PI / 2 * d / 0.2), 2); };
+      auto armW = [&](double u) { return lerp(width(u), std::max(0.6, width(u) * 0.6), near(u)); };
+      auto off = [&](double u) { return (pass / 2) * near(u); };
+      // the free ends taper (to 30 %) over their last stretch, rounding off like a hand-made bypass
+      auto taperFrom = [&](double end, double dir) {
+        return [=](double u) { const double d = (u - end) * dir; return d >= ov * 1.6 ? 1.0 : 0.3 + 0.7 * std::sin(PI / 2 * std::clamp(d / (ov * 1.6), 0.0, 1.0)); };
+      };
+      m = arm([&](double u) { return off(u); }, armW, -ov, 0.5, false, taperFrom(-ov, 1))     // left half: 6 o'clock → over the top
+          + arm([&](double u) { return -off(u); }, armW, 0.5, 1 + ov, false, taperFrom(1 + ov, -1));  // right half: the other way
+    } else return fail("unknown style");
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(m);
+    return o;
+  };
+  return b;
+}
+
 BuilderDef gemOnRail() {
   BuilderDef b{"gemOnRail", "Gem on Ring Rail", "Ring", "Pick the ring rail; the gem sits above 12 o'clock"};
   b.params = {ref("rail", "Ring rail", Kind::Curve)};

@@ -600,6 +600,27 @@ int main(int argc, char** argv) {
       CHECK(left == 0 && closest >= 1.65 - 1e-3 && maxZ < 1e-9, "Gem Springs spaces crowded stones to 1.5 + 0.15 mm and keeps them on the surface");
     }
 
+    // Shank styles: plain, cathedral, split, bypass: each one solid piece, cathedral heavier than plain
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      std::map<std::string, double> vol;
+      for (std::string style : {"plain", "cathedral", "split", "bypass"}) {
+        std::vector<Node> ns{mkN("r", "ringRail", {}), mkN("s", "shank", {{"rail", std::string("r")}, {"style", style}})};
+        Graph sg;
+        Result sr = sg.evaluate(ns);
+        const ProductionReport pr = productionCheck(sr, ns, rules);
+        const Check* sep = checkNamed(pr, "Separate pieces");
+        vol[style] = sr.stats.metalVolume;
+        std::printf("  shank %-10s %.1f mm³, %s, %s\n", style.c_str(), sr.stats.metalVolume, sr.stats.watertight ? "watertight" : "NOT watertight", sep ? sep->detail.c_str() : "?");
+        CHECK(sr.stats.errors.empty() && sr.stats.watertight && sep && sep->level == Check::Pass, ("shank style " + style + " is one watertight piece").c_str());
+      }
+      CHECK(vol["cathedral"] > vol["plain"] * 1.05, "cathedral shoulders add metal");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

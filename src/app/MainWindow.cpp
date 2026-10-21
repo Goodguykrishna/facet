@@ -1020,6 +1020,7 @@ void MainWindow::buildCommands() {
   // RING
   add("ringRail", "Ring Rail", "ringRail", "Tools", "Ring Rails", true, "Finger size in 12 regional systems", b("ringRail"));
   add("outsideRingRail", "Outside Rail", "outsideRail", "Tools", "Ring Rails", false, "Outer rail with top/side/bottom thickness", b("outsideRingRail"));
+  add("shank", "Shank", "shank", "Tools", "Shank", true, "A whole shank on a ring rail: plain, cathedral, split or bypass, with top and bottom sizes", b("shank"));
   add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Tools", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
   add("profilePlacer", "Profile Placer", "profilePlacer", "Tools", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
   add("sweep1", "Sweep 1", "sweep1", "Surface", "Sweep", false, "Sweep profiles along a curve", b("sweep1"));
