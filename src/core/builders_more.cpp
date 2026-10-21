@@ -109,9 +109,19 @@ BuilderDef gemsBetweenCurves() {
       GemSpec g = base;
       g.L = across;  // local Y spans the gap
       g.W = alongLen;
+      Frame f{cur.mid, cur.along, cur.across, cur.up};
+      if (g.shape == "taperedBaguette") {
+        // Matrix 4.0: each baguette is cut to the gap at its own two sides, so converging curves stay filled edge to edge
+        const double wl = at(std::max(0.0, s - alongLen / 2)).w * fill, wr = at(std::min(total, s + alongLen / 2)).w * fill;
+        g.L = alongLen;                  // its taper runs along the line
+        g.W = std::max(wl, wr);          // across the gap at the wide side
+        g.taper = std::min(wl, wr) / std::max(1e-9, g.W);
+        f = Frame{cur.mid, cur.across, wr >= wl ? cur.along : -cur.along, cur.up};  // local +Y toward the wide side
+      }
       const GemTemplate& t = gemTemplate(g);
-      Frame f{cur.mid + cur.up * (n.num("offset") - 0 * t.crown), cur.along, cur.across, cur.up};
+      f.o = cur.mid + cur.up * n.num("offset");
       if (dot(cross(f.x, f.y), f.z) < 0) f.x = -f.x;
+      (void)t;
       o.gems.push_back({g, f, t.pav});
       S nxt = at(s + alongLen);
       double nextAlong = round ? nxt.w * fill : nxt.w * fill * along;

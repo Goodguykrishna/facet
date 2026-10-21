@@ -21,6 +21,7 @@ struct GemSpec {
   double L = 6.5, W = 6.5, depth = 61.5;  // mm, mm, % of W
   std::string stone = "diamond";
   double table = 0, crown = 0, girdle = 0, rows = 0, culet = 0;  // detailed proportions (0 = style default)
+  double taper = 0.6;  // tapered baguette: narrow end ÷ wide end
   std::shared_ptr<const std::vector<V2>> custom;                  // custom girdle outline (mm), from a curve
   std::string customKey;
   std::string key() const;
@@ -37,7 +38,8 @@ struct GemTemplate {
 
 /** Cached per spec. */
 const GemTemplate& gemTemplate(const GemSpec& s);
-std::vector<V2> gemOutline(const std::string& shape, double L, double W, int n = 96);
+/** taper: tapered baguette, narrow (−Y) end ÷ wide (+Y) end. */
+std::vector<V2> gemOutline(const std::string& shape, double L, double W, int n = 96, double taper = 0.6);
 
 /**
  * Seat cutter in the gem's local frame.

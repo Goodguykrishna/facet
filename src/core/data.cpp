@@ -124,6 +124,7 @@ const std::vector<std::pair<std::string, GemShape>>& gemShapes() {
         {"emerald", {"Emerald", true, 64, 1.4, {{5, 3}, {6, 4}, {7, 5}, {8, 6}, {9, 7}, {10, 8}, {12, 10}}}},
         {"asscher", {"Asscher", true, 66, 1, sq({4, 5, 5.5, 6, 6.5, 7, 8})}},
         {"baguette", {"Baguette", true, 60, 2, {{2, 1}, {3, 1.5}, {4, 2}, {5, 2.5}, {6, 3}}}},
+        {"taperedBaguette", {"Tapered baguette", true, 60, 2, {{3, 1.5}, {4, 2}, {5, 2.5}, {6, 3}, {7, 3.5}}}},
         {"octagon", {"Octagon", true, 64, 1, sq({4, 5, 6, 7, 8, 10})}},
         {"hexagon", {"Hexagon", true, 62, 1.15, {{4.6, 4}, {5.75, 5}, {6.9, 6}, {8, 7}}}},
         {"halfmoon", {"Half moon", true, 55, 0.5, {{3, 6}, {4, 8}, {5, 10}}}},

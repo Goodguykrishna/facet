@@ -67,6 +67,7 @@ std::vector<ParamDef> gemParams() {
   return {pick("cut", "Cut style", cuts),
           pick("shape", "Shape", opts(gemShapes())),
           num("L", "Length (Y)", 0.3, 40, 0.01, "mm"),
+          when(num("taper", "Taper", 0.1, 1, 0.01, "", "Narrow end ÷ wide end"), "shape=taperedBaguette"),
           num("W", "Width (X)", 0.3, 40, 0.01, "mm", "Fancy shapes only (round/square shapes use Length)"),
           when(num("depth", "Depth % (Z)", 15, 120, 0.5, "%", "Total depth as % of width"), "cut!=pearl"),
           when(pick("stone", "Stone", opts(stones())), "cut!=pearl"),
@@ -79,7 +80,7 @@ std::vector<ParamDef> gemParams() {
 }
 std::map<std::string, Value> gemDefaults() {
   return {{"cut", std::string("diamond")}, {"shape", std::string("round")}, {"L", 6.5}, {"W", 6.5}, {"depth", 61.5}, {"stone", std::string("diamond")},
-          {"detail", false}, {"table", 0.0}, {"crown", 0.0}, {"girdle", 0.0}, {"rows", 0.0}, {"culet", 0.0}};
+          {"detail", false}, {"table", 0.0}, {"crown", 0.0}, {"girdle", 0.0}, {"rows", 0.0}, {"culet", 0.0}, {"taper", 0.6}};
 }
 GemSpec specFrom(const Node& n) {
   GemSpec s;
@@ -90,6 +91,7 @@ GemSpec specFrom(const Node& n) {
   s.W = square || s.cut == "pearl" ? s.L : n.num("W");
   s.depth = s.cut == "pearl" ? 100 : n.num("depth");
   s.stone = s.cut == "pearl" ? "pearl" : n.str("stone");
+  if (n.p.count("taper")) s.taper = n.num("taper");
   if (n.flag("detail")) { s.table = n.num("table"); s.crown = n.num("crown"); s.girdle = n.num("girdle"); s.rows = n.num("rows"); s.culet = n.num("culet"); }
   return s;
 }

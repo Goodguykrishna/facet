@@ -12,8 +12,8 @@ using manifold::Manifold;
 
 std::string GemSpec::key() const {
   char b[256];
-  std::snprintf(b, sizeof b, "%s|%s|%.3f|%.3f|%.2f|%s|%.2f|%.2f|%.2f|%.0f|%.2f|%s", cut.c_str(), shape.c_str(), L, W, depth, stone.c_str(), table, crown, girdle, rows,
-                culet, customKey.c_str());
+  std::snprintf(b, sizeof b, "%s|%s|%.3f|%.3f|%.2f|%s|%.2f|%.2f|%.2f|%.0f|%.2f|%s|%.3f", cut.c_str(), shape.c_str(), L, W, depth, stone.c_str(), table, crown, girdle, rows,
+                culet, customKey.c_str(), shape == "taperedBaguette" ? taper : 0.0);
   return b;
 }
 
@@ -59,7 +59,7 @@ static std::vector<V2> fitBox(std::vector<V2> p) {
   return p;
 }
 
-std::vector<V2> gemOutline(const std::string& shape, double L, double Wd, int n) {
+std::vector<V2> gemOutline(const std::string& shape, double L, double Wd, int n, double taper) {
   const double a = Wd / 2, b = L / 2;
   std::vector<V2> p;
   if (shape == "marquise") {  // two circular arcs meeting in points at ±Y
@@ -83,6 +83,7 @@ std::vector<V2> gemOutline(const std::string& shape, double L, double Wd, int n)
   else if (shape == "emerald") p = cutRect(0.36);
   else if (shape == "asscher" || shape == "octagon") p = cutRect(0.586);
   else if (shape == "baguette") p = cutRect(0.0001);
+  else if (shape == "taperedBaguette") { const double r = std::clamp(taper, 0.1, 1.0); p = {{r, -1}, {1, 1}, {-1, 1}, {-r, -1}}; }
   else if (shape == "hexagon") p = {{1, -0.5}, {1, 0.5}, {0, 1}, {-1, 0.5}, {-1, -0.5}, {0, -1}};
   else if (shape == "triangle") p = {{1, -1}, {0, 1}, {-1, -1}};
   else if (shape == "kite") p = {{0, -1}, {1, 0.35}, {0, 1}, {-1, 0.35}};
@@ -212,7 +213,7 @@ const GemTemplate& gemTemplate(const GemSpec& s) {
   const std::string cut = resolveCut(s.cut, s.shape);
   const CutStyle_& cs = cutStyle(cut);
   GemTemplate t;
-  t.outline = s.custom ? *s.custom : gemOutline(s.shape, s.L, s.W);
+  t.outline = s.custom ? *s.custom : gemOutline(s.shape, s.L, s.W, 96, s.taper);
   double Wd = s.W, Ld = s.L;
   if (s.custom) {
     double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;

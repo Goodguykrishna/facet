@@ -95,7 +95,7 @@ void Document::rebuild() {
 }
 
 // Proxy Gem: the stone settings a proxy copies from its base
-static const std::set<std::string> kGemKeys{"cut", "shape", "L", "W", "depth", "stone", "detail", "table", "crown", "girdle", "rows", "culet"};
+static const std::set<std::string> kGemKeys{"cut", "shape", "L", "W", "taper", "depth", "stone", "detail", "table", "crown", "girdle", "rows", "culet"};
 void Document::followBase(const std::string& baseId) {
   const Node* base = nullptr;
   for (auto& n : nodes_) if (n.id == baseId) base = &n;

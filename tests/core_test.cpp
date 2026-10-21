@@ -526,6 +526,31 @@ int main(int argc, char** argv) {
       if (t.key != "necklace") CHECK(checkNamed(pr, "Separate pieces")->level == Check::Pass, ("template " + t.key + " is one piece").c_str());
     }
 
+    // tapered baguettes (MatrixGold 4.0): one stone, and a row between converging curves, each cut to its gap
+    {
+      GemSpec tb;
+      tb.shape = "taperedBaguette"; tb.cut = resolveCut("diamond", tb.shape); tb.L = 5; tb.W = 2.5; tb.taper = 0.6;
+      const GemTemplate& tt = gemTemplate(tb);
+      double xTop = 0, xBot = 0;
+      for (auto& q : tt.outline) { if (q.y > 2.4) xTop = std::max(xTop, std::fabs(q.x)); if (q.y < -2.4) xBot = std::max(xBot, std::fabs(q.x)); }
+      std::printf("  tapered baguette 5 × 2.5 (0.6): %.3f ct, ends %.2f / %.2f mm\n", tt.carat, 2 * xTop, 2 * xBot);
+      CHECK(tt.carat > 0.05 && std::fabs(2 * xTop - 2.5) < 0.05 && std::fabs(2 * xBot - 1.5) < 0.05, "a tapered baguette is a step-cut trapezoid with the asked ends");
+      auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node n{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) n.p[k] = v;
+        return n;
+      };
+      std::vector<Node> row{mk("a", "drawnCurve", {{"points", std::string("0 0 0; 20 0 0")}, {"style", std::string("poly")}}),
+                            mk("b", "drawnCurve", {{"points", std::string("0 6 0; 20 3 0")}, {"style", std::string("poly")}}),
+                            mk("g", "gemsBetweenCurves", {{"railA", std::string("a")}, {"railB", std::string("b")}, {"shape", std::string("taperedBaguette")}, {"along", 0.5}})};
+      Graph rg;
+      Result rr = rg.evaluate(row);
+      int count = 0;
+      for (auto& p : rr.parts) if (p.role == Part::Gem) count += int(p.frames.size());
+      std::printf("  tapered baguettes between converging lines: %d stones\n", count);
+      CHECK(count >= 4 && rr.stats.errors.empty(), "tapered baguettes fill the gap between two converging curves");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
