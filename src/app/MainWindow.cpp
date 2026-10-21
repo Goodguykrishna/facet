@@ -442,8 +442,16 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
     if (refreshingHistory_) return;
     auto items = history_->selectedItems();
-    if (!items.isEmpty()) doc_->select(items[0]->data(0, Qt::UserRole).toString());
+    if (items.size() == 1) { doc_->select(items[0]->data(0, Qt::UserRole).toString()); return; }
+    QStringList ids;  // ⌘ / Shift click in the list: several
+    for (auto* it : items) ids << it->data(0, Qt::UserRole).toString();
+    if (!ids.isEmpty()) {
+      const QString cur = history_->currentItem() ? history_->currentItem()->data(0, Qt::UserRole).toString() : QString();
+      if (ids.contains(cur)) { ids.removeAll(cur); ids << cur; }  // the clicked row is the active one
+      doc_->setSelection(ids);
+    }
   });
+  history_->setSelectionMode(QAbstractItemView::ExtendedSelection);
   connect(history_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int col) {
     if (refreshingHistory_) return;
     QString id = it->data(0, Qt::UserRole).toString();
@@ -839,7 +847,7 @@ void MainWindow::buildCommands() {
   add("gemcsv", "Gem Report (CSV)", "gemReport", "File", "Report", false, "Stone list for ordering and setting", [this] { exportGemCsv(); }, true);
   add("undo", "Undo", "undo", "File", "Edit", false, "Undo (⌘Z)", [this] { doc_->undo(); });
   add("redo", "Redo", "redo", "File", "Edit", false, "Redo (⇧⌘Z)", [this] { doc_->redo(); });
-  add("duplicate", "Duplicate", "duplicate", "File", "Edit", false, "Copy the selected object with all its settings (⌘D)", [this] { if (!doc_->selected().isEmpty()) doc_->duplicateNode(doc_->selected()); else setPrompt("Select an object to duplicate"); });
+  add("duplicate", "Duplicate", "duplicate", "File", "Edit", false, "Copy the selected object with all its settings (⌘D)", [this] { if (!doc_->selection().isEmpty()) doc_->duplicateNodes(doc_->selection()); else setPrompt("Select an object to duplicate"); });
   // GEMS
   add("library", "Gem Library", "library", "Gems", "Gem", true, "Choose cut style and shape visually, set sizes and proportions", [this] { showPanel("library"); });
   add("gem", "Gem", "gem", "Gems", "Gem", true, "A stone at the origin using the Gem Library settings: move it with the gumball", [this] { doc_->addNodeWith("gem", library_->params(), false); });
@@ -1337,7 +1345,13 @@ void MainWindow::buildTopMenus() {
   edit->addSeparator();
   cmd(edit, "duplicate", QKeySequence("Ctrl+D"));
   edit->addAction(svgIcon("adjustments"), "Edit Selected   F5", this, [this] { editSelected(); });
-  addAction(edit->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { if (!doc_->selected().isEmpty()) doc_->removeNode(doc_->selected()); }));
+  addAction(edit->addAction(svgIcon("trash"), "Delete", QKeySequence(Qt::Key_X), this, [this] { doc_->removeNodes(doc_->selection()); }));
+  addAction(edit->addAction(svgIcon("pointer"), "Select All", QKeySequence::SelectAll, this, [this] {
+    QStringList all;
+    for (auto& n : doc_->nodes()) if (n.visible && !doc_->isLocked(qs(n.id))) all << qs(n.id);
+    doc_->setSelection(all);
+  }));
+  addAction(edit->addAction(svgIcon("pointer"), "Select None", QKeySequence("Ctrl+Shift+A"), this, [this] { doc_->setSelection({}); }));
   edit->addSeparator();
   addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
   QMenu* view = menuButton("View");
@@ -1444,11 +1458,15 @@ void MainWindow::buildKeymap() {
   for (char k : {'G', 'R', 'S'}) key(QKeySequence(Qt::Key(k)), [this, k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first (click it), then G / R / S"); });
   key(QKeySequence(Qt::Key_Tab), [this] { if (doc_->editing().isEmpty()) editSelected(); else doc_->acceptEdit(); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_A), [this] { addMenuAtCursor(); });
-  key(QKeySequence(Qt::SHIFT | Qt::Key_D), [this] { if (doc_->selected().isEmpty()) return; doc_->duplicateNode(doc_->selected()); QTimer::singleShot(0, this, [this] { if (view_) view_->startModal('G'); }); });
+  key(QKeySequence(Qt::SHIFT | Qt::Key_D), [this] { if (doc_->selection().isEmpty()) return; doc_->duplicateNodes(doc_->selection()); QTimer::singleShot(0, this, [this] { if (view_) view_->startModal('G'); }); });
   key(QKeySequence(Qt::Key_F3), [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
-  key(QKeySequence(Qt::Key_H), [this] { if (!doc_->selected().isEmpty()) doc_->setVisible(doc_->selected(), false); });
+  key(QKeySequence(Qt::Key_H), [this] { doc_->setVisible(doc_->selection(), false); });
   key(QKeySequence(Qt::ALT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
-  key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (qs(n.id) != doc_->selected() && n.visible) doc_->setVisible(qs(n.id), false); });
+  key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] {
+    QStringList others;
+    for (auto& n : doc_->nodes()) if (!doc_->selection().contains(qs(n.id)) && n.visible) others << qs(n.id);
+    doc_->setVisible(others, false);
+  });
   key(QKeySequence(Qt::Key_Home), [this] { for (auto* v : views_) v->frameAll(); });
   key(QKeySequence(Qt::CTRL | Qt::Key_Space), [this] { toggleMaximize(); });
   key(QKeySequence(Qt::CTRL | Qt::Key_F1), [this] { ribbon_->setFolded(!ribbon_->folded()); });
@@ -1776,7 +1794,7 @@ void MainWindow::refreshHistory() {
     int r = 0;
     for (auto it = nodes.rbegin(); it != nodes.rend(); ++it, ++r) {
       bool show = f.isEmpty() || qs(it->name).contains(f, Qt::CaseInsensitive);
-      if (mode == 1) show = show && qs(it->id) == doc_->selected();
+      if (mode == 1) show = show && doc_->selection().contains(qs(it->id));
       if (mode == 2) show = show && it->visible;
       history_->topLevelItem(r)->setHidden(!show);
     }
@@ -1786,7 +1804,7 @@ void MainWindow::refreshHistory() {
     refreshingHistory_ = true;
     for (int r = 0; r < history_->topLevelItemCount(); r++) {
       auto* item = history_->topLevelItem(r);
-      item->setSelected(item->data(0, Qt::UserRole).toString() == doc_->selected());
+      item->setSelected(doc_->selection().contains(item->data(0, Qt::UserRole).toString()));
     }
     refreshingHistory_ = false;
   });
@@ -1852,7 +1870,8 @@ void MainWindow::refreshProperties() {
   auto* bl = new QHBoxLayout(bar);
   bl->setContentsMargins(8, 6, 6, 6);
   bl->setSpacing(6);
-  auto* title = new QLabel(qs(n->name));
+  const int nSel = int(doc_->selection().size());
+  auto* title = new QLabel(nSel > 1 ? QString("%1  <span style='color:#ffc840'>+%2 selected</span>").arg(qs(n->name).toHtmlEscaped()).arg(nSel - 1) : qs(n->name));
   title->setObjectName("propTitle");
   title->setToolTip(qs(def->label));
   title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -2399,7 +2418,7 @@ void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape) { escape(); return; }
   if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { finishCommand(); return; }
   if (e->key() == Qt::Key_F5) { editSelected(); return; }
-  if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selected().isEmpty()) { doc_->removeNode(doc_->selected()); return; }
+  if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selection().isEmpty()) { doc_->removeNodes(doc_->selection()); return; }
   QMainWindow::keyPressEvent(e);
 }
 

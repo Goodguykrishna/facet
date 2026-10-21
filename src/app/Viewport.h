@@ -6,9 +6,12 @@
 #include <QVector3D>
 #include <memory>
 #include <rhi/qrhi.h>
+#include <tuple>
 #include <vector>
 
 #include "Document.h"
+
+class QRubberBand;
 
 namespace facet { class Bvh; }
 
@@ -169,6 +172,12 @@ class Viewport : public QRhiWidget {
   bool gumball_ = true;
   Handle drag_ = Handle::None, hot_ = Handle::None;
   facet::Frame xf0_;
+  std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
+  bool captureXforms();
+  bool boxing_ = false;
+  QRubberBand* band_ = nullptr;
+  void boxSelect(const QRectF& r, bool crossing, bool add);
+  void emitXforms(const facet::Frame& activeNew, double activeScale, bool live);
   double s0_ = 1;
   facet::V3 pivot_{};
   float gizmoLen_ = 5;

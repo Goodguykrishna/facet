@@ -1,5 +1,7 @@
 #include "Viewport.h"
 
+#include <QRubberBand>
+
 #include <QFile>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -321,18 +323,19 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   const QMatrix4x4 vp = viewProj();
   const QVector3D e = eye();
   const bool studio = shading_ == Shading::Studio;
-  const QString sel = doc_->selected();
+  const QStringList selAll = doc_->selection();
   for (auto& d : draws_) {
+    const bool isSel = selAll.contains(d.nodeId);
     if (d.kind == 2 || d.kind == 4) {
-      QVector4D c = d.nodeId == sel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
-      if (d.kind == 4 && d.nodeId != sel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
+      QVector4D c = isSel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
+      if (d.kind == 4 && !isSel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
       u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
       u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &c);
       continue;
     }
     float kind = d.kind == 3 ? 3.f : shading_ == Shading::Clay ? 2.f : float(d.kind);
     QVector4D cam(e, 1), col = d.color, params(kind, d.ior, d.disp, studio ? 1.f : 0.f);
-    col.setW(d.nodeId == sel ? 1.f : 0.f);
+    col.setW(isSel ? 1.f : 0.f);
     u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
     u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &cam);
     u->updateDynamicBuffer(d.ubuf.get(), 80, 16, &col);
@@ -484,14 +487,14 @@ bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
 }
 
 bool Viewport::selectionBounds(V3& lo, V3& hi) const {
-  const QString sel = doc_->selected();
+  const QStringList sel = doc_->selection();
   if (sel.isEmpty()) return false;
   lo = {1e18, 1e18, 1e18};
   hi = {-1e18, -1e18, -1e18};
   bool any = false;
   auto grow = [&](V3 p) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; any = true; };
   for (auto& p : doc_->result().parts) {
-    if (QString::fromStdString(p.nodeId) != sel) continue;
+    if (!sel.contains(QString::fromStdString(p.nodeId))) continue;
     if (p.role == Part::Line) for (size_t i = 0; i < p.lines.size(); i += 3) grow({p.lines[i], p.lines[i + 1], p.lines[i + 2]});
     else for (auto& f : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}}) for (size_t i = 0; i < p.mesh.pos.size(); i += 9) grow(f.apply({p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]}));
   }
@@ -638,10 +641,7 @@ bool Viewport::startModal(char kind) {
   if (modal_ || tool_ != Tool::Select || doc_->selected().isEmpty()) return false;
   V3 lo, hi;
   if (!selectionBounds(lo, hi)) return false;
-  Node* n = doc_->node(doc_->selected());
-  if (!n) return false;
-  bool ident;
-  xf0_ = nodeXform(*n, s0_, ident);
+  if (!captureXforms()) return false;
   pivot_ = (lo + hi) * 0.5;
   modal_ = kind;
   modalAxis_ = -1;
@@ -707,13 +707,13 @@ void Viewport::modalUpdate(bool live) {
   }
   if (!typed_.isEmpty()) info += "   [" + typed_ + "]";
   emit modalInfo(info + "   ·   X/Y/Z axis · type a value · Enter/click OK · Esc cancel");
-  emit xformEdited(doc_->selected(), xformString(f), s, live);
+  emitXforms(f, s, live);
   update();
 }
 void Viewport::modalEnd(bool apply) {
   if (!modal_) return;
   if (apply) modalUpdate(false);
-  else emit xformEdited(doc_->selected(), xformString(xf0_), s0_, false);
+  else for (auto& [id, f0, s0] : xf0s_) emit xformEdited(id, xformString(f0), s0, false);
   modal_ = 0;
   emit modalInfo({});
   update();
@@ -888,13 +888,13 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
       return;
     }
     Handle h = handleAt(e->position());
+    if (h == Handle::None && (e->modifiers() & Qt::ControlModifier)) { boxing_ = true; return; }  // ⌘-drag: selection box
     if (h != Handle::None) {
       drag_ = h;
       V3 lo, hi;
       selectionBounds(lo, hi);
       pivot_ = (lo + hi) * 0.5;
-      bool ident;
-      if (Node* n = doc_->node(doc_->selected())) xf0_ = nodeXform(*n, s0_, ident);
+      captureXforms();
     }
   }
   if (e->button() == Qt::RightButton && (tool_ == Tool::Curve || tool_ == Tool::Polyline)) { /* finish on release if no drag */ }
@@ -940,6 +940,12 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
   if ((e->position() - press_).manhattanLength() > 3) dragged_ = true;
   if (!dragged_) return;
 
+  if (boxing_) {
+    if (!band_) band_ = new QRubberBand(QRubberBand::Rectangle, this);
+    band_->setGeometry(QRect(press_.toPoint(), e->position().toPoint()).normalized());
+    band_->show();
+    return;
+  }
   if (vpDrag_ >= 0) {  // Viewport Control Handle: distance along its arrow → parameter
     QPointF s0p = project(vpGrab_.at), s1p = project(vpGrab_.at + vpGrab_.dir * 10.0);
     QPointF dir = s1p - s0p;
@@ -953,7 +959,6 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     return;
   }
   if (drag_ != Handle::None) {  // gumball drag
-    const QString id = doc_->selected();
     Frame f = xf0_;
     double s = s0_;
     QPointF total = e->position() - press_;
@@ -982,7 +987,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       f.x = rotateAbout(xf0_.x, a, ang); f.y = rotateAbout(xf0_.y, a, ang); f.z = rotateAbout(xf0_.z, a, ang);
       f.o = rotateAbout(xf0_.o - pivot_, a, ang) + pivot_;
     }
-    emit xformEdited(id, xformString(f), s, true);
+    emitXforms(f, s, true);
     update();
     return;
   }
@@ -1003,6 +1008,14 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
   const Qt::MouseButton b = button_;
   button_ = Qt::NoButton;
+  if (boxing_) {
+    boxing_ = false;
+    if (band_) band_->hide();
+    if (dragged_) boxSelect(QRectF(press_, e->position()).normalized(), e->position().x() < press_.x(), e->modifiers() & Qt::ShiftModifier);
+    else { QString id; pickHit(e->position(), false, &id, nullptr, nullptr); if (!id.isEmpty()) doc_->toggleSelect(id); }  // ⌘-click toggles too
+    update();
+    return;
+  }
   if (vpDrag_ >= 0) {
     if (dragged_) if (Node* n = doc_->node(doc_->editing())) emit handleEdited(doc_->editing(), vpGrab_.key, n->num(vpGrab_.key), false);
     vpDrag_ = -1;
@@ -1013,7 +1026,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     if (dragged_) {
       bool ident;
       double s;
-      if (Node* n = doc_->node(doc_->selected())) { Frame f = nodeXform(*n, s, ident); emit xformEdited(doc_->selected(), xformString(f), s, false); }
+      for (auto& [id, f0, s0] : xf0s_) if (Node* n = doc_->node(id)) { Frame f = nodeXform(*n, s, ident); emit xformEdited(id, xformString(f), s, false); }
     }
     drag_ = Handle::None;
     update();
@@ -1027,7 +1040,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     case Tool::Pick: {
       QString id;
       pickHit(e->position(), false, &id, nullptr, nullptr);
-      emit picked(id);
+      if (tool_ == Tool::Select && (e->modifiers() & Qt::ShiftModifier)) { if (!id.isEmpty()) doc_->toggleSelect(id); }  // Shift-click adds / removes
+      else emit picked(id);
       break;
     }
     case Tool::PlaceGems: {
@@ -1143,4 +1157,57 @@ bool Viewport::event(QEvent* e) {
     if (g->gestureType() == Qt::ZoomNativeGesture) { dist_ = std::clamp(dist_ / (1.f + float(g->value())), 1.f, 3000.f); update(); return true; }
   }
   return QRhiWidget::event(e);
+}
+
+bool Viewport::captureXforms() {
+  xf0s_.clear();
+  bool ident;
+  for (auto& id : doc_->selection()) {
+    Node* n = doc_->node(id);
+    if (!n || doc_->isLocked(id)) continue;
+    double s0;
+    Frame f0 = nodeXform(*n, s0, ident);
+    xf0s_.push_back({id, f0, s0});
+  }
+  if (xf0s_.empty()) return false;
+  xf0_ = std::get<1>(xf0s_.back());  // the active object (last) drives the maths; the others follow the same motion
+  s0_ = std::get<2>(xf0s_.back());
+  return true;
+}
+
+void Viewport::emitXforms(const Frame& f, double s, bool live) {
+  // f / s is the active object's new frame. The motion that took xf0_ to f (about pivot_) is applied to each selected object.
+  const double k = s0_ > 1e-12 ? s / s0_ : 1;
+  auto toLocal = [&](V3 v) { return V3{dot(v, xf0_.x), dot(v, xf0_.y), dot(v, xf0_.z)}; };
+  auto fromNew = [&](V3 l) { return f.x * l.x + f.y * l.y + f.z * l.z; };
+  auto rot = [&](V3 v) { return fromNew(toLocal(v)); };  // the rotation part of the motion (frames are orthonormal)
+  const V3 newPivot = f.o + rot(pivot_ - xf0_.o) * k;    // where the pivot went
+  const V3 mv = newPivot - pivot_;
+  for (auto& [id, f0, s0] : xf0s_) {
+    Frame g;
+    g.x = rot(f0.x); g.y = rot(f0.y); g.z = rot(f0.z);
+    g.o = pivot_ + mv + rot(f0.o - pivot_) * k;
+    emit xformEdited(id, xformString(g), s0 * k, live);
+  }
+}
+
+void Viewport::boxSelect(const QRectF& r, bool crossing, bool add) {
+  // Rhino / Matrix: dragged to the right selects what is wholly inside; to the left, anything the box touches
+  std::map<QString, QRectF> boxes;
+  for (auto& p : doc_->result().parts) {
+    const QString id = QString::fromStdString(p.nodeId);
+    if (doc_->isLocked(id)) continue;
+    QRectF& b = boxes[id];
+    auto grow = [&](V3 q) { QPointF s = project(q); b = b.isNull() ? QRectF(s, QSizeF(0.01, 0.01)) : b.united(QRectF(s, QSizeF(0.01, 0.01))); };
+    if (p.role == Part::Line) { for (size_t i = 0; i < p.lines.size(); i += 3) grow({p.lines[i], p.lines[i + 1], p.lines[i + 2]}); continue; }
+    const size_t stride = std::max<size_t>(3, p.mesh.pos.size() / 3 / 400 * 3);  // ~400 points is plenty for a box
+    for (auto& f : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}})
+      for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += stride) grow(f.apply({p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]}));
+  }
+  QStringList sel = add ? doc_->selection() : QStringList();
+  for (auto& [id, b] : boxes) {
+    if (b.isNull() || sel.contains(id)) continue;
+    if (crossing ? r.intersects(b) : r.contains(b)) sel << id;
+  }
+  doc_->setSelection(sel);
 }

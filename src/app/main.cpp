@@ -579,6 +579,67 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.applySettings();
       waitIdle(w);
     }
+    // Multi-select (Shift-click / ⌘-drag box / ⌘A): Delete, Duplicate, Hide and Move act on everything selected
+    {
+      Document* md = w.document();
+      const QString a = md->addNodeWith("box", {{"x", -10.0}}, false);
+      md->acceptEdit();
+      const QString b = md->addNodeWith("box", {{"x", 10.0}}, false);
+      md->acceptEdit();
+      waitIdle(w);
+      md->select(a);
+      md->toggleSelect(b);
+      check(md->selection().size() == 2 && md->selected() == b, "Shift-click adds a second object (the last one is active)");
+      md->toggleSelect(b);
+      check(md->selection() == QStringList{a}, "Shift-click again removes it");
+      Viewport* mv = w.viewport();
+      mv->frameAll();
+      waitIdle(w);
+      md->select({});
+      const QPointF pa = mv->screenOf({-10, 0, 0}), pb = mv->screenOf({10, 0, 0});
+      auto mouse = [&](QEvent::Type t, QPointF p, Qt::MouseButton btn, Qt::MouseButtons btns) {
+        QMouseEvent ev(t, p, mv->mapToGlobal(p), btn, btns, Qt::ControlModifier);
+        QApplication::sendEvent(mv, &ev);
+      };
+      const QPointF from(4, 4), to(mv->width() - 4, mv->height() - 4);  // the whole view, dragged to the right: wholly-inside objects
+      std::printf("    boxes on screen at %.0f,%.0f and %.0f,%.0f in a %dx%d view\n", pa.x(), pa.y(), pb.x(), pb.y(), mv->width(), mv->height());
+      mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+      mouse(QEvent::MouseMove, (from + to) / 2, Qt::NoButton, Qt::LeftButton);
+      mouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+      mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+      waitIdle(w);
+      std::printf("    ⌘-drag box selected %lld object(s)\n", (long long)md->selection().size());
+      check(md->selection().contains(a) && md->selection().contains(b), "⌘-drag box selects both boxes");
+      md->setSelection({a, b});
+      double sc; bool idn;
+      auto ox = [&](const QString& id) { return nodeXform(*md->node(id), sc, idn).o; };
+      const V3 a0 = ox(a), b0 = ox(b);
+      mv->setFocus();
+      check(mv->startModal('G'), "G starts a move with two objects selected");
+      for (auto [k, t] : std::vector<std::pair<int, QString>>{{Qt::Key_Y, "y"}, {Qt::Key_3, "3"}, {Qt::Key_Return, ""}}) {
+        QKeyEvent kp(QEvent::KeyPress, k, Qt::NoModifier, t);
+        QApplication::sendEvent(mv, &kp);
+      }
+      waitIdle(w);
+      std::printf("    G Y 3 on two: a moved %.3f, b moved %.3f\n", ox(a).y - a0.y, ox(b).y - b0.y);
+      check(std::fabs(ox(a).y - a0.y - 3) < 1e-6 && std::fabs(ox(b).y - b0.y - 3) < 1e-6 && std::fabs(ox(a).x - a0.x) < 1e-6, "G Y 3 moves both by exactly 3 mm");
+      const size_t n0 = md->nodes().size();
+      md->duplicateNodes(md->selection());
+      waitIdle(w);
+      check(md->nodes().size() == n0 + 2 && md->selection().size() == 2 && !md->selection().contains(a), "Duplicate copies both; the copies are selected");
+      md->undo();
+      waitIdle(w);
+      check(md->nodes().size() == n0, "one Undo removes both copies");
+      md->setSelection({a, b});
+      md->removeNodes(md->selection());
+      waitIdle(w);
+      check(!md->node(a) && !md->node(b), "Delete removes both");
+      md->undo();
+      waitIdle(w);
+      check(md->node(a) && md->node(b), "one Undo brings both back");
+      md->removeNodes({a, b});
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

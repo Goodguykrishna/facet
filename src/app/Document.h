@@ -29,7 +29,12 @@ class Document : public QObject {
 
   const std::vector<facet::Node>& nodes() const { return nodes_; }
   facet::Node* node(const QString& id);
+  /** The active object (last picked): Properties, F5 and the gumball's frame follow it. */
   QString selected() const { return selected_; }
+  /** Everything selected (Shift-click, ⌘-drag box, ⌘A), the active object last. */
+  QStringList selection() const;
+  void toggleSelect(const QString& id);
+  void setSelection(const QStringList& ids);
   const facet::Result& result() const { return *result_; }
   std::shared_ptr<const facet::Result> resultPtr() const { return result_; }
   QString path() const { return path_; }
@@ -53,9 +58,12 @@ class Document : public QObject {
   QString layerOf(const facet::Node& n) const;
   bool isLocked(const QString& nodeId) const;
   void removeNode(const QString& id);
+  void removeNodes(const QStringList& ids);  // one undo step
   QString duplicateNode(const QString& id);
+  QStringList duplicateNodes(const QStringList& ids);  // one undo step; the copies become the selection
   void renameNode(const QString& id, const QString& name);
   void setVisible(const QString& id, bool v);
+  void setVisible(const QStringList& ids, bool v);  // one undo step
   void select(const QString& id);
   void commit();
   /** Matrix Dynamic Command session: changes preview live, acceptEdit() makes them one undo step,
@@ -143,6 +151,7 @@ class Document : public QObject {
   QString currentLayer_;
   void defaultLayers();
   QString selected_, path_;
+  QStringList selection_;  // valid only while it holds selected_: any other change of selected_ means one object again
   bool dirty_ = false;
   std::vector<Snapshot> history_;
   int pos_ = -1;

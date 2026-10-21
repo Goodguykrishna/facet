@@ -60,7 +60,7 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
     if (ok && !name.isEmpty()) doc_->addLayer(name, QColor::fromHsv(int(doc_->layers().size()) * 47 % 360, 150, 220));
   });
   connect(del, &QPushButton::clicked, this, [this, current] { if (!current().isEmpty()) doc_->removeLayer(current()); });
-  connect(assign, &QPushButton::clicked, this, [this, current] { if (!current().isEmpty() && !doc_->selected().isEmpty()) doc_->assignLayer(doc_->selected(), current()); });
+  connect(assign, &QPushButton::clicked, this, [this, current] { if (!current().isEmpty()) for (auto& id : doc_->selection()) doc_->assignLayer(id, current()); });
   connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it, int col) {
     QString id = it->data(0, Qt::UserRole).toString();
     for (auto l : doc_->layers()) {

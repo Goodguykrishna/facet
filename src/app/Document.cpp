@@ -1,4 +1,5 @@
 #include "Document.h"
+#include <algorithm>
 #include "core/data.h"
 #include "core/exchange.h"
 
@@ -248,9 +249,71 @@ void Document::setVisible(const QString& id, bool v) {
   if (Node* n = node(id)) { n->visible = v; dirty_ = true; commit(); emit structureChanged(); rebuild(); }
 }
 void Document::select(const QString& id) {
-  if (selected_ == id) return;
+  if (selected_ == id && selection().size() <= 1) return;
   selected_ = id;
+  selection_.clear();
   emit structureChanged();
+}
+QStringList Document::selection() const {
+  auto exists = [this](const QString& id) { return std::any_of(nodes_.begin(), nodes_.end(), [&](const Node& n) { return QString::fromStdString(n.id) == id; }); };
+  QStringList out;
+  if (!selected_.isEmpty() && selection_.contains(selected_)) {
+    for (auto& id : selection_) if (id != selected_ && exists(id) && !out.contains(id)) out << id;
+  }
+  if (!selected_.isEmpty() && exists(selected_)) out << selected_;
+  return out;
+}
+void Document::toggleSelect(const QString& id) {
+  if (id.isEmpty()) return;
+  QStringList cur = selection();
+  if (cur.contains(id)) cur.removeAll(id); else cur << id;
+  setSelection(cur);
+}
+void Document::setSelection(const QStringList& ids) {
+  selection_ = ids;
+  selected_ = ids.isEmpty() ? QString() : ids.last();
+  emit structureChanged();
+}
+void Document::removeNodes(const QStringList& ids) {
+  if (ids.isEmpty()) return;
+  if (ids.contains(editing_)) { editing_.clear(); emit editChanged(); }
+  std::erase_if(nodes_, [&](const Node& n) { return ids.contains(QString::fromStdString(n.id)); });
+  selection_.clear();
+  if (ids.contains(selected_)) selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.back().id);
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  rebuild();
+}
+QStringList Document::duplicateNodes(const QStringList& ids) {
+  if (!editing_.isEmpty()) acceptEdit();
+  QStringList out;
+  for (auto& id : ids) {
+    Node* src = node(id);
+    if (!src) continue;
+    Node n = *src;
+    n.id = "n" + std::to_string(nextId_++);
+    n.name += " copy";
+    nodes_.push_back(n);
+    out << QString::fromStdString(n.id);
+  }
+  if (out.isEmpty()) return out;
+  selection_ = out;
+  selected_ = out.last();
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  rebuild();
+  return out;
+}
+void Document::setVisible(const QStringList& ids, bool v) {
+  bool any = false;
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id)) && n.visible != v) { n.visible = v; any = true; }
+  if (!any) return;
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  rebuild();
 }
 
 void Document::commit() {
