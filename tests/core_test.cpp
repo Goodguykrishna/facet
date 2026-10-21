@@ -556,14 +556,24 @@ int main(int argc, char** argv) {
       cases.push_back({"pendant: gem + head + bail", {mk("g", "gem", {{"L", 8.0}, {"W", 8.0}}), mk("h", "head", {{"gem", S("g")}}), mk("b", "bail", {{"target", S("h")}})}});
       for (auto& t : templates()) if (t.key == "halo") cases.push_back({"Halo template", t.make()});
       std::vector<std::string> loose;
+      for (auto& t : templates()) if (t.key != "halo" && t.key != "blank" && t.key != "name") cases.push_back({"template " + t.key, t.make()});
+      std::vector<std::string> no3dm;
       for (auto& cs : cases) {
         Graph cg;
-        const ProductionReport pr = productionCheck(cg.evaluate(cs.nodes), cs.nodes, rules);
+        const Result cr = cg.evaluate(cs.nodes);
+        if (!cr.metalUnion.tri.empty()) {  // the metal opens in Rhino / MatrixGold (openNURBS rejects slivers)
+          std::string e3;
+          if (write3dm({ExportObject{"Metal", cr.metalUnion, "Metal", 0xD4AF37}}, 1.0, e3).empty()) no3dm.push_back(cs.name + ": " + e3);
+        }
+        if (cs.name.rfind("template ", 0) == 0) continue;
+        const ProductionReport pr = productionCheck(cr, cs.nodes, rules);
         const Check* sep = checkNamed(pr, "Separate pieces");
         std::printf("  %-44s %s\n", cs.name.c_str(), sep ? sep->detail.c_str() : "(no check)");
         if (!(sep && sep->level == Check::Pass)) loose.push_back(cs.name);
       }
       for (auto& l : loose) std::printf("  loose setting: %s\n", l.c_str());
+      for (auto& l : no3dm) std::printf("  no .3dm: %s\n", l.c_str());
+      CHECK(no3dm.empty(), "every design exports to .3dm for Rhino / MatrixGold");
       CHECK(loose.empty(), "every hand-built setting is fused to the metal (one piece)");
     }
 

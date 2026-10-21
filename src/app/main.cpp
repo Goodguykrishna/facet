@@ -857,6 +857,48 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       for (auto* l : w.viewport()->findChildren<QLabel*>("boxDim")) anyShown |= l->isVisible();
       check(!anyShown, "…and go when nothing is selected");
     }
+    // object snaps: Int where curves cross, Perp / Tan from the last point, SmartTrack lines, Project
+    {
+      Document* sd = w.document();
+      const QString l1 = sd->addNodeWith("drawnCurve", {{"points", std::string("-10 40 0; 10 40 0")}, {"style", std::string("poly")}}, false);
+      sd->acceptEdit();
+      const QString l2 = sd->addNodeWith("drawnCurve", {{"points", std::string("3 30 0; 3 50 0")}, {"style", std::string("poly")}}, false);
+      sd->acceptEdit();
+      const QString c1 = sd->addNodeWith("circle", {{"d", 8.0}, {"plane", std::string("top")}, {"cx", 30.0}, {"cy", 40.0}}, false);
+      sd->acceptEdit();
+      sd->select({});
+      Viewport* sv = w.viewport();
+      sv->setViewKind(Viewport::ViewKind::Top);
+      sv->frameAll();
+      waitIdle(w);
+      const int maskBefore = sv->osnap();
+      sv->setOsnap(Viewport::Int | Viewport::Perp | Viewport::Tan | Viewport::End);
+      V3 at; QString lab;
+      const bool gotInt = sv->snapPoint(sv->screenOf({3.2, 40.1, 0}), at, lab);
+      std::printf("    near the crossing: %s at %.3f, %.3f\n", qPrintable(lab), at.x, at.y);
+      check(gotInt && lab == "Int" && len(at - V3{3, 40, 0}) < 1e-3, "Int snaps where two curves cross");
+      sv->setDrawnPoints({{0, 48, 0}});
+      const bool gotPerp = sv->snapPoint(sv->screenOf({-0.2, 40.15, 0}), at, lab);
+      check(gotPerp && lab == "Perp" && len(at - V3{0, 40, 0}) < 1e-3, "Perp snaps square off the last point");
+      sv->setDrawnPoints({{30, 20, 0}});
+      const double tx = 30 + 4 * std::sqrt(1 - 16.0 / 400), ty = 40 - 0.8;  // tangent point from (30,-20) to the circle r = 4 at (30,0)
+      lab.clear();
+      const bool gotTan = sv->snapPoint(sv->screenOf({tx, ty, 0}), at, lab);
+      std::printf("    tangent: %s at %.2f, %.2f (exact %.2f, %.2f)\n", qPrintable(lab), at.x, at.y, tx, ty);
+      check(gotTan && lab == "Tan" && len(at - V3{tx, ty, 0}) < 0.25, "Tan snaps where a line from the last point touches a circle");
+      sv->setDrawnPoints({});
+      sv->setOsnap(Viewport::End);
+      sv->setSmartTrack(true);
+      sv->snapPoint(sv->screenOf({10, 40, 0}), at, lab);  // visit an end: it becomes a track point
+      const bool tracked = sv->snapPoint(sv->screenOf({10.05, 46, 0}), at, lab);
+      check(tracked && lab == "Track" && std::fabs(at.x - 10) < 1e-6, "SmartTrack lines up with a point you snapped to");
+      sv->setSmartTrack(false);
+      sv->setOsnap(maskBefore);
+      sd->removeNodes({l1, l2, c1});
+      sv->setViewKind(Viewport::ViewKind::Perspective);
+      sv->frameAll();
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

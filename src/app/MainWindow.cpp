@@ -240,10 +240,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   sr->setContentsMargins(6, 2, 8, 2);
   sr->setSpacing(10);
   sr->addWidget(viewBtn_);
-  osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt;
+  osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Int;
   for (auto [name, bit, tip] : std::vector<std::tuple<const char*, int, const char*>>{
            {"End", Viewport::End, "Curve and line ends"}, {"Near", Viewport::Near, "Anywhere on a curve"}, {"Mid", Viewport::Mid, "Middle of a segment"},
-           {"Cen", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Gem", Viewport::GemPt, "Gem centres"}}) {
+           {"Cen", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Int", Viewport::Int, "Where two curves cross"},
+           {"Perp", Viewport::Perp, "Square off from the last point onto a curve"}, {"Tan", Viewport::Tan, "Touch a curve from the last point"},
+           {"Gem", Viewport::GemPt, "Gem centres"}}) {
     auto* cb = new QCheckBox(name);
     cb->setObjectName("snapKind");
     cb->setToolTip(QString("Object snap: ") + tip);
@@ -826,6 +828,10 @@ void MainWindow::buildStatusBar() {
   orthoBtn_ = toggle("Ortho", false, "Draw at 90° steps from the last point");
   osnapBtn_ = toggle("Osnaps", true, "Object snaps (the kinds are under the views)");
   gumballBtn_ = toggle("Gumball", true, "Move / rotate / scale handles on the selection");
+  auto* smart = toggle("SmartTrack", false, "Alignment lines through the points you snap to: line up with them along the plane's axes");
+  connect(smart, &QCheckBox::toggled, this, [this](bool on) { for (auto* v : views_) v->setSmartTrack(on); });
+  auto* proj = toggle("Project", false, "Snapped points drop onto the construction plane");
+  connect(proj, &QCheckBox::toggled, this, [this](bool on) { for (auto* v : views_) v->setProject(on); });
   auto* power = toggle("Dynamic Power", true, "Off: change many values without waiting; the design rebuilds once when it is on again");
   connect(power, &QCheckBox::toggled, this, [this](bool on) { doc_->setDynamicPower(on); setPrompt(on ? QString() : QString("Dynamic Power is off: the design updates when you switch it back on")); });
   statusBar()->addPermanentWidget(aids);

@@ -9,6 +9,8 @@
 #include <QNativeGestureEvent>
 #include <QWheelEvent>
 #include <cmath>
+#include <optional>
+#include <set>
 
 #include "core/builder_util.h"
 #include "core/bvh.h"
@@ -414,6 +416,8 @@ bool Viewport::planePoint(QPointF p, V3& out, bool snapIt) const {
 void Viewport::rebuildSnaps() {
   snaps_.clear();
   snapSegs_.clear();
+  snapSegCurve_.clear();
+  int curveNo = 0;
   const Result& r = doc_->result();
   snapFor_ = &r;
   for (auto& p : r.parts) {
@@ -455,11 +459,63 @@ void Viewport::rebuildSnaps() {
       }
     }
     snapSegs_.insert(snapSegs_.end(), segs.begin(), segs.end());
+    snapSegCurve_.insert(snapSegCurve_.end(), segs.size(), curveNo++);
   }
+  // each segment's neighbour along its curve (the one starting where it ends): Tan looks at the turn between them
+  snapNext_.assign(snapSegs_.size(), -1);
+  {
+    auto key = [](V3 q) { return std::make_tuple(std::lround(q.x * 1e4), std::lround(q.y * 1e4), std::lround(q.z * 1e4)); };
+    std::map<std::pair<int, std::tuple<long, long, long>>, std::vector<int>> at;
+    for (int i = 0; i < int(snapSegs_.size()); i++) {
+      at[{snapSegCurve_[size_t(i)], key(snapSegs_[size_t(i)].first)}].push_back(i);
+      at[{snapSegCurve_[size_t(i)], key(snapSegs_[size_t(i)].second)}].push_back(i);
+    }
+    for (int i = 0; i < int(snapSegs_.size()); i++)
+      for (int j : at[{snapSegCurve_[size_t(i)], key(snapSegs_[size_t(i)].second)}])
+        if (j != i) { snapNext_[size_t(i)] = j; break; }
+  }
+  // Int: where two curves cross (closest approach under 0.005 mm), found through a 1 mm grid of segment boxes
+  std::map<std::tuple<int, int, int>, std::vector<int>> grid;
+  for (int i = 0; i < int(snapSegs_.size()); i++) {
+    auto [a, b] = snapSegs_[size_t(i)];
+    for (int x = int(std::floor(std::min(a.x, b.x))); x <= int(std::floor(std::max(a.x, b.x))); x++)
+      for (int y = int(std::floor(std::min(a.y, b.y))); y <= int(std::floor(std::max(a.y, b.y))); y++)
+        for (int z = int(std::floor(std::min(a.z, b.z))); z <= int(std::floor(std::max(a.z, b.z))); z++) grid[{x, y, z}].push_back(i);
+  }
+  std::set<std::pair<int, int>> tried;
+  for (auto& [cell, ids] : grid)
+    for (size_t u = 0; u < ids.size(); u++)
+      for (size_t v = u + 1; v < ids.size(); v++) {
+        const int i = ids[u], j = ids[v];
+        if (snapSegCurve_[size_t(i)] == snapSegCurve_[size_t(j)] || !tried.insert({std::min(i, j), std::max(i, j)}).second) continue;
+        auto [a, b] = snapSegs_[size_t(i)];
+        auto [c, d] = snapSegs_[size_t(j)];
+        const V3 r = b - a, q = d - c, w = a - c;
+        const double A = dot(r, r), B = dot(r, q), C = dot(q, q), D = dot(r, w), E = dot(q, w), den = A * C - B * B;
+        if (den < 1e-12) continue;  // parallel
+        const double s1 = (B * E - C * D) / den, t1 = (A * E - B * D) / den;
+        if (s1 < 0 || s1 > 1 || t1 < 0 || t1 > 1) continue;
+        const V3 p1 = a + r * s1, p2 = c + q * t1;
+        if (len(p1 - p2) < 0.005) snaps_.push_back({(p1 + p2) * 0.5, Int});
+      }
 }
 
 bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
-  if (!osnap_) return false;
+  trackLines_.clear();
+  bool ok = snapCore(m, out, label);
+  if (ok && smartTrack_ && label != "Track") {  // remember it: SmartTrack lines run through the last few
+    if (tracks_.empty() || len(tracks_.back() - out) > 1e-6) tracks_.push_back(out);
+    if (tracks_.size() > 3) tracks_.erase(tracks_.begin());
+  }
+  if (ok && project_) {  // Project: onto the construction plane
+    Frame pf = planeFrame(cplane().toStdString(), {0, 0, 0});
+    out = out - pf.z * dot(out, pf.z);
+  }
+  return ok;
+}
+
+bool Viewport::snapCore(QPointF m, V3& out, QString& label) {
+  if (!osnap_ && !smartTrack_) return false;
   if (snapFor_ != &doc_->result()) rebuildSnaps();
   double best = 12;
   const SnapPt* hit = nullptr;
@@ -470,8 +526,39 @@ bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
   }
   if (hit) {
     out = hit->p;
-    label = hit->kind == End ? "End" : hit->kind == Mid ? "Mid" : hit->kind == Cen ? "Cen" : hit->kind == Quad ? "Quad" : "Gem";
+    label = hit->kind == End ? "End" : hit->kind == Mid ? "Mid" : hit->kind == Cen ? "Cen" : hit->kind == Quad ? "Quad" : hit->kind == Int ? "Int" : "Gem";
     return true;
+  }
+  // Perp / Tan: relative to the last point placed (drawing a line or curve)
+  if (!pts_.empty() && (osnap_ & (Perp | Tan))) {
+    const V3 from = pts_.back();
+    double bd = 12;
+    bool found = false;
+    for (size_t i = 0; i < snapSegs_.size(); i++) {
+      auto [a, b] = snapSegs_[i];
+      const V3 ab = b - a;
+      const double L2 = dot(ab, ab);
+      if (L2 < 1e-12) continue;
+      if (osnap_ & Perp) {  // foot of the perpendicular from the last point
+        const double t = dot(from - a, ab) / L2;
+        if (t >= 0 && t <= 1) {
+          const V3 f = a + ab * t;
+          QPointF q = project(f);
+          if (double d = std::hypot(q.x() - m.x(), q.y() - m.y()); d < bd && len(f - from) > 1e-6) { bd = d; out = f; label = "Perp"; found = true; }
+        }
+      }
+      if ((osnap_ & Tan) && i < snapNext_.size() && snapNext_[i] >= 0) {  // where the line from the last point grazes the curve
+        auto [c0, e0] = snapSegs_[size_t(snapNext_[i])];
+        const bool flip = len(c0 - b) > len(e0 - b);  // stored the other way round: walk it from b
+        const V3 c = flip ? e0 : c0, e = flip ? c0 : e0;
+        const V3 n0 = cross(b - from, ab), n1 = cross(e - from, e - c);
+        if (dot(n0, n1) < 0) {  // the side the curve turns past changes at this vertex: a tangent point
+          QPointF q = project(b);
+          if (double d = std::hypot(q.x() - m.x(), q.y() - m.y()); d < bd) { bd = d; out = b; label = "Tan"; found = true; }
+        }
+      }
+    }
+    if (found) return true;
   }
   if (osnap_ & Near) {
     double bd = 9;
@@ -483,6 +570,23 @@ bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
       if (double d = std::hypot(q.x() - m.x(), q.y() - m.y()); d < bd) { bd = d; out = sg.first + (sg.second - sg.first) * t; found = true; }
     }
     if (found) { label = "Near"; return true; }
+  }
+  // SmartTrack: line up with a recent snap point along the construction plane's axes (both: their crossing)
+  if (smartTrack_ && !tracks_.empty()) {
+    Frame pf = planeFrame(cplane().toStdString(), {0, 0, 0});
+    V3 q;
+    if (!planePoint(m, q, false)) return false;
+    std::optional<V3> alongX, alongY;  // a track through a point, running along x (fixes y) or along y (fixes x)
+    V3 srcX{}, srcY{};
+    for (auto& t : tracks_) {
+      const V3 onX = q + pf.y * (dot(t - q, pf.y)), onY = q + pf.x * (dot(t - q, pf.x));  // the cursor moved onto each track
+      const QPointF sx = project(onX), sy = project(onY);
+      if (std::hypot(sx.x() - m.x(), sx.y() - m.y()) < 7) alongX = onX, srcX = t;
+      if (std::hypot(sy.x() - m.x(), sy.y() - m.y()) < 7) alongY = onY, srcY = t;
+    }
+    if (alongX && alongY) { out = pf.x * dot(srcY, pf.x) + pf.y * dot(srcX, pf.y) + pf.z * dot(q, pf.z); trackLines_ = {{srcX, out}, {srcY, out}}; label = "Track"; return true; }
+    if (alongX) { out = *alongX; trackLines_ = {{srcX, out}}; label = "Track"; return true; }
+    if (alongY) { out = *alongY; trackLines_ = {{srcY, out}}; label = "Track"; return true; }
   }
   return false;
 }
@@ -583,6 +687,8 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     loop(hover_ + hoverN_ * 0.02, x, y, placeR_, placeR_, accent, 48);
     seg(hover_, hover_ + hoverN_ * (placeR_ * 1.5), accent);
   }
+  for (auto& [a, b] : trackLines_)  // SmartTrack alignment, dotted
+    for (int i = 0; i < 24; i += 2) seg(a + (b - a) * (i / 24.0), a + (b - a) * ((i + 1) / 24.0), QVector4D(0.4f, 0.85f, 1.0f, 0.8f));
   // MatrixGold 3.11: the selection's bounding box with its sizes, live while it is moved or edited
   {
     V3 lo, hi;

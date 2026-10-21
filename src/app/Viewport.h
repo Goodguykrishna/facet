@@ -22,7 +22,7 @@ class Viewport : public QRhiWidget {
   enum class Shading { Material, Studio, Clay };
   enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness };
   enum class ViewKind { Top, Front, Right, Perspective };
-  enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32 };
+  enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { shading_ = s; update(); }
   /** MatrixGold-style "hollow" stones: facet edges as lines instead of a filled stone (picking unchanged). */
@@ -47,6 +47,13 @@ class Viewport : public QRhiWidget {
   ViewKind viewKind() const { return kind_; }
   void setOrtho(bool on) { ortho_ = on; }
   void setOsnap(int mask) { osnap_ = mask; update(); }
+  int osnap() const { return osnap_; }
+  bool snapPoint(QPointF mouse, facet::V3& out, QString& label);
+  /** Tests: pretend these points have been clicked by the drawing tool (Perp / Tan measure from the last). */
+  void setDrawnPoints(const std::vector<facet::V3>& p) { pts_ = p; }
+  /** Project: snapped points drop onto the construction plane. SmartTrack: alignment lines through recent snap points. */
+  void setProject(bool on) { project_ = on; }
+  void setSmartTrack(bool on) { smartTrack_ = on; tracks_.clear(); update(); }
   /** Blender modal transform on the selection: 'G' move, 'R' rotate, 'S' scale. X/Y/Z lock an axis,
       typed numbers give exact values, Enter / click confirm, Esc / right-click cancel. */
   bool startModal(char kind);
@@ -126,11 +133,16 @@ class Viewport : public QRhiWidget {
   Handle handleAt(QPointF p) const;
   void buildOverlay(std::vector<float>& v);
   void finishDrawing();
-  bool snapPoint(QPointF mouse, facet::V3& out, QString& label);
   void rebuildSnaps();
   struct SnapPt { facet::V3 p; int kind; };
   std::vector<SnapPt> snaps_;
   std::vector<std::pair<facet::V3, facet::V3>> snapSegs_;
+  std::vector<int> snapSegCurve_;
+  std::vector<int> snapNext_;      // the segment that continues each one along its curve (−1: an end)  // which curve each segment belongs to (intersections are between curves)
+  bool project_ = false, smartTrack_ = false;
+  std::vector<facet::V3> tracks_;            // SmartTrack: the last snapped points
+  std::vector<std::pair<facet::V3, facet::V3>> trackLines_;  // drawn while aligned
+  bool snapCore(QPointF m, facet::V3& out, QString& label);
   const facet::Result* snapFor_ = nullptr;
   QString snapLabel_;
   facet::V3 measureA_{}, measureB_{};

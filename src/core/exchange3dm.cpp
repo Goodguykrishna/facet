@@ -36,6 +36,9 @@ std::string write3dm(const std::vector<ExportObject>& objects, double scale, std
       mesh->SetVertex(int(i / 3), ON_3dPoint(o.mesh.pos[i] * scale, o.mesh.pos[i + 1] * scale, o.mesh.pos[i + 2] * scale));
     for (size_t t = 0; t + 2 < o.mesh.tri.size(); t += 3)
       mesh->SetTriangle(int(t / 3), int(o.mesh.tri[t]), int(o.mesh.tri[t + 1]), int(o.mesh.tri[t + 2]));
+    // slivers whose corners round to the same float point make openNURBS call the whole mesh invalid; Rhino drops them too
+    mesh->CullDegenerateFaces();
+    mesh->CullUnusedVertices();
     mesh->ComputeVertexNormals();
     if (!mesh->IsValid()) { delete mesh; err = "a mesh for \"" + o.name + "\" is not valid"; return {}; }
     auto* attr = new ON_3dmObjectAttributes();
