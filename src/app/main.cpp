@@ -1365,8 +1365,10 @@ int main(int argc, char** argv) {
   cli.addOption(renderOpt);
   QCommandLineOption samplesOpt("samples", "Render samples per pixel (with --render).", "n", "64");
   cli.addOption(samplesOpt);
+  QCommandLineOption camOpt("camera", "Render camera as ex,ey,ez,tx,ty,tz in mm (with --render).", "eye,target");
   QCommandLineOption studioOpt("studio", "Render backdrop: white, black or warm (with --render).", "name", "white");
   cli.addOption(studioOpt);
+  cli.addOption(camOpt);
   QCommandLineOption tabOpt("tab", "Open on this ribbon tab (screenshot checks).", "name");
   cli.addOption(tabOpt);
   QCommandLineOption smokeOpt("smoke", "Installed-app check: save, reopen, export, re-import, PDF, PNG into <dir>; exit code = failures.", "dir");
@@ -1442,6 +1444,10 @@ int main(int argc, char** argv) {
     const QVector3D e = w.viewport()->cameraEye(), t = w.viewport()->cameraTarget();
     rs.eye = {e.x(), e.y(), e.z()};
     rs.target = {t.x(), t.y(), t.z()};
+    if (const QStringList c = cli.value(camOpt).split(','); c.size() == 6) {
+      rs.eye = {c[0].toDouble(), c[1].toDouble(), c[2].toDouble()};
+      rs.target = {c[3].toDouble(), c[4].toDouble(), c[5].toDouble()};
+    }
     const QString studio = cli.value(studioOpt);
     rs.studio = studio == "black" ? facet::render::Studio::Black : studio == "warm" ? facet::render::Studio::Warm : facet::render::Studio::White;
     const int n = std::max(1, cli.value(samplesOpt).toInt());

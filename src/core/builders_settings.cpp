@@ -19,9 +19,10 @@ BuilderDef head() {
               num("rails", "Gallery rails", 0, 3, 1),
               num("railSize", "Rail Ø", 0.3, 2, 0.05, "mm"),
               pick("baseStyle", "Base style", {{"ring", "Bottom rail"}, {"point", "Prongs meet at base"}}),
+              num("baseWidth", "Base width", 0.8, 12, 0.05, "mm", "On a ring the basket narrows to this at the shank, so every prong ends inside the band: keep it under the shank's top width"),
               metalParam()};
   b.defaults = {{"gem", std::string()}, {"prongs", 4.0}, {"offset", 45.0}, {"tip", 1.0}, {"base", 0.9}, {"aboveGirdle", 0.6}, {"autoHeight", true},
-                {"overall", 3.5}, {"basket", 0.45}, {"bend", 0.0}, {"rails", 1.0}, {"railSize", 0.7}, {"baseStyle", std::string("ring")}, {"metal", std::string("au18w")}};
+                {"overall", 3.5}, {"basket", 0.45}, {"bend", 0.0}, {"rails", 1.0}, {"railSize", 0.7}, {"baseStyle", std::string("ring")}, {"baseWidth", 2.0}, {"metal", std::string("au18w")}};
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx& c) {
     std::string err;
@@ -31,14 +32,23 @@ BuilderDef head() {
     for (auto& gi : gem->gems) {
       const GemTemplate& t = gemTemplate(gi.spec);
       const double gz = t.girdle / 2, tipR = n.num("tip") / 2, baseR = n.num("base") / 2;
-      const double overall = n.flag("autoHeight") && gi.rest > t.pav * 0.8 ? gi.rest : std::max(n.num("overall"), t.pav + gz + 0.3);
+      // on a ring the base stops up to 0.6 mm short of the finger side (buried in the shank, not showing in the hole),
+      // but stays 1 mm under the culet so the stone's seat hole can't cut the base ring apart
+      const double overall = n.flag("autoHeight") && gi.rest > t.pav * 0.8 ? std::min(gi.rest, std::max(t.pav + gz + 1.0, gi.rest - 0.6)) : std::max(n.num("overall"), t.pav + gz + 0.3);
       const double basket = n.num("basket"), bend = n.num("bend");
       const int count = std::max(2, int(n.num("prongs")));
       const bool point = n.str("baseStyle") == "point";
       std::vector<Manifold> parts;
+      // standing on a ring (the stone rests on its rail): the base must fit inside the shank's width, or the outer
+      // prongs come down beside the band instead of into it
+      const bool onRing = n.flag("autoHeight") && gi.rest > t.pav * 0.8;
+      double rMax = 0;
+      for (auto& q : t.outline) rMax = std::max(rMax, std::hypot(q.x, q.y));
+      const double baseCap = onRing ? std::max(baseR * 0.6, n.num("baseWidth") / 2 - baseR) : 1e9;  // prong centres at the base
       auto radiusAt = [&](double r0, double z) {  // prong centre radius at height z (girdle → base)
         double s = std::clamp((-gz - z) / std::max(0.01, overall - gz), 0.0, 1.0);
-        return lerp(r0 + baseR * 0.25, point ? baseR * 0.4 : r0 * (1 - basket) + baseR * 0.5, s);
+        const double end = point ? baseR * 0.4 : std::min(r0 * (1 - basket) + baseR * 0.5, baseCap * r0 / std::max(1e-9, rMax));
+        return lerp(r0 + baseR * 0.25, end, s);
       };
       for (int k = 0; k < count; k++) {
         double az = (n.num("offset") + 360.0 * k / count) * DEG;
@@ -93,15 +103,20 @@ BuilderDef prongPlacer() {
               num("nudge", "Nudge into stone", 0, 0.9, 0.05, "", "How far prongs overlap the girdle (fraction of prong Ø)"),
               flag("rails", "Connect with rails", "Wires joining the prong bases (tennis lines, eternity)"),
               when(num("railDia", "Rail Ø", 0.3, 2, 0.05, "mm"), "rails=1"),
+              flag("reach", "Reach the shank", "A stone standing on a ring rail: the prongs carry on down into the band"),
+              when(num("baseWidth", "Base width", 0.8, 12, 0.05, "mm", "Keep it under the shank's top width"), "reach=1"),
               metalParam()};
   b.defaults = {{"gems", std::string()}, {"layout", std::string("shared")}, {"dia", 0.7}, {"above", 0.45}, {"below", 1.6}, {"nudge", 0.35}, {"rails", false},
-                {"railDia", 0.7}, {"metal", std::string("au18w")}};
+                {"railDia", 0.7}, {"reach", true}, {"baseWidth", 2.0}, {"metal", std::string("au18w")}};
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx& c) {
     std::string err;
     auto gems = c.input(n.str("gems"), Kind::Gems, err);
     if (!gems) return fail("pick gems (" + err + ")");
-    Manifold m = prongsFor(gems->gems, gems->loop, {n.str("layout"), n.num("dia"), n.num("above"), n.num("below"), n.num("nudge"), n.flag("rails"), n.num("railDia")});
+    ProngSpec ps{n.str("layout"), n.num("dia"), n.num("above"), n.num("below"), n.num("nudge"), n.flag("rails"), n.num("railDia")};
+    ps.reach = n.flag("reach");
+    ps.baseWidth = n.num("baseWidth");
+    Manifold m = prongsFor(gems->gems, gems->loop, ps);
     m = m - cuttersFor(gems->gems, CutStyle::Hug, 6, 0, 1.0);
     Output o;
     o.kind = Kind::Solid;

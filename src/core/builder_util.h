@@ -81,7 +81,11 @@ Frame planeFrom(const Node& n);
 Output curveOutput(std::vector<V3> pts, bool closed, V3 normal);
 
 /** Prongs around/between gems (used by Prong Placer and Halo). */
-struct ProngSpec { std::string layout; double dia, above, below, nudge; bool rails; double railDia; };
+struct ProngSpec {
+  std::string layout; double dia, above, below, nudge; bool rails; double railDia;
+  /** A stone that sits on a support (ring rail): its prongs carry on down into the shank, converging to baseWidth. */
+  bool reach = false; double baseWidth = 2.0;
+};
 Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec& p);
 /** Union of a gem cutter style for every gem in the list. */
 Manifold cuttersFor(const std::vector<GemInst>& gems, CutStyle style, double up, double hole, double clear = 1.03);

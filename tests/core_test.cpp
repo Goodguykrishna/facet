@@ -526,6 +526,47 @@ int main(int argc, char** argv) {
       if (t.key != "necklace") CHECK(checkNamed(pr, "Separate pieces")->level == Check::Pass, ("template " + t.key + " is one piece").c_str());
     }
 
+    // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
+    {
+      auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node n{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) n.p[k] = v;
+        return n;
+      };
+      using S = std::string;
+      auto ring = [&](double L, double W, std::string shape, double z) {
+        return std::vector<Node>{mk("r", "ringRail", {}), mk("g", "gemOnRail", {{"rail", S("r")}, {"L", L}, {"W", W}, {"shape", shape}, {"zOffset", z}}),
+                                 mk("pt", "profilePlacer", {{"rail", S("r")}, {"position", 0.04}, {"height", 2.4}, {"width", 2.3}, {"mirror", true}}),
+                                 mk("pb", "profilePlacer", {{"rail", S("r")}, {"position", 0.5}, {"height", 1.7}, {"width", 2.0}}),
+                                 mk("sh", "sweep1", {{"rail", S("r")}, {"profiles", S("pt,pb")}})};
+      };
+      struct Case { std::string name; std::vector<Node> nodes; };
+      std::vector<Case> cases;
+      for (double z : {0.5, 1.5, 3.0, 5.0})
+        for (double sz : {4.0, 6.5, 9.0}) {
+          auto a = ring(sz, sz, "round", z);
+          a.push_back(mk("h", "head", {{"gem", S("g")}}));
+          cases.push_back({"ring + " + std::to_string(sz).substr(0, 3) + " mm stone " + std::to_string(z).substr(0, 3) + " mm up + head", a});
+        }
+      { auto a = ring(8, 6, "oval", 2.0); a.push_back(mk("h", "head", {{"gem", S("g")}, {"prongs", 6.0}, {"baseStyle", S("point")}})); cases.push_back({"oval + 6-prong head, prongs meet", a}); }
+      { auto a = ring(7, 5, "emerald", 1.5); a.push_back(mk("b", "bezel", {{"gem", S("g")}})); cases.push_back({"emerald + bezel", a}); }
+      { auto a = ring(6.5, 6.5, "round", 1.5); a.push_back(mk("p", "prongPlacer", {{"gems", S("g")}})); cases.push_back({"round + Prong Placer", a}); }
+      { auto a = ring(3.0, 3.0, "round", 1.0); a[1].p["count"] = 5.0; a.push_back(mk("h", "head", {{"gem", S("g")}})); cases.push_back({"five stones on the rail + heads", a}); }
+      { auto a = ring(6.5, 6.5, "round", 1.5); a.push_back(mk("h", "head", {{"gem", S("g")}})); a.push_back(mk("hl", "halo", {{"gem", S("g")}, {"size", 1.3}})); cases.push_back({"round + head + halo", a}); }
+      cases.push_back({"pendant: gem + head + bail", {mk("g", "gem", {{"L", 8.0}, {"W", 8.0}}), mk("h", "head", {{"gem", S("g")}}), mk("b", "bail", {{"target", S("h")}})}});
+      for (auto& t : templates()) if (t.key == "halo") cases.push_back({"Halo template", t.make()});
+      std::vector<std::string> loose;
+      for (auto& cs : cases) {
+        Graph cg;
+        const ProductionReport pr = productionCheck(cg.evaluate(cs.nodes), cs.nodes, rules);
+        const Check* sep = checkNamed(pr, "Separate pieces");
+        std::printf("  %-44s %s\n", cs.name.c_str(), sep ? sep->detail.c_str() : "(no check)");
+        if (!(sep && sep->level == Check::Pass)) loose.push_back(cs.name);
+      }
+      for (auto& l : loose) std::printf("  loose setting: %s\n", l.c_str());
+      CHECK(loose.empty(), "every hand-built setting is fused to the metal (one piece)");
+    }
+
     // speed on the heaviest template
     for (auto& t : templates()) {
       if (t.key != "halo" && t.key != "tennis") continue;

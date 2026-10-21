@@ -192,6 +192,12 @@ Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec&
     return outlineRadius(t.outline, std::atan2(dot(dirWorld, g.frame.y), dot(dirWorld, g.frame.x)));
   };
   const size_t n = gems.size();
+  std::vector<V3> feet;
+  auto reachDown = [&](const GemInst& g) {
+    const GemTemplate& t = gemTemplate(g.spec);
+    return p.reach && g.rest - 0.6 > t.girdle / 2 + p.below + 0.2;
+  };
+  auto baseHalf = [&](const GemInst&) { return std::max(pr * 0.6, p.baseWidth / 2 - pr * 1.1); };
   if (p.layout == "shared" && n >= 2) {
     size_t pairs = loop ? n : n - 1;
     for (size_t i = 0; i < pairs; i++) {
@@ -227,7 +233,17 @@ Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec&
         V3 b = prong(g, g.frame.o + d * (radiusToward(g, d) + pr * (1 - p.nudge)), g.frame.z);
         if (std::sin(a) >= 0) sideA.push_back(b), a0 = a0 + b, na++;
         else sideB.push_back(b), b0 = b0 + b, nb++;
+        if (reachDown(g)) {  // on into the shank: down and in to the base, which fits inside the band's width
+          const V3 foot = g.frame.o - g.frame.z * (g.rest - 0.6) + d * baseHalf(g);  // 0.6 mm inside the shank, not through to the finger
+          parts.push_back(Manifold::Hull({Manifold::Sphere(pr, 20).Translate(mv(b)), Manifold::Sphere(pr, 20).Translate(mv(foot))}));
+          feet.push_back(foot);
+        }
       }
+      if (feet.size() >= 3) {  // a base ring through the feet makes it a basket that sits in the shank
+        feet.push_back(feet.front());
+        parts.push_back(tube(feet, std::vector<double>(feet.size(), pr * 0.9), 16));
+      }
+      feet.clear();
       // rails along each side alone would leave two loose loops: a bar under each stone joins them, where it clears the culet
       const GemTemplate& t = gemTemplate(g.spec);
       if (p.rails && na && nb && p.below >= t.pav + p.railDia / 2 + 0.1)
