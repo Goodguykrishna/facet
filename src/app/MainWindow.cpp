@@ -457,9 +457,13 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
     if (refreshingHistory_) return;
     auto items = history_->selectedItems();
-    if (items.size() == 1) { doc_->select(items[0]->data(0, Qt::UserRole).toString()); return; }
-    QStringList ids;  // ⌘ / Shift click in the list: several
-    for (auto* it : items) ids << it->data(0, Qt::UserRole).toString();
+    if (items.size() == 1 && !items[0]->data(0, Qt::UserRole).toString().startsWith("group:")) { doc_->select(items[0]->data(0, Qt::UserRole).toString()); return; }
+    QStringList ids;  // ⌘ / Shift click in the list: several; a group row brings its members
+    for (auto* it : items) {
+      const QString d = it->data(0, Qt::UserRole).toString();
+      if (d.startsWith("group:")) { for (auto& m : doc_->groupMembers(d.mid(6))) if (!ids.contains(m)) ids << m; }
+      else if (!ids.contains(d)) ids << d;
+    }
     if (!ids.isEmpty()) {
       const QString cur = history_->currentItem() ? history_->currentItem()->data(0, Qt::UserRole).toString() : QString();
       if (ids.contains(cur)) { ids.removeAll(cur); ids << cur; }  // the clicked row is the active one
@@ -496,13 +500,38 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     m.addAction(svgIcon("trash"), ids.size() > 1 ? QString("Delete %1").arg(ids.size()) : QString("Delete"), [=] { doc_->removeNodes(ids); });
     m.exec(global);
   };
-  connect(history_, &QTreeWidget::itemClicked, this, [this, rowMenu](QTreeWidgetItem* it, int col) {
+  auto groupMenu = [this](const QString& g, QPoint global) {
+    const QStringList members = doc_->groupMembers(g);
+    bool anyShown = false;
+    for (auto& m : members) if (Node* n = doc_->node(m)) anyShown |= n->visible;
+    QMenu m;
+    m.addAction(svgIcon("pointer"), "Select the group", this, [this, members] { doc_->setSelection(members); });
+    m.addAction(svgIcon("stack-2"), "Ungroup   ⇧⌘G", this, [this, members] { doc_->ungroup(members); });
+    m.addAction(svgIcon(anyShown ? "eye-off" : "eye"), anyShown ? "Hide the group" : "Show the group", this, [this, members, anyShown] { doc_->setVisible(members, !anyShown); });
+    m.addAction(svgIcon("copy"), "Duplicate the group", this, [this, members] { doc_->duplicateNodes(members); });
+    m.addSeparator();
+    m.addAction(svgIcon("trash"), QString("Delete the group (%1)").arg(members.size()), this, [this, members] { doc_->removeNodes(members); });
+    m.exec(global);
+  };
+  connect(history_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* it) { histCollapsed_.remove(it->data(0, Qt::UserRole).toString().mid(6)); });
+  connect(history_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* it) { histCollapsed_.insert(it->data(0, Qt::UserRole).toString().mid(6)); });
+  connect(history_, &QTreeWidget::itemClicked, this, [this, rowMenu, groupMenu](QTreeWidgetItem* it, int col) {
     QString id = it->data(0, Qt::UserRole).toString();
+    if (id.startsWith("group:")) {
+      const QStringList members = doc_->groupMembers(id.mid(6));
+      if (col == 1) { bool any = false; for (auto& m : members) if (Node* n = doc_->node(m)) any |= n->visible; doc_->setVisible(members, !any); }
+      if (col == 2) groupMenu(id.mid(6), QCursor::pos());
+      return;
+    }
     if (col == 1) { if (Node* n = doc_->node(id)) doc_->setVisible(id, !n->visible); }
     if (col == 2) rowMenu(it, QCursor::pos());
   });
-  connect(history_, &QTreeWidget::customContextMenuRequested, this, [this, rowMenu](QPoint pt) {
-    if (auto* it = history_->itemAt(pt)) rowMenu(it, history_->viewport()->mapToGlobal(pt));
+  connect(history_, &QTreeWidget::customContextMenuRequested, this, [this, rowMenu, groupMenu](QPoint pt) {
+    auto* it = history_->itemAt(pt);
+    if (!it) return;
+    const QString d = it->data(0, Qt::UserRole).toString();
+    if (d.startsWith("group:")) groupMenu(d.mid(6), history_->viewport()->mapToGlobal(pt));
+    else rowMenu(it, history_->viewport()->mapToGlobal(pt));
   });
   // never leave the window without keyboard focus: when the focused widget disappears (panels rebuild),
   // macOS stops delivering shortcuts until the user clicks. Give focus back to the active view.
@@ -1442,6 +1471,13 @@ void MainWindow::buildTopMenus() {
   }));
   addAction(edit->addAction(svgIcon("pointer"), "Select None", QKeySequence("Ctrl+Shift+A"), this, [this] { doc_->setSelection({}); }));
   edit->addSeparator();
+  addAction(edit->addAction(svgIcon("stack-2"), "Group", QKeySequence("Ctrl+G"), this, [this] {
+    if (doc_->selection().size() < 2) { setPrompt("Select two or more objects to group them (Shift-click, ⌘-drag)"); return; }
+    const QString g = doc_->groupNodes(doc_->selection());
+    setPrompt(QString("Grouped %1 objects: clicking one selects them all  ·  ⇧⌘G ungroups").arg(doc_->groupMembers(g).size()));
+  }));
+  addAction(edit->addAction("Ungroup", QKeySequence("Ctrl+Shift+G"), this, [this] { doc_->ungroup(doc_->selection()); }));
+  edit->addSeparator();
   addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
   QMenu* view = menuButton("View");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
@@ -1907,44 +1943,87 @@ void MainWindow::refreshHistory() {
   // a guard, not QSignalBlocker: blocking the tree's signals leaves Qt's accessibility row cache stale
   refreshingHistory_ = true;
   const auto& nodes = doc_->nodes();
-  // update rows in place; only add/remove the difference (wiping the tree each change flickers and
-  // makes macOS accessibility clients query rows that no longer exist)
-  while (history_->topLevelItemCount() > int(nodes.size())) delete history_->takeTopLevelItem(history_->topLevelItemCount() - 1);
-  while (history_->topLevelItemCount() < int(nodes.size())) new QTreeWidgetItem(history_);
-  int row = 0;
-  for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {  // newest at top, like Matrix
-    auto* item = history_->topLevelItem(row++);
-    item->setText(0, qs(it->name));
-    item->setIcon(0, builderIcon(it->type));
-    item->setIcon(1, svgIcon(it->visible ? "eye" : "eye-off", it->visible ? QColor() : QColor(110, 110, 118)));
-    item->setTextAlignment(1, Qt::AlignCenter);
-    item->setToolTip(1, it->visible ? "Hide" : "Show");
-    item->setIcon(2, svgIcon("dots-vertical"));
-    item->setToolTip(2, "Edit, rename, duplicate, layer, metal, delete…");
-    item->setData(0, Qt::UserRole, qs(it->id));
-    item->setFlags(item->flags() | Qt::ItemIsEditable);
-    QFont f = item->font(0);
-    f.setBold(qs(it->id) == doc_->editing());
-    item->setFont(0, f);
+  // rows: newest at top, like Matrix; a Dynamic Group is one foldable row at its newest member, members under it
+  struct Entry { QString group; std::vector<const Node*> members; };
+  std::vector<Entry> entries;
+  std::map<QString, size_t> groupAt;
+  for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
+    const QString g = doc_->groupOf(qs(it->id));
+    if (g.isEmpty()) { entries.push_back({{}, {&*it}}); continue; }
+    if (!groupAt.count(g)) { groupAt[g] = entries.size(); entries.push_back({g, {}}); }
+    entries[groupAt[g]].members.push_back(&*it);
+  }
+  QString sig;  // the tree's shape: rebuilt only when it changes, otherwise updated in place (no flicker)
+  for (auto& e : entries) {
+    sig += e.group.isEmpty() ? "N" : "G" + e.group + "[";
+    for (auto* n : e.members) sig += qs(n->id) + ",";
+    if (!e.group.isEmpty()) sig += "]";
+  }
+  if (sig != histSig_) {
+    histSig_ = sig;
+    histItems_.clear();
+    histGroups_.clear();
+    history_->clear();
+    for (auto& e : entries) {
+      QTreeWidgetItem* parent = nullptr;
+      if (!e.group.isEmpty()) {
+        parent = new QTreeWidgetItem(history_);
+        parent->setData(0, Qt::UserRole, "group:" + e.group);
+        histGroups_[e.group] = parent;
+      }
+      for (auto* n : e.members) histItems_[qs(n->id)] = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(history_);
+      if (parent) parent->setExpanded(!histCollapsed_.contains(e.group));
+    }
+  }
+  for (auto& e : entries) {
+    for (auto* n : e.members) {
+      auto* item = histItems_.at(qs(n->id));
+      item->setText(0, qs(n->name));
+      item->setIcon(0, builderIcon(n->type));
+      item->setIcon(1, svgIcon(n->visible ? "eye" : "eye-off", n->visible ? QColor() : QColor(110, 110, 118)));
+      item->setTextAlignment(1, Qt::AlignCenter);
+      item->setToolTip(1, n->visible ? "Hide" : "Show");
+      item->setIcon(2, svgIcon("dots-vertical"));
+      item->setToolTip(2, "Edit, rename, duplicate, layer, metal, delete…");
+      item->setData(0, Qt::UserRole, qs(n->id));
+      item->setFlags(item->flags() | Qt::ItemIsEditable);
+      QFont f = item->font(0);
+      f.setBold(qs(n->id) == doc_->editing());
+      item->setFont(0, f);
+    }
+    if (!e.group.isEmpty()) {
+      auto* gi = histGroups_.at(e.group);
+      bool anyShown = false;
+      for (auto* n : e.members) anyShown |= n->visible;
+      gi->setText(0, QString("Group %1  (%2)").arg(e.group.mid(1)).arg(e.members.size()));
+      gi->setIcon(0, svgIcon("stack-2"));
+      gi->setIcon(1, svgIcon(anyShown ? "eye" : "eye-off", anyShown ? QColor() : QColor(110, 110, 118)));
+      gi->setToolTip(1, anyShown ? "Hide the group" : "Show the group");
+      gi->setIcon(2, svgIcon("dots-vertical"));
+      gi->setToolTip(2, "Select, ungroup, hide, delete the group…");
+      gi->setFlags(gi->flags() & ~Qt::ItemIsEditable);
+    }
   }
   if (histFilter_) {  // search + All / Selected / Visible
     const QString f = histFilter_->text().trimmed();
     const int mode = histShow_->checkedId();
-    int r = 0;
-    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it, ++r) {
-      bool show = f.isEmpty() || qs(it->name).contains(f, Qt::CaseInsensitive);
-      if (mode == 1) show = show && doc_->selection().contains(qs(it->id));
-      if (mode == 2) show = show && it->visible;
-      history_->topLevelItem(r)->setHidden(!show);
+    for (auto& e : entries) {
+      bool anyRow = false;
+      for (auto* n : e.members) {
+        bool show = f.isEmpty() || qs(n->name).contains(f, Qt::CaseInsensitive);
+        if (mode == 1) show = show && doc_->selection().contains(qs(n->id));
+        if (mode == 2) show = show && n->visible;
+        histItems_.at(qs(n->id))->setHidden(!show);
+        anyRow |= show;
+      }
+      if (!e.group.isEmpty()) histGroups_.at(e.group)->setHidden(!anyRow);
     }
   }
   // select a tick later: rows added and selected in one go make Qt's macOS accessibility read a stale row count
   QTimer::singleShot(0, this, [this] {
     refreshingHistory_ = true;
-    for (int r = 0; r < history_->topLevelItemCount(); r++) {
-      auto* item = history_->topLevelItem(r);
-      item->setSelected(doc_->selection().contains(item->data(0, Qt::UserRole).toString()));
-    }
+    const QStringList sel = doc_->selection();
+    for (auto& [id, item] : histItems_) item->setSelected(sel.contains(id));
     refreshingHistory_ = false;
   });
   refreshingHistory_ = false;

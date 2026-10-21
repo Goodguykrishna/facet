@@ -34,6 +34,11 @@ class Document : public QObject {
   /** Everything selected (Shift-click, ⌘-drag box, ⌘A), the active object last. */
   QStringList selection() const;
   void toggleSelect(const QString& id);
+  /** MatrixGold's Dynamic Groups: objects that select together (param "_group"). */
+  QString groupNodes(const QStringList& ids);  // the new group's id, one undo step
+  void ungroup(const QStringList& ids);
+  QString groupOf(const QString& id) const;
+  QStringList groupMembers(const QString& group) const;
   void setSelection(const QStringList& ids);
   const facet::Result& result() const { return *result_; }
   std::shared_ptr<const facet::Result> resultPtr() const { return result_; }

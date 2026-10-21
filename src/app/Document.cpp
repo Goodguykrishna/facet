@@ -263,9 +263,55 @@ void Document::setVisible(const QString& id, bool v) {
   if (Node* n = node(id)) { n->visible = v; dirty_ = true; commit(); emit structureChanged(); rebuild(); }
 }
 void Document::select(const QString& id) {
+  const QStringList group = groupMembers(groupOf(id));
+  if (!group.isEmpty()) {  // MatrixGold: a grouped object brings its whole group; the clicked one stays active
+    QStringList sel = group;
+    sel.removeAll(id);
+    sel << id;
+    if (selection() == sel && selected_ == id) return;
+    setSelection(sel);
+    return;
+  }
   if (selected_ == id && selection().size() <= 1) return;
   selected_ = id;
   selection_.clear();
+  emit structureChanged();
+}
+QString Document::groupOf(const QString& id) const {
+  for (auto& n : nodes_)
+    if (QString::fromStdString(n.id) == id) {
+      auto it = n.p.find("_group");
+      auto* g = it == n.p.end() ? nullptr : std::get_if<std::string>(&it->second);
+      return g ? QString::fromStdString(*g) : QString();
+    }
+  return {};
+}
+QStringList Document::groupMembers(const QString& g) const {
+  QStringList out;
+  if (g.isEmpty()) return out;
+  for (auto& n : nodes_)
+    if (auto it = n.p.find("_group"); it != n.p.end())
+      if (auto* v = std::get_if<std::string>(&it->second); v && QString::fromStdString(*v) == g) out << QString::fromStdString(n.id);
+  return out;
+}
+QString Document::groupNodes(const QStringList& ids) {
+  if (ids.size() < 2) return {};
+  if (!editing_.isEmpty()) acceptEdit();
+  int next = 1;  // g1, g2…: the first number no group uses
+  for (auto& n : nodes_) if (auto it = n.p.find("_group"); it != n.p.end()) if (auto* g = std::get_if<std::string>(&it->second); g && g->size() > 1) next = std::max(next, std::atoi(g->c_str() + 1) + 1);
+  const std::string g = "g" + std::to_string(next);
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id))) n.p["_group"] = g;
+  dirty_ = true;
+  commit();
+  emit structureChanged();
+  return QString::fromStdString(g);
+}
+void Document::ungroup(const QStringList& ids) {
+  bool any = false;
+  for (auto& n : nodes_) if (ids.contains(QString::fromStdString(n.id)) && n.p.erase("_group")) any = true;
+  if (!any) return;
+  dirty_ = true;
+  commit();
   emit structureChanged();
 }
 QStringList Document::selection() const {
@@ -280,7 +326,10 @@ QStringList Document::selection() const {
 void Document::toggleSelect(const QString& id) {
   if (id.isEmpty()) return;
   QStringList cur = selection();
-  if (cur.contains(id)) cur.removeAll(id); else cur << id;
+  QStringList set = groupMembers(groupOf(id));  // a group comes and goes as one
+  if (set.isEmpty()) set = {id};
+  if (cur.contains(id)) { for (auto& x : set) cur.removeAll(x); }
+  else { set.removeAll(id); set << id; for (auto& x : set) if (!cur.contains(x)) cur << x; }
   setSelection(cur);
 }
 void Document::setSelection(const QStringList& ids) {
@@ -307,8 +356,19 @@ QStringList Document::duplicateNodes(const QStringList& ids) {
 QStringList Document::pasteNodes(std::vector<Node> src, const std::string& suffix) {
   if (!editing_.isEmpty()) acceptEdit();
   // new ids; references inside the set follow the copies (a copied head holds the copied stone), others stay
-  std::map<std::string, std::string> remap;
+  std::map<std::string, std::string> remap, regroup;
   for (auto& n : src) remap[n.id] = "n" + std::to_string(nextId_++);
+  int nextGroup = 1;  // copied groups become new groups of the copies
+  for (auto& n : nodes_) if (auto it = n.p.find("_group"); it != n.p.end()) if (auto* g = std::get_if<std::string>(&it->second); g && g->size() > 1) nextGroup = std::max(nextGroup, std::atoi(g->c_str() + 1) + 1);
+  std::map<std::string, int> copiedOf;
+  for (auto& n : src) if (auto it = n.p.find("_group"); it != n.p.end()) if (auto* g = std::get_if<std::string>(&it->second)) copiedOf[*g]++;
+  for (auto& n : src)
+    if (auto it = n.p.find("_group"); it != n.p.end())
+      if (auto* g = std::get_if<std::string>(&it->second)) {
+        if (copiedOf[*g] < 2) { n.p.erase(it); continue; }  // one member alone is no group
+        if (!regroup.count(*g)) regroup[*g] = "g" + std::to_string(nextGroup++);
+        it->second = regroup[*g];
+      }
   QStringList out;
   for (auto& n : src) {
     if (const BuilderDef* def = builder(n.type)) {

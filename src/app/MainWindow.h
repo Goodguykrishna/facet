@@ -2,6 +2,7 @@
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QPointer>
+#include <QSet>
 #include <map>
 #include <optional>
 #include <string>
@@ -21,6 +22,7 @@ class Document;
 class GemLibrary;
 class LayersPanel;
 class QTreeWidget;
+class QTreeWidgetItem;
 class QScrollArea;
 class QLabel;
 class QTextBrowser;
@@ -150,6 +152,10 @@ class MainWindow : public QMainWindow {
   Viewport* view_ = nullptr;
   QPointer<RenderWindow> renderWin_;
   QString lastEditing_;
+  QString histSig_;                                 // shape of the Dynamic Commands tree
+  std::map<QString, QTreeWidgetItem*> histItems_;   // node id → its row
+  std::map<QString, QTreeWidgetItem*> histGroups_;  // group id → its foldable row
+  QSet<QString> histCollapsed_;
   std::map<std::string, std::map<std::string, facet::Value>> lastParams_;  // Shift + command: last accepted values
   void noteRecent(const QString& id);
   std::vector<Command> quickExtra_;

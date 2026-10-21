@@ -899,6 +899,39 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       sv->frameAll();
       waitIdle(w);
     }
+    // Dynamic Groups: ⌘G; clicking one member selects all; one foldable row in Dynamic Commands; copies make a new group
+    {
+      Document* gd = w.document();
+      const QString a = gd->addNodeWith("box", {{"x", -40.0}}, false);
+      gd->acceptEdit();
+      const QString b = gd->addNodeWith("sphere", {{"x", -50.0}}, false);
+      gd->acceptEdit();
+      const QString c = gd->addNodeWith("torus", {{"x", -60.0}}, false);
+      gd->acceptEdit();
+      gd->setSelection({a, b});
+      const QString g = gd->groupNodes(gd->selection());
+      waitIdle(w);
+      gd->select(c);
+      gd->select(a);
+      check(gd->selection().size() == 2 && gd->selection().contains(b) && gd->selected() == a, "clicking one grouped object selects the whole group");
+      QTreeWidgetItem* row = nullptr;
+      for (int i = 0; i < w.historyTree()->topLevelItemCount(); i++)
+        if (w.historyTree()->topLevelItem(i)->data(0, Qt::UserRole).toString() == "group:" + g) row = w.historyTree()->topLevelItem(i);
+      check(row && row->childCount() == 2, "Dynamic Commands shows the group as one foldable row with its members");
+      gd->toggleSelect(b);
+      check(gd->selection().isEmpty(), "Shift-click on a member removes the whole group");
+      const QStringList cp = gd->duplicateNodes({a, b});
+      waitIdle(w);
+      check(cp.size() == 2 && gd->groupOf(cp[0]) == gd->groupOf(cp[1]) && gd->groupOf(cp[0]) != g && !gd->groupOf(cp[0]).isEmpty(), "duplicating a group makes a new group of the copies");
+      gd->ungroup({a, b});
+      gd->select(a);
+      check(gd->selection() == QStringList{a}, "after Ungroup, objects select alone again");
+      gd->undo();  // the ungroup
+      gd->select(a);
+      check(gd->selection().size() == 2, "Undo brings the group back");
+      gd->removeNodes(QStringList{a, b, c} + cp);
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       RenderWindow* rw = w.openRender();

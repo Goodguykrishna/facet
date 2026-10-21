@@ -1400,6 +1400,8 @@ void Viewport::boxSelect(const QRectF& r, bool crossing, bool add) {
     if (b.isNull() || sel.contains(id)) continue;
     if (crossing ? r.intersects(b) : r.contains(b)) sel << id;
   }
+  for (const QString id : QStringList(sel))  // a group comes as a whole
+    for (auto& m : doc_->groupMembers(doc_->groupOf(id))) if (!sel.contains(m)) sel << m;
   doc_->setSelection(sel);
 }
 
