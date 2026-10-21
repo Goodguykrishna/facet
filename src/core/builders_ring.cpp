@@ -51,8 +51,9 @@ BuilderDef profilePlacer() {
 
 BuilderDef sweep1() {
   BuilderDef b{"sweep1", "Sweep 1", "Ring", "Pick a curve, then the profiles to sweep along it (rings, bangles, frames, wires)"};
-  b.params = {ref("rail", "Curve", Kind::Curve), ref("profiles", "Profiles", Kind::Profiles, true), metalParam()};
-  b.defaults = {{"rail", std::string()}, {"profiles", std::string()}, {"metal", std::string("au18y")}};
+  b.params = {ref("rail", "Curve", Kind::Curve), ref("profiles", "Profiles", Kind::Profiles, true),
+              flag("cap", "Round the ends", "MatrixGold Profile Cap: an open curve's two ends close with a dome instead of a flat cut"), metalParam()};
+  b.defaults = {{"rail", std::string()}, {"profiles", std::string()}, {"cap", false}, {"metal", std::string("au18y")}};
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx& c) {
     std::string err;
@@ -77,6 +78,24 @@ BuilderDef sweep1() {
       std::vector<V3> ring;
       for (auto& q : s.pts) ring.push_back(f.apply({0, q.x * s.w, q.y * s.h}));
       rings.push_back(std::move(ring));
+    }
+    if (!cv.closed && n.flag("cap")) {  // domes: each end section carries on past the end, shrinking to a point
+      auto dome = [&](double u, double dir, bool atStart) {
+        Frame f = cv.frame(u);
+        Section s = sectionAt(st, u, false);
+        const double r = std::max(0.05, std::min(s.w, s.h) / 2);
+        std::vector<std::vector<V3>> extra;
+        for (int k = 1; k <= 8; k++) {
+          const double a = PI / 2 * k / 8, sc = std::max(0.02, std::cos(a)), along = r * std::sin(a) * dir;
+          std::vector<V3> ring;
+          for (auto& q : s.pts) ring.push_back(f.apply({along, q.x * s.w * sc, (q.y - 0.5) * s.h * sc + s.h * 0.5}));
+          extra.push_back(std::move(ring));
+        }
+        if (atStart) { std::reverse(extra.begin(), extra.end()); rings.insert(rings.begin(), extra.begin(), extra.end()); }
+        else rings.insert(rings.end(), extra.begin(), extra.end());
+      };
+      dome(0, -1, true);
+      dome(1, 1, false);
     }
     Output o;
     o.kind = Kind::Solid;

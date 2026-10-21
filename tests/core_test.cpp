@@ -621,6 +621,28 @@ int main(int argc, char** argv) {
       CHECK(vol["cathedral"] > vol["plain"] * 1.05, "cathedral shoulders add metal");
     }
 
+    // Profile Cap: a sweep on an open curve can end in domes instead of flat cuts
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      double vol[2], reach[2];
+      for (int cap = 0; cap < 2; cap++) {
+        std::vector<Node> ns{mkN("c", "drawnCurve", {{"points", std::string("0 0 0; 10 0 0; 20 3 0")}}), mkN("p", "profilePlacer", {{"rail", std::string("c")}, {"width", 2.0}, {"height", 2.0}}),
+                             mkN("s", "sweep1", {{"rail", std::string("c")}, {"profiles", std::string("p")}, {"cap", cap == 1}})};
+        Graph cg;
+        Result cr = cg.evaluate(ns);
+        vol[cap] = cr.stats.metalVolume;
+        reach[cap] = 0;
+        for (size_t i = 0; i < cr.metalUnion.pos.size(); i += 3) reach[cap] = std::min<double>(reach[cap], cr.metalUnion.pos[i]);
+        CHECK(cr.stats.watertight && cr.stats.errors.empty(), "an open sweep (capped or not) is a watertight solid");
+      }
+      std::printf("  profile cap: %.1f → %.1f mm³, start end reaches x = %.2f → %.2f\n", vol[0], vol[1], reach[0], reach[1]);
+      CHECK(vol[1] > vol[0] && reach[1] < reach[0] - 0.5, "Round the ends adds a dome past each end");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {
