@@ -1020,8 +1020,10 @@ void MainWindow::buildCommands() {
   add("pearlCup", "Pearl Cup", "pearlCup", "Settings", "Pearls", true, "Cup and peg for pearls (optional post)", b("pearlCup"));
   // PAVÉ
   // RING
+  add("bangleRail", "Bangle Rail", "bangleRail", "Tools", "Ring Rails", false, "Wrist sizes XS–XL (or your own): the inner oval of a bangle", b("bangleRail"));
   add("ringRail", "Ring Rail", "ringRail", "Tools", "Ring Rails", true, "Finger size in 12 regional systems", b("ringRail"));
   add("outsideRingRail", "Outside Rail", "outsideRail", "Tools", "Ring Rails", false, "Outer rail with top/side/bottom thickness", b("outsideRingRail"));
+  add("matchingBand", "Matching Band", "matchingBand", "Tools", "Shank", false, "Pick the ring rail and the engagement ring's parts: a band beside it, cut around its head", b("matchingBand"));
   add("shank", "Shank", "shank", "Tools", "Shank", true, "A whole shank on a ring rail: plain, cathedral, split or bypass, with top and bottom sizes", b("shank"));
   add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Tools", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
   add("profilePlacer", "Profile Placer", "profilePlacer", "Tools", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
@@ -1152,6 +1154,8 @@ bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
   Kind k = doc_->kindOf(n);
   if (pd.closed && doc_->result().openCurves.count(n.id)) return false;
   if (pd.accepts == Kind::None) return k == Kind::Curve || k == Kind::Solid || k == Kind::Gems;
+  if (pd.accepts == Kind::Solid && k == Kind::Gems)  // stones that carry their own metal (halo, pavé) count as a solid
+    for (auto& p : doc_->result().parts) if (p.nodeId == n.id && p.role == Part::Metal) return true;
   return k == pd.accepts || (pd.accepts == Kind::Curve && k == Kind::Profiles);
 }
 

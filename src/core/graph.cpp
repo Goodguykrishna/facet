@@ -114,6 +114,7 @@ std::shared_ptr<const Output> Ctx::input(const std::string& id, Kind want, std::
   if (id.empty() || it == byId.end()) { err = "missing input"; return nullptr; }
   auto out = eval(*it->second);
   bool ok = out && (out->kind == want || (want == Kind::Curve && out->kind == Kind::Profiles) ||
+                    (want == Kind::Solid && out->kind == Kind::Gems && !out->solid.pos.empty()) ||  // a halo / pavé's own metal
                     (want == Kind::None && (out->kind == Kind::Curve || out->kind == Kind::Solid || out->kind == Kind::Gems)));
   if (!ok) { err = "input has the wrong type"; return nullptr; }
   if (!out->error.empty()) { err = "input has an error"; return nullptr; }

@@ -660,6 +660,44 @@ int main(int argc, char** argv) {
       }
     }
 
+    // Bangle Rail and Matching Band: a band beside the halo ring dips under its head and never touches it
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      {
+        std::vector<Node> ns{mkN("b", "bangleRail", {}), mkN("s", "shank", {{"rail", std::string("b")}, {"topW", 6.0}, {"botW", 6.0}, {"topH", 2.5}, {"botH", 2.5}})};
+        Graph bg;
+        Result br = bg.evaluate(ns);
+        std::printf("  bangle M: %.2f g in 18K yellow\n", br.stats.metalGrams);
+        CHECK(br.stats.watertight && br.stats.metalGrams > 10, "a bangle builds on the Bangle Rail");
+      }
+      for (auto& t : templates()) {
+        if (t.key != "halo") continue;
+        auto ns = t.make();
+        std::string parts;
+        for (auto& nn : ns) if (nn.type == "sweep1" || nn.type == "head" || nn.type == "halo") parts += (parts.empty() ? "" : ",") + nn.id;
+        std::vector<Node> plain = ns, matched = ns;
+        plain.push_back(mkN("mb", "matchingBand", {{"rail", std::string("n1")}, {"target", std::string("n6")}}));
+        matched.push_back(mkN("mb", "matchingBand", {{"rail", std::string("n1")}, {"target", parts}}));
+        Graph g1, g2;
+        Result r1 = g1.evaluate(plain), r2 = g2.evaluate(matched);
+        double v1 = 0, v2 = 0;
+        for (auto& p : r1.parts) if (p.nodeId == "mb") v1 = p.volume;
+        for (auto& p : r2.parts) if (p.nodeId == "mb") v2 = p.volume;
+        for (auto& e : r2.stats.errors) std::printf("  matching band error: %s\n", e.c_str());
+        // the band must not touch the ring: union volume = ring + band
+        Graph g3;
+        Result ringOnly = g3.evaluate(ns);
+        std::printf("  matching band beside the halo ring: %.1f mm³ (plain beside the shank %.1f), ring %.1f + band %.1f vs together %.1f\n", v2, v1,
+                    ringOnly.stats.metalVolume, v2, r2.stats.metalVolume);
+        CHECK(v2 > 1 && v2 < v1 - 0.5, "the matching band is cut around the head");
+        CHECK(std::fabs(r2.stats.metalVolume - (ringOnly.stats.metalVolume + v2)) < 0.5, "…and never overlaps the ring");
+      }
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

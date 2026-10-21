@@ -23,6 +23,94 @@ BuilderDef ringRail() {
   return b;
 }
 
+// MatrixGold Bangle Rail: the inside of a bangle, standing in the Front view like a ring rail (u = 0 at the top)
+BuilderDef bangleRail() {
+  BuilderDef b{"bangleRail", "Bangle Rail", "Ring", "Wrist size: the inner oval a bangle is built on (then Profile Placer + Sweep, or Shank)"};
+  b.params = {pick("size", "Wrist size", {{"xs", "XS  (56 × 48 mm)"}, {"s", "S  (60 × 50 mm)"}, {"m", "M  (64 × 54 mm)"}, {"l", "L  (68 × 57 mm)"}, {"xl", "XL  (72 × 60 mm)"}, {"custom", "Custom"}}),
+              when(num("w", "Inside width", 40, 100, 0.5, "mm"), "size=custom"), when(num("h", "Inside height", 30, 100, 0.5, "mm"), "size=custom")};
+  b.defaults = {{"size", std::string("m")}, {"w", 64.0}, {"h", 54.0}};
+  b.out = Kind::Curve;
+  b.build = [](const Node& n, Ctx&) {
+    static const std::map<std::string, std::pair<double, double>> sizes{{"xs", {56, 48}}, {"s", {60, 50}}, {"m", {64, 54}}, {"l", {68, 57}}, {"xl", {72, 60}}};
+    auto it = sizes.find(n.str("size"));
+    const double w = it != sizes.end() ? it->second.first : n.num("w"), h = it != sizes.end() ? it->second.second : n.num("h");
+    std::vector<V3> p;
+    const int seg = 512;
+    for (int i = 0; i < seg; i++) {
+      const double a = 2 * PI * i / seg;
+      p.push_back(V3{0, 0, 1} * (h / 2 * std::cos(a)) + V3{1, 0, 0} * (w / 2 * std::sin(a)));  // same direction and start as a ring rail
+    }
+    Output o;
+    o.kind = Kind::Curve;
+    o.curve = std::make_shared<Curve>(std::move(p), true, V3{0, 1, 0});
+    o.curve->lines(o.lines);
+    return o;
+  };
+  return b;
+}
+
+// MatrixGold Matching Band: a band beside an engagement ring with the ring's front outline cut from its top, so the
+// head nests into it when they are worn together
+BuilderDef matchingBand() {
+  BuilderDef b{"matchingBand", "Matching Band", "Ring", "Pick the ring rail and the engagement ring: a band that sits beside it, shaped around its head"};
+  b.params = {ref("rail", "Ring rail", Kind::Curve), ref("target", "Engagement ring parts", Kind::Solid, true), pick("side", "Side", {{"right", "Right (+Y)"}, {"left", "Left (−Y)"}}),
+              pick("profile", "Profile", opts(profiles())), num("width", "Width", 1, 8, 0.05, "mm"), num("height", "Thickness", 0.8, 6, 0.05, "mm"),
+              num("gap", "Gap to the ring", 0, 1.5, 0.02, "mm"), metalParam()};
+  b.defaults = {{"rail", std::string()}, {"target", std::string()}, {"side", std::string("right")}, {"profile", std::string("comfort")}, {"width", 2.2}, {"height", 1.7},
+                {"gap", 0.15}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto rail = c.input(n.str("rail"), Kind::Curve, err);
+    if (!rail) return fail("pick the ring rail (" + err + ")");
+    std::vector<Manifold> parts;
+    Mesh all;
+    for (auto& id : n.list("target")) {
+      auto t = c.input(id, Kind::Solid, err);
+      if (!t || t->solid.pos.empty()) return fail("an engagement ring part has no metal (" + err + ")");
+      parts.push_back(toManifold(t->solid));
+      all = concat({all, t->solid});
+    }
+    if (parts.empty()) return fail("pick the engagement ring's parts (shank, head, halo…)");
+    const Curve& cv = *rail->curve;
+    const Manifold ring = Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    // beside the ring: next to its band (measured below the head, where the band is plain)
+    const double sgn = n.str("side") == "left" ? -1 : 1;
+    double bandHalf = 0;
+    for (size_t i = 0; i + 2 < all.pos.size(); i += 3) if (all.pos[i + 2] < 0) bandHalf = std::max<double>(bandHalf, sgn * all.pos[i + 1]);
+    const double w = n.num("width"), gap = n.num("gap"), y0 = bandHalf + gap + w / 2;
+    const std::vector<Station> st{{0.0, w, n.num("height"), n.str("profile")}};
+    const Section prof = sectionAt(st, 0, true);
+    const int N = std::clamp(int(cv.length / 0.12), 160, 900);
+    std::vector<std::vector<V3>> rings;
+    for (int i = 0; i < N; i++) {
+      Frame f = cv.frame(double(i) / N);
+      std::vector<V3> r;
+      for (auto& q : prof.pts) r.push_back(f.apply({0, q.x * w, q.y * n.num("height")}) + V3{0, sgn * y0, 0});
+      rings.push_back(std::move(r));
+    }
+    Manifold band = toManifold(loft(rings, true));
+    // whatever part of the ring reaches into the band's own strip along the finger (prongs, basket, halo flaring out), seen
+    // from the front and grown by the gap, is cut through the band: it dips under the head and hugs it
+    const double yA = sgn * (y0 - w / 2 - gap), yB = sgn * (y0 + w / 2 + gap);
+    const Manifold strip = Manifold::Cube({400, std::fabs(yB - yA), 400}, false).Translate({-200, std::min(yA, yB), -200});
+    const Manifold inStrip = ring ^ strip;
+    Manifold cut;
+    if (!inStrip.IsEmpty()) {
+      const Manifold turned = inStrip.Rotate(-90, 0, 0);  // finger axis (Y) → Z: Project() looks down Z
+      const CrossSection face = CrossSection(turned.Project(), CrossSection::FillRule::Positive).Offset(gap, CrossSection::JoinType::Round, 2, 64);
+      cut = Manifold::Extrude(face.ToPolygons(), 4 * (y0 + w)).Translate({0, 0, -2 * (y0 + w)}).Rotate(90, 0, 0);
+    }
+    band = band - cut;
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(band);
+    return o;
+  };
+  return b;
+}
+
 BuilderDef profilePlacer() {
   BuilderDef b{"profilePlacer", "Profile Placer", "Ring", "Pick a curve (ring rail or any curve), then set where the cross-section sits"};
   b.params = {ref("rail", "Curve", Kind::Curve),
