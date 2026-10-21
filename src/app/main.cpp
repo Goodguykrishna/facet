@@ -1023,6 +1023,40 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       od->removeNodes(QStringList{circ, stones, cup} + added);
       waitIdle(w);
     }
+    // MatrixGold MSR on gems: drag one hand-placed stone along its surface, Delete over a stone removes it
+    {
+      Document* md = w.document();
+      const QString gs = md->addNodeWith("gemsOnSurface", {{"points", std::string("0 0 0 0 0 1; 4 0 0 0 0 1")}, {"L", 1.5}, {"W", 1.5}}, false);
+      md->acceptEdit();
+      md->select(gs);
+      Viewport* mv = w.viewport();
+      mv->setViewKind(Viewport::ViewKind::Top);
+      mv->frameAll();
+      waitIdle(w);
+      auto ev = [&](QEvent::Type t, QPointF p, Qt::MouseButton b, Qt::MouseButtons bs, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QMouseEvent me(t, p, mv->mapToGlobal(p), b, bs, m);
+        QApplication::sendEvent(mv, &me);
+      };
+      const QPointF s0 = mv->screenOf({0, 0, 0}), s1 = mv->screenOf({0, 2, 0});
+      ev(QEvent::MouseMove, s0, Qt::NoButton, Qt::NoButton);
+      ev(QEvent::MouseButtonPress, s0, Qt::LeftButton, Qt::LeftButton);
+      ev(QEvent::MouseMove, (s0 + s1) / 2, Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
+      ev(QEvent::MouseMove, s1, Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
+      ev(QEvent::MouseButtonRelease, s1, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
+      waitIdle(w);
+      const QStringList first = QString::fromStdString(md->node(gs)->str("points")).split(';').value(0).simplified().split(' ');
+      std::printf("    stone dragged to %s\n", qPrintable(first.join(" ")));
+      check(first.size() == 6 && std::fabs(first[1].toDouble() - 2) < 0.15 && std::fabs(first[2].toDouble()) < 1e-6 && first[5].toDouble() == 1, "dragging a placed stone moves it along its surface, keeping its normal");
+      ev(QEvent::MouseMove, mv->screenOf({4, 0, 0}), Qt::NoButton, Qt::NoButton);
+      QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+      QApplication::sendEvent(mv, &del);
+      waitIdle(w);
+      check(md->node(gs) && QString::fromStdString(md->node(gs)->str("points")).split(';', Qt::SkipEmptyParts).size() == 1, "Delete over a stone removes that stone only");
+      md->removeNode(gs);
+      mv->setViewKind(Viewport::ViewKind::Perspective);
+      mv->frameAll();
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       w.viewport()->frameAll();  // the render takes the active view's camera

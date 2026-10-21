@@ -264,7 +264,7 @@ static const std::map<std::string, const char*>& svgNames() {
       {"outsideRail", "circles"}, {"gemOffsetCurve", "circle-dashed"}, {"gemsBetweenCurves", "ease-in-out"}, {"prongsOnSurface", "needle"},
       {"pearlCup", "sphere-plus"}, {"rotate", "rotate"},
       // step types whose name differs from their command
-      {"importedMesh", "file-import"}, {"outsideRingRail", "circles"},
+      {"importedMesh", "file-import"}, {"outsideRingRail", "circles"}, {"gemFromScan", "diamond"},
   };
   return svg;
 }

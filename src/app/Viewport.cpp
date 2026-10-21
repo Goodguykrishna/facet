@@ -762,7 +762,7 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
     if (const_cast<Viewport*>(this)->editablePoints(id, pts, f, sc, closed)) {
       QVector3D e3 = eye();
-      for (size_t i = 0; i + 1 < pts.size() + (closed ? 1 : 0); i++) seg(pts[i], pts[(i + 1) % pts.size()], QVector4D(0.55f, 0.6f, 0.7f, 0.6f));  // control polygon
+      if (!cpGems_) for (size_t i = 0; i + 1 < pts.size() + (closed ? 1 : 0); i++) seg(pts[i], pts[(i + 1) % pts.size()], QVector4D(0.55f, 0.6f, 0.7f, 0.6f));  // control polygon
       for (int i = 0; i < int(pts.size()); i++) {
         V3 c = pts[size_t(i)];
         V3 toEye = norm(V3{e3.x() - c.x, e3.y() - c.y, e3.z() - c.z});
@@ -1324,8 +1324,9 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
 void Viewport::keyPressEvent(QKeyEvent* e) {
   if (!modal_ && cpHot_ >= 0 && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)) {  // remove the point under the mouse
     QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
-    if (editablePoints(id, pts, f, sc, closed) && cpHot_ < int(pts.size()) && pts.size() > 2) {
+    if (editablePoints(id, pts, f, sc, closed) && cpHot_ < int(pts.size()) && pts.size() > (cpGems_ ? 1u : 2u)) {
       pts.erase(pts.begin() + cpHot_);
+      if (cpGems_ && cpHot_ < int(cpNormals_.size())) cpNormals_.erase(cpNormals_.begin() + cpHot_);
       cpHot_ = -1;
       emit textParamEdited(id, "points", pointsText(pts, f, sc), false);
     }
@@ -1446,17 +1447,21 @@ bool Viewport::editablePoints(QString& id, std::vector<V3>& world, Frame& f, dou
   if (tool_ != Tool::Select || modal_ || doc_->selection().size() != 1) return false;
   id = doc_->selected();
   Node* n = doc_->node(id);
-  if (!n || n->type != "drawnCurve" || !n->visible || doc_->isLocked(id)) return false;
+  // a drawn curve's control points, or (MatrixGold MSR on gems) each hand-placed stone of Gems on Surface
+  if (!n || (n->type != "drawnCurve" && n->type != "gemsOnSurface") || !n->visible || doc_->isLocked(id)) return false;
+  cpGems_ = n->type == "gemsOnSurface";
   bool ident;
   f = nodeXform(*n, sc, ident);
-  closed = n->flag("closed");
+  closed = !cpGems_ && n->flag("closed");
   world.clear();
+  cpNormals_.clear();
   for (const QString& t : QString::fromStdString(n->str("points")).split(';', Qt::SkipEmptyParts)) {
     const QStringList c = t.simplified().split(' ');
     if (c.size() < 3) continue;
     world.push_back(f.apply(V3{c[0].toDouble(), c[1].toDouble(), c[2].toDouble()} * sc));
+    if (cpGems_) cpNormals_.push_back(c.size() >= 6 ? V3{c[3].toDouble(), c[4].toDouble(), c[5].toDouble()} : V3{0, 0, 1});
   }
-  return world.size() >= 2;
+  return world.size() >= (cpGems_ ? 1u : 2u);
 }
 
 std::string Viewport::pointsText(const std::vector<V3>& world, const Frame& f, double sc) const {
@@ -1464,7 +1469,13 @@ std::string Viewport::pointsText(const std::vector<V3>& world, const Frame& f, d
   for (auto& w : world) {
     V3 d = w - f.o;
     V3 l = V3{dot(d, f.x), dot(d, f.y), dot(d, f.z)} * (1 / sc);
-    out << QString("%1 %2 %3").arg(l.x, 0, 'g', 9).arg(l.y, 0, 'g', 9).arg(l.z, 0, 'g', 9);
+    QString t = QString("%1 %2 %3").arg(l.x, 0, 'g', 9).arg(l.y, 0, 'g', 9).arg(l.z, 0, 'g', 9);
+    if (cpGems_) {  // stones keep their surface normal
+      const size_t i = size_t(out.size());
+      const V3 nn = i < cpNormals_.size() ? cpNormals_[i] : V3{0, 0, 1};
+      t += QString(" %1 %2 %3").arg(nn.x, 0, 'g', 9).arg(nn.y, 0, 'g', 9).arg(nn.z, 0, 'g', 9);
+    }
+    out << t;
   }
   return out.join("; ").toStdString();
 }
@@ -1492,6 +1503,7 @@ void Viewport::cpMove(QPointF p, bool snapIt, bool live) {
     rayAt(p, o, d);
     // like Rhino: slide in the construction plane at the point's own height; edge-on, face the camera instead
     V3 nrm = planeFrame(cplane().toStdString(), {0, 0, 0}).z;
+    if (cpGems_ && cpDrag_ < int(cpNormals_.size())) { const V3 ln = cpNormals_[size_t(cpDrag_)]; nrm = norm(f.x * ln.x + f.y * ln.y + f.z * ln.z); }  // a stone slides along its surface
     if (std::fabs(dot(d, nrm)) < 0.15) nrm = norm(d);
     const double den = dot(d, nrm);
     if (std::fabs(den) < 1e-9) return;
@@ -1509,7 +1521,7 @@ void Viewport::cpMove(QPointF p, bool snapIt, bool live) {
 
 bool Viewport::cpInsert(QPointF p) {
   QString id; std::vector<V3> pts; Frame f; double sc; bool closed;
-  if (!editablePoints(id, pts, f, sc, closed)) return false;
+  if (!editablePoints(id, pts, f, sc, closed) || cpGems_) return false;  // stones are added by clicking the metal (Gems on Surface)
   // nearest span of the control polygon on screen; the new point goes there, at the clicked depth
   int best = -1;
   double bd = 14, bt = 0;

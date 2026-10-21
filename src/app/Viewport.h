@@ -209,6 +209,8 @@ class Viewport : public QRhiWidget {
  private:
   // control points of a drawn curve (Rhino F10 / Matrix edit points): shown whenever one curve is selected
   int cpHot_ = -1, cpDrag_ = -1;
+  bool cpGems_ = false;                 // the points are stones (Gems on Surface), not curve points
+  std::vector<facet::V3> cpNormals_;    // their surface normals (node coordinates)
   bool editablePoints(QString& id, std::vector<facet::V3>& world, facet::Frame& f, double& scale, bool& closed);
   std::string pointsText(const std::vector<facet::V3>& world, const facet::Frame& f, double scale) const;
   void cpMove(QPointF p, bool snapIt, bool live);
