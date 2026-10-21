@@ -949,6 +949,7 @@ void MainWindow::buildCommands() {
     showPanel("object");
     setPrompt("Gem Override: the fields at the top of Properties change every selected stone set");
   });
+  add("gemFromScan", "Scanned Gem", "import", "Gems", "Gem", false, "Pick a scanned stone (Import an STL / OBJ first): a real gem with its outline and proportions", b("gemFromScan"));
   add("orientToGem", "Orient to Gem", "clash", "Gems", "Gem", false, "Select an object (a head, a cutter, a bezel made at the origin), then Shift-click a stone set: it sits on every stone", [this, gemNodes] {
     cancelCommand();
     const QString gem = doc_->selected();

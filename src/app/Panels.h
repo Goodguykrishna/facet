@@ -1,6 +1,8 @@
 // Blender-style side editors.
 //  PropertiesEditor: one panel with a column of icon tabs (Blender's Properties editor); one topic shows at a time.
 #pragma once
+#include <QUrl>
+#include <functional>
 #include <QIcon>
 #include <QWidget>
 #include <map>
@@ -83,4 +85,14 @@ class ProjectsPanel : public QWidget {
   class QListWidget* list_;
   class QLabel* where_;
   class QFileSystemWatcher* watch_;
+};
+
+/** Receives URLs the app hands to the system (QDesktopServices): the audit records them instead of opening Finder. */
+class UrlSink : public QObject {
+  Q_OBJECT
+ public:
+  using QObject::QObject;
+  std::function<void(const QUrl&)> fn;
+ public slots:
+  void open(const QUrl& u) { if (fn) fn(u); }
 };

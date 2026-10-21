@@ -21,6 +21,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QSettings>
+#include <QDesktopServices>
 #include <QBuffer>
 #include <QShortcut>
 #include <QStyleHints>
@@ -1215,6 +1216,8 @@ int runAudit(MainWindow& w, const QString& dir) {
   { QStringList folds; for (auto* f : w.findChildren<QWidget*>("foldBody")) folds << (f->isVisible() ? "1" : "0"); g << "folds:" + folds.join(""); }
   { int shown = 0; for (int i = 0; i < w.history_->topLevelItemCount(); i++) shown += !w.history_->topLevelItem(i)->isHidden(); g << QString("historyShown:%1").arg(shown); }
   g << "workspace:" + w.workspace();
+  if (!w.views_.empty()) g << QString("aids:%1%2").arg(w.views_[0]->smartTrack()).arg(w.views_[0]->projecting());
+  if (auto* pp = w.findChild<ProjectsPanel*>()) g << QString("projects:%1 %2").arg(ProjectsPanel::folder()).arg(pp->count());
   g << QString("render:%1 %2").arg(w.renderWin_ && w.renderWin_->isVisible()).arg(w.renderWin_ ? w.renderWin_->passesDone() : -1);
   g << QString("gemWire:%1").arg(!w.views_.empty() && w.views_[0]->gemWire());
   if (auto* rb = w.findChild<Ribbon*>()) g << "ribbonTab:" + rb->currentTab() + (rb->folded() ? " folded" : "");
@@ -1251,6 +1254,10 @@ int runAudit(MainWindow& w, const QString& dir) {
   // drive modal dialogs: save → a file named after the command, open → newest matching file, boxes → Discard/Yes/OK
   QString curId, pendingFile;
   QStringList boxes;
+  // links and folders handed to the system (Finder / Explorer) are recorded instead of opened
+  auto* urlSink = new UrlSink(&w);
+  urlSink->fn = [&boxes](const QUrl& u) { boxes << "opened " + u.toString(); };
+  for (const char* scheme : {"file", "http", "https", "mailto"}) QDesktopServices::setUrlHandler(scheme, urlSink, "open");
   QTimer modal;
   modal.setInterval(60);
   QObject::connect(&modal, &QTimer::timeout, [&] {
@@ -1259,7 +1266,14 @@ int runAudit(MainWindow& w, const QString& dir) {
     if (m != seen) { seen = m; return; }
     seen = nullptr;
     static const QRegularExpression ext("\\*\\.(\\w+)");
-    if (auto* fd = qobject_cast<QFileDialog*>(m)) {
+    if (auto* fd = qobject_cast<QFileDialog*>(m); fd && fd->fileMode() == QFileDialog::Directory) {  // a folder picker: a fresh folder in the audit's
+      const QString sub = dir + "/folder-" + curId + "-" + QString::number(QDateTime::currentMSecsSinceEpoch() % 100000);
+      QDir().mkpath(sub);
+      pendingFile = sub;
+      fd->selectFile(sub);
+      if (auto* name = fd->findChild<QLineEdit*>("fileNameEdit")) name->setText(sub);
+      static_cast<QDialog*>(fd)->accept();
+    } else if (auto* fd = qobject_cast<QFileDialog*>(m)) {
       fd->setOption(QFileDialog::DontConfirmOverwrite);  // a rerun into the same folder must not stop at "replace?"
       QStringList exts;
       for (auto it = ext.globalMatch(fd->selectedNameFilter()); it.hasNext();) exts << it.next().captured(1);

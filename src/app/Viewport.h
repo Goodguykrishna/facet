@@ -55,6 +55,8 @@ class Viewport : public QRhiWidget {
   /** Project: snapped points drop onto the construction plane. SmartTrack: alignment lines through recent snap points. */
   void setProject(bool on) { project_ = on; }
   void setSmartTrack(bool on) { smartTrack_ = on; tracks_.clear(); update(); }
+  bool smartTrack() const { return smartTrack_; }
+  bool projecting() const { return project_; }
   /** Blender modal transform on the selection: 'G' move, 'R' rotate, 'S' scale. X/Y/Z lock an axis,
       typed numbers give exact values, Enter / click confirm, Esc / right-click cancel. */
   bool startModal(char kind);

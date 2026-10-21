@@ -303,6 +303,124 @@ BuilderDef customGem() {
   return b;
 }
 
+// MatrixGold 3.10 Scanned Gem Converter: a scanned stone (any mesh) → a real gem on the same girdle outline
+static std::vector<V2> hull2(std::vector<V2> p) {  // Andrew's monotone chain, CCW
+  std::sort(p.begin(), p.end(), [](V2 a, V2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+  if (p.size() < 3) return p;
+  std::vector<V2> h(2 * p.size());
+  size_t k = 0;
+  auto crossz = [](V2 o, V2 a, V2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+  for (size_t i = 0; i < p.size(); i++) { while (k >= 2 && crossz(h[k - 2], h[k - 1], p[i]) <= 0) k--; h[k++] = p[i]; }
+  for (size_t i = p.size() - 1, t = k + 1; i > 0; i--) { while (k >= t && crossz(h[k - 2], h[k - 1], p[i - 1]) <= 0) k--; h[k++] = p[i - 1]; }
+  h.resize(k - 1);
+  return h;
+}
+BuilderDef gemFromScan() {
+  BuilderDef b{"gemFromScan", "Scanned Gem", "Gems", "Pick a scanned stone (an imported mesh): a gem with its girdle outline and proportions, ready to set"};
+  b.params = {ref("mesh", "Scanned stone", Kind::Solid)};
+  for (auto& p : gemParams()) if (p.key != "shape" && p.key != "L" && p.key != "W" && p.key != "depth" && p.key != "taper") b.params.push_back(p);
+  b.params.push_back(flag("flip", "Table the other way", "If the scan's table came out underneath"));
+  b.params.push_back(flag("autoSeat", "Cut seat in metal"));
+  b.defaults = gemDefaults();
+  b.defaults["cut"] = std::string("brilliant");
+  b.defaults.insert({{"mesh", std::string()}, {"flip", false}, {"autoSeat", true}});
+  b.out = Kind::Gems;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("mesh"), Kind::Solid, err);
+    if (!in) return fail("pick an imported scan (" + err + ")");
+    const auto& pos = in->solid.pos;
+    const size_t N = pos.size() / 3;
+    if (N < 12) return fail("the mesh has too few points to be a stone");
+    // axes: the scan's principal directions; a gem is flattest along its depth
+    V3 cen{0, 0, 0};
+    for (size_t i = 0; i < N; i++) cen = cen + V3{pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]};
+    cen = cen * (1.0 / N);
+    double C[3][3] = {};
+    for (size_t i = 0; i < N; i++) {
+      const double d[3] = {pos[i * 3] - cen.x, pos[i * 3 + 1] - cen.y, pos[i * 3 + 2] - cen.z};
+      for (int r = 0; r < 3; r++) for (int q = 0; q < 3; q++) C[r][q] += d[r] * d[q];
+    }
+    double V[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (int sweep = 0; sweep < 50; sweep++)  // Jacobi: rotate the largest off-diagonal to zero
+      for (int pI = 0; pI < 3; pI++)
+        for (int qI = pI + 1; qI < 3; qI++) {
+          if (std::fabs(C[pI][qI]) < 1e-12) continue;
+          const double th = 0.5 * std::atan2(2 * C[pI][qI], C[qI][qI] - C[pI][pI]), cs = std::cos(th), sn = std::sin(th);
+          for (int k = 0; k < 3; k++) { const double a = C[k][pI], bq = C[k][qI]; C[k][pI] = cs * a - sn * bq; C[k][qI] = sn * a + cs * bq; }
+          for (int k = 0; k < 3; k++) { const double a = C[pI][k], bq = C[qI][k]; C[pI][k] = cs * a - sn * bq; C[qI][k] = sn * a + cs * bq; }
+          for (int k = 0; k < 3; k++) { const double a = V[k][pI], bq = V[k][qI]; V[k][pI] = cs * a - sn * bq; V[k][qI] = sn * a + cs * bq; }
+        }
+    int zi = 0;
+    for (int k = 1; k < 3; k++) if (C[k][k] < C[zi][zi]) zi = k;
+    V3 z{V[0][zi], V[1][zi], V[2][zi]};
+    int li = zi == 0 ? 1 : 0;  // the longest direction becomes the stone's length (local Y), as for every Facet gem
+    for (int k = 0; k < 3; k++) if (k != zi && C[k][k] > C[li][li]) li = k;
+    V3 yl{V[0][li], V[1][li], V[2][li]};
+    yl = norm(yl - z * dot(yl, z));
+    V3 x = cross(yl, z);
+    // the table side is the flatter, smaller end: more points sit near the extreme along +z when the table is there
+    double zMin = 1e18, zMax = -1e18;
+    std::vector<double> h(N);
+    for (size_t i = 0; i < N; i++) { h[i] = dot(V3{pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]} - cen, z); zMin = std::min(zMin, h[i]); zMax = std::max(zMax, h[i]); }
+    const double span = zMax - zMin;
+    if (span < 1e-6) return fail("the mesh is flat: not a stone");
+    // girdle: where the stone is widest
+    const int slabs = 40;
+    std::vector<double> width(slabs, 0);
+    std::vector<std::vector<V2>> slabPts(slabs);
+    V3 y = cross(z, x);
+    for (size_t i = 0; i < N; i++) {
+      const int s = std::clamp(int((h[i] - zMin) / span * slabs), 0, slabs - 1);
+      const V3 d = V3{pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]} - cen;
+      slabPts[size_t(s)].push_back({dot(d, x), dot(d, y)});
+    }
+    for (int s = 0; s < slabs; s++) for (auto& q : slabPts[size_t(s)]) width[size_t(s)] = std::max(width[size_t(s)], std::hypot(q.x, q.y));
+    int gs = 0;
+    for (int s = 1; s < slabs; s++) if (width[size_t(s)] > width[size_t(gs)]) gs = s;
+    const double gz = zMin + (gs + 0.5) / slabs * span;
+    // the table is on the shorter side of the girdle (crown < pavilion)
+    bool up = (zMax - gz) < (gz - zMin);
+    if (n.flag("flip")) up = !up;
+    if (!up) { z = -z; x = -x; }  // keep the frame right-handed (y stays along the length)
+    y = cross(z, x);
+    std::vector<V2> all;
+    for (size_t i = 0; i < N; i++) { const V3 d = V3{pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]} - cen; all.push_back({dot(d, x), dot(d, y)}); }
+    std::vector<V2> outline = hull2(all);
+    if (outline.size() < 3) return fail("could not find the girdle outline");
+    V2 oc{0, 0};
+    for (auto& q : outline) oc = {oc.x + q.x / outline.size(), oc.y + q.y / outline.size()};
+    for (auto& q : outline) q = {q.x - oc.x, q.y - oc.y};
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (auto& q : outline) { x0 = std::min(x0, q.x); x1 = std::max(x1, q.x); y0 = std::min(y0, q.y); y1 = std::max(y1, q.y); }
+    GemSpec s = specFrom(n);
+    s.shape = "round";
+    if (s.cut == "diamond") s.cut = "brilliant";
+    s.W = x1 - x0;
+    s.L = y1 - y0;
+    s.depth = std::clamp(span / std::max(1e-6, std::min(s.W, s.L)) * 100, 15.0, 120.0);  // measured total depth
+    if (!n.flag("detail")) {
+      const double crownH = up ? zMax - gz : gz - zMin;
+      s.crown = std::clamp(crownH / std::min(s.W, s.L) * 100, 5.0, 40.0);  // measured crown height
+    }
+    s.custom = std::make_shared<std::vector<V2>>(resample(outline, 160));
+    char k[64];
+    size_t hsh = 0;
+    for (auto& q : *s.custom) hsh = hsh * 31 + std::hash<long long>()((long long)(q.x * 1000)) * 7 + std::hash<long long>()((long long)(q.y * 1000));
+    std::snprintf(k, sizeof k, "s%zx", hsh);
+    s.customKey = k;
+    // girdle centre: gz was measured along the scan's original axis, which z may now point against
+    const Frame f{cen + x * oc.x + y * oc.y + z * (up ? gz : -gz), x, y, z};
+    Output o;
+    o.kind = Kind::Gems;
+    o.autoSeat = n.flag("autoSeat");
+    o.gems.push_back({s, f, 0});
+    o.owns.insert(n.str("mesh"));  // the scan is replaced by the stone (hidden, kept in history)
+    return o;
+  };
+  return b;
+}
+
 BuilderDef gemsOnSurface() {
   BuilderDef b{"gemsOnSurface", "Gems on Surface", "Pavé", "Click on any metal to drop stones exactly where you want (Enter to finish). Each click adds one."};
   b.params = {ParamDef{"points", "Points (x y z nx ny nz; …)", PKind::Text}};

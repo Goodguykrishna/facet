@@ -551,6 +551,43 @@ int main(int argc, char** argv) {
       CHECK(count >= 4 && rr.stats.errors.empty(), "tapered baguettes fill the gap between two converging curves");
     }
 
+    // Scanned Gem Converter: a "scan" (a real gem's mesh, tilted and moved) comes back as the same stone
+    {
+      GemSpec real;
+      real.shape = "oval"; real.cut = resolveCut("diamond", "oval"); real.L = 8; real.W = 6; real.depth = 60;
+      const GemTemplate& rt = gemTemplate(real);
+      const double a = 0.6, b = 0.35;  // tilt it so the axes have to be found
+      std::string data;
+      for (size_t i = 0; i + 2 < rt.mesh.pos.size(); i += 3) {
+        double px = rt.mesh.pos[i], py = rt.mesh.pos[i + 1], pz = rt.mesh.pos[i + 2];
+        double y1 = py * std::cos(a) - pz * std::sin(a), z1 = py * std::sin(a) + pz * std::cos(a);
+        double x2 = px * std::cos(b) + z1 * std::sin(b), z2 = -px * std::sin(b) + z1 * std::cos(b);
+        data += numText(x2 + 10, 7) + " " + numText(y1 - 4, 7) + " " + numText(z2 + 2, 7) + " ";
+      }
+      data += "|";
+      for (auto t : rt.mesh.tri) data += std::to_string(t) + " ";
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      std::vector<Node> scan{mkN("m", "importedMesh", {{"data", data}}), mkN("g", "gemFromScan", {{"mesh", std::string("m")}})};
+      Graph sg;
+      Result sr = sg.evaluate(scan);
+      const Part* gp = nullptr;
+      for (auto& p : sr.parts) if (p.role == Part::Gem) gp = &p;
+      double L = 0, W = 0, D = 0, cz = 0;
+      if (gp) {
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (size_t i = 0; i + 2 < gp->mesh.pos.size(); i += 3) { x0 = std::min<double>(x0, gp->mesh.pos[i]); x1 = std::max<double>(x1, gp->mesh.pos[i]); y0 = std::min<double>(y0, gp->mesh.pos[i + 1]); y1 = std::max<double>(y1, gp->mesh.pos[i + 1]); z0 = std::min<double>(z0, gp->mesh.pos[i + 2]); z1 = std::max<double>(z1, gp->mesh.pos[i + 2]); }
+        L = std::max(x1 - x0, y1 - y0); W = std::min(x1 - x0, y1 - y0); D = z1 - z0;
+        cz = gp->frames.empty() ? 0 : dot(gp->frames[0].z, norm(V3{std::cos(a) * std::sin(b), -std::sin(a), std::cos(a) * std::cos(b)}));
+      }
+      std::printf("  scanned oval 8 × 6 × 3.6: came back %.2f × %.2f × %.2f mm, %.3f ct (real %.3f ct), table axis · true axis %.3f\n", L, W, D, gp ? gp->weight : 0, rt.carat, cz);
+      CHECK(gp && std::fabs(L - 8) < 0.15 && std::fabs(W - 6) < 0.15 && std::fabs(D - 3.6) < 0.3, "Scanned Gem: the converted stone has the scan's size and depth");
+      CHECK(cz > 0.999, "Scanned Gem: the table faces the way the scan's table did");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

@@ -114,7 +114,7 @@ BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); Bui
 // transform
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
 // free modelling
-BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem();
+BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem(); BuilderDef gemFromScan();
 BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();
 BuilderDef gemsBetweenCurves(); BuilderDef gemOffsetCurve(); BuilderDef pearlCup(); BuilderDef prongsOnSurface(); BuilderDef milgrain(); BuilderDef rope();
 BuilderDef objectsOnCurve(); BuilderDef curveOnObject(); BuilderDef outsideRingRail(); BuilderDef bendOp(); BuilderDef flowAlongCurve(); BuilderDef scoop();
