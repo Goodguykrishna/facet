@@ -217,6 +217,7 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   for (auto& n : nodes) {
     r.kinds[n.id] = outs[n.id]->kind;
     if (outs[n.id]->kind == Kind::Curve && outs[n.id]->curve && !outs[n.id]->curve->closed) r.openCurves.insert(n.id);
+    if (outs[n.id]->kind == Kind::Curve && outs[n.id]->curve) r.curveLength[n.id] = outs[n.id]->curve->length;  // Analyze ▸ Length
     if (outs[n.id]->error.empty()) if (auto h = handlesFor(n, *outs[n.id]); !h.empty()) r.handles[n.id] = std::move(h);
   }
   // auto-hide: inputs consumed by booleans / transforms (Matrix "Auto-Hide")

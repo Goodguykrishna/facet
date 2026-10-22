@@ -21,7 +21,7 @@ class Viewport : public QRhiWidget {
   Q_OBJECT
  public:
   enum class Shading { Material, Studio, Clay };
-  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness };
+  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness, Angle };
   enum class ViewKind { Top, Front, Right, Perspective };
   enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
@@ -180,6 +180,7 @@ class Viewport : public QRhiWidget {
   // tools
   Tool tool_ = Tool::Select;
   std::vector<facet::V3> pts_;
+  std::vector<facet::V3> anglePts_;  // the last measured angle (drawn until the next)
   facet::V3 hover_{};
   bool hoverOk_ = false;
   facet::V3 hoverN_{0, 0, 1};

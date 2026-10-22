@@ -105,6 +105,7 @@ struct Result {
   Mesh metalUnion;  // what goes to the printer
   std::map<std::string, Kind> kinds;  // actual output kind per node (transforms take their input's kind)
   std::set<std::string> openCurves;
+  std::map<std::string, double> curveLength;  // every curve step's true length (mm)
   std::map<std::string, std::vector<CtrlHandle>> handles;  // per node   // curve nodes whose curve is open (closed-only inputs reject them)
 };
 

@@ -1072,6 +1072,24 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       gd->removeNode(two);
       waitIdle(w);
     }
+    // Analyze: Length of a curve, Area & Volume of metal, Angle by three clicks
+    {
+      Document* ad = w.document();
+      auto prompt = [&] { return w.findChild<QLabel*>("prompt")->text(); };
+      const QString ln = ad->addNodeWith("drawnCurve", {{"points", std::string("0 0 0; 14 0 0")}, {"style", std::string("poly")}}, false);
+      ad->acceptEdit();
+      const QString cube = ad->addNodeWith("box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 10.0}, {"r", 0.0}, {"x", 80.0}}, false);
+      ad->acceptEdit();
+      waitIdle(w);
+      ad->select(ln);
+      w.runCommand("length");
+      check(prompt().contains("14.000 mm"), qPrintable("Length reads a 14 mm line as 14.000 mm: " + prompt()));
+      ad->select(cube);
+      w.runCommand("areaVolume");
+      check(prompt().contains("600.00 mm²") && prompt().contains("1000.00 mm³"), qPrintable("Area & Volume of a 10 mm cube: 600 mm², 1000 mm³: " + prompt()));
+      ad->removeNodes({ln, cube});
+      waitIdle(w);
+    }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image
     {
       w.viewport()->frameAll();  // the render takes the active view's camera

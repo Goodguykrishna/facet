@@ -1083,6 +1083,33 @@ void MainWindow::buildCommands() {
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
+  add("angle", "Angle", "angle", "Analyze", "Measure", false, "Click a point, the corner, then a point on the other side", [this] {
+    cancelCommand(); setToolAll(Viewport::Tool::Angle); setPrompt("Angle: click a point, then the corner, then a point on the other side");
+  });
+  add("length", "Length", "length", "Analyze", "Measure", false, "Length of the selected curves", [this] {
+    double total = 0;
+    int n = 0;
+    for (auto& id : doc_->selection()) if (auto it = doc_->result().curveLength.find(id.toStdString()); it != doc_->result().curveLength.end()) { total += it->second; n++; }
+    setPrompt(n ? QString("Length <b>%1 mm</b>  ·  %2 curve(s)").arg(total, 0, 'f', 3).arg(n) : QString("Length: select one or more curves first"));
+  });
+  add("areaVolume", "Area & Volume", "areaVolume", "Analyze", "Measure", false, "Surface area and volume of the selected metal (or all of it)", [this] {
+    const QStringList sel = doc_->selection();
+    double area = 0, vol = 0;
+    int parts = 0;
+    for (auto& p : doc_->result().parts) {
+      if (p.role != Part::Metal || (!sel.isEmpty() && !sel.contains(qs(p.nodeId)))) continue;
+      const auto& m = p.mesh;
+      for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+        const V3 a{m.pos[m.tri[t] * 3], m.pos[m.tri[t] * 3 + 1], m.pos[m.tri[t] * 3 + 2]}, b{m.pos[m.tri[t + 1] * 3], m.pos[m.tri[t + 1] * 3 + 1], m.pos[m.tri[t + 1] * 3 + 2]},
+                 c{m.pos[m.tri[t + 2] * 3], m.pos[m.tri[t + 2] * 3 + 1], m.pos[m.tri[t + 2] * 3 + 2]};
+        area += len(cross(b - a, c - a)) / 2;
+        vol += dot(a, cross(b, c)) / 6;  // signed tetrahedra from the origin: exact for a closed solid
+      }
+      parts++;
+    }
+    setPrompt(parts ? QString("Area <b>%1 mm²</b>   ·   Volume <b>%2 mm³</b>   ·   %3 %4").arg(area, 0, 'f', 2).arg(std::fabs(vol), 0, 'f', 2).arg(parts).arg(sel.isEmpty() ? "metal part(s), whole design" : "selected part(s)")
+                    : QString("Area & Volume: there is no metal to measure"));
+  });
   add("thickness", "Thickness", "thickness", "Analyze", "Measure", true, "Click any metal to read its wall thickness", [this] { cancelCommand(); setToolAll(Viewport::Tool::Thickness); setPrompt("Click on the metal to read its thickness"); });
   add("prodcheck", "Production Check", "production", "Analyze", "Check", true,
       "Walls, prongs, beads and stones against the limits for your casting or printing process", [this] { productionCheck(); }, true);

@@ -677,6 +677,12 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     seg(measureA_ - pf.x * k, measureA_ + pf.x * k, mc); seg(measureB_ - pf.x * k, measureB_ + pf.x * k, mc);
   }
   if (tool_ == Tool::Measure && pts_.size() == 1 && hoverOk_) seg(pts_[0], hover_, QVector4D(0.3f, 0.95f, 0.7f, 0.8f));
+  if (tool_ == Tool::Angle) {  // the two arms: picked so far, then to the mouse; the last measured angle stays drawn
+    const QVector4D ac(0.3f, 0.95f, 0.7f, 0.9f);
+    const auto& P = pts_.empty() ? anglePts_ : pts_;
+    for (size_t i = 0; i + 1 < P.size(); i++) seg(P[i], P[i + 1], ac);
+    if (!pts_.empty() && hoverOk_) seg(pts_.back(), hover_, QVector4D(0.3f, 0.95f, 0.7f, 0.6f));
+  }
   if ((tool_ == Tool::PlaceProngs || tool_ == Tool::Thickness) && hoverOk_) {
     V3 x = norm(std::fabs(hoverN_.z) < 0.95 ? facet::cross({0, 0, 1}, hoverN_) : facet::cross({0, 1, 0}, hoverN_)), y = facet::cross(hoverN_, x);
     loop(hover_ + hoverN_ * 0.02, x, y, tool_ == Tool::Thickness ? k * 0.6 : 0.35, tool_ == Tool::Thickness ? k * 0.6 : 0.35, accent, 32);
@@ -1307,6 +1313,18 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     default: {
       V3 q = hover_;
       if (!hoverOk_ && !planePoint(e->position(), q, !(e->modifiers() & Qt::AltModifier))) break;
+      if (tool_ == Tool::Angle) {  // Analyze ▸ Angle: start, vertex, end
+        pts_.push_back(q);
+        if (pts_.size() == 3) {
+          const V3 a = norm(pts_[0] - pts_[1]), b = norm(pts_[2] - pts_[1]);
+          const double deg = std::acos(std::clamp(dot(a, b), -1.0, 1.0)) / DEG;
+          anglePts_ = pts_;
+          emit measured(QString("Angle <b>%1°</b>   ·   (%2° the other way)").arg(deg, 0, 'f', 2).arg(360 - deg, 0, 'f', 2));
+          pts_.clear();
+        }
+        update();
+        break;
+      }
       if (tool_ == Tool::Measure) {
         pts_.push_back(q);
         if (pts_.size() == 2) {
