@@ -79,6 +79,16 @@ if(APPLE)
   set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
+# A development build calls itself "Facet Dev" with its own id, so it is never mistaken for the installed Facet in
+# Launchpad / Spotlight (macOS registers every app that runs). tools/package-mac.sh and CI package the real name.
+option(FACET_DEV_BUNDLE "Name the app Facet Dev (development builds)" OFF)
+if(FACET_DEV_BUNDLE)
+  set(FACET_BUNDLE_NAME "Facet Dev")
+  set(FACET_BUNDLE_ID in.facet.cad.dev)
+else()
+  set(FACET_BUNDLE_NAME Facet)
+  set(FACET_BUNDLE_ID in.facet.cad)
+endif()
 qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/main.cpp
   src/app/Document.cpp
@@ -110,8 +120,8 @@ qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/overlay.vert src/app/shaders/overlay.frag)
 set_target_properties(Facet PROPERTIES
   MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/cmake/Info.plist.in  # declares .facet documents
-  MACOSX_BUNDLE_GUI_IDENTIFIER in.facet.cad
-  MACOSX_BUNDLE_BUNDLE_NAME Facet
+  MACOSX_BUNDLE_GUI_IDENTIFIER ${FACET_BUNDLE_ID}
+  MACOSX_BUNDLE_BUNDLE_NAME ${FACET_BUNDLE_NAME}
   MACOSX_BUNDLE_ICON_FILE Facet.icns
   MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
   MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})

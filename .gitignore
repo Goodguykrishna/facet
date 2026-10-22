@@ -9,3 +9,6 @@ third_party/*
 !build/icon.png
 .DS_Store
 release/
+build-rel
+build.noindex/
+dist/

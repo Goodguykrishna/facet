@@ -1,11 +1,10 @@
 # Build and test Facet on Linux, macOS and Windows; package the macOS .dmg and the Windows installer; then install
 # each package on a fresh runner (no Qt, no build tools) and check it: launch, file association, save/open/export,
 # the UI self-test, and uninstall.
+# Run by hand only (Actions tab ▸ CI ▸ Run workflow, or `gh workflow run CI`): day-to-day builds and tests happen
+# locally (tools/package-mac.sh); this is for making the Windows installer and the all-Macs DMG for other people.
 name: CI
 on:
-  push:
-    branches: ['**']
-  pull_request:
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
