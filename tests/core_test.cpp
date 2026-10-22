@@ -725,6 +725,25 @@ int main(int argc, char** argv) {
       }
     }
 
+    // Mesh Repair: a cube broken like a bad export (loose triangles, some flipped, a duplicate, a hole) comes back solid
+    {
+      Mesh cube = fromManifold(manifold::Manifold::Cube({10, 10, 10}, true));
+      Mesh broken;
+      for (size_t t = 0; t + 2 < cube.tri.size(); t += 3) {
+        if (t / 3 == 5) continue;  // a hole
+        uint32_t base = uint32_t(broken.pos.size() / 3);
+        for (int k = 0; k < 3; k++) { uint32_t v = cube.tri[t + k]; broken.pos.insert(broken.pos.end(), {cube.pos[v * 3], cube.pos[v * 3 + 1], cube.pos[v * 3 + 2]}); }
+        if ((t / 3) % 3 == 1) broken.tri.insert(broken.tri.end(), {base, base + 2, base + 1});  // flipped
+        else broken.tri.insert(broken.tri.end(), {base, base + 1, base + 2});
+        if (t / 3 == 2) broken.tri.insert(broken.tri.end(), {base, base + 1, base + 2});  // duplicate
+      }
+      std::string report;
+      Mesh fixed = repairMesh(broken, report);
+      manifold::Manifold mf = toManifold(fixed);
+      std::printf("  mesh repair: %s → %s, %.1f mm³\n", report.c_str(), mf.Status() == manifold::Manifold::Error::NoError ? "solid" : "NOT solid", volume(fixed));
+      CHECK(mf.Status() == manifold::Manifold::Error::NoError && std::fabs(volume(fixed) - 1000) < 1, "Mesh Repair closes and orients a broken cube (1000 mm³)");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

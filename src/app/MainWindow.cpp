@@ -1090,6 +1090,32 @@ void MainWindow::buildCommands() {
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
+  // MatrixGold's Mesh category and the Manufacturing tools
+  add("meshRepair", "Mesh Repair", "meshRepair", "Mesh", "Repair", true, "Pick an imported mesh or scan: welded, broken faces removed, winding fixed, holes closed", b("meshRepair"));
+  add("meshReduce", "Reduce Mesh", "meshReduce", "Mesh", "Repair", true, "Pick a solid: fewer triangles within a tolerance (smaller files)", b("meshReduce"));
+  add("meshCheck", "Check Mesh", "meshCheck", "Mesh", "Repair", true, "Is the selected mesh (or everything) a closed solid? Holes, open edges, pieces", [this] {
+    const QStringList sel = doc_->selection();
+    QStringList lines;
+    for (auto& p : doc_->result().parts) {
+      if (p.role != Part::Metal || (!sel.isEmpty() && !sel.contains(qs(p.nodeId)))) continue;
+      std::map<std::pair<uint32_t, uint32_t>, int> uses;
+      for (size_t t = 0; t + 2 < p.mesh.tri.size(); t += 3)
+        for (int k = 0; k < 3; k++) { uint32_t a = p.mesh.tri[t + k], c = p.mesh.tri[t + (k + 1) % 3]; uses[{std::min(a, c), std::max(a, c)}]++; }
+      int open = 0, over = 0;
+      for (auto& [e, u] : uses) { open += u == 1; over += u > 2; }
+      Node* n = doc_->node(qs(p.nodeId));
+      lines << QString("<b>%1</b>: %2 triangles, %3").arg(n ? qs(n->name).toHtmlEscaped() : qs(p.nodeId)).arg(p.mesh.tris())
+                   .arg(open || over ? QString("<span style='color:#ff8a7a'>%1 open edge(s), %2 over-shared</span> → Mesh Repair").arg(open).arg(over) : QString("closed solid ✓"));
+    }
+    setPrompt(lines.isEmpty() ? QString("Check Mesh: no metal to check") : lines.join("  ·  "));
+  });
+  add("sprue", "Sprue", "sprue", "Tools", "Manufacturing", false, "Click on the metal where each casting sprue goes, Enter when done", [this] {
+    cancelCommand();
+    pending_ = Pending{"sprue"};
+    setToolAll(Viewport::Tool::PlaceProngs);
+    setPrompt("Sprue: click on the metal where each sprue goes, Enter when done");
+  });
+  add("ringSupport", "Ring Rail Support", "ringSupport", "Tools", "Manufacturing", false, "Pick the ring rail: spokes across the finger hole that keep a printed ring round", b("ringSupport"));
   // MatrixGold's Dimension category: values that stay in the design and update with it
   add("dimLinear", "Linear", "dimLinear", "Dimension", "Dimension", true, "Click two points, then where the dimension line goes", [this] { startDraw(Viewport::Tool::DimLinear, "dimension", "Linear dimension: click the two points, then where the line goes"); });
   add("dimAngle", "Angle", "dimAngle", "Dimension", "Dimension", true, "Click a point, the corner, then a point on the other side", [this] { startDraw(Viewport::Tool::DimAngle, "dimension", "Angle dimension: a point, the corner, then a point on the other side"); });
@@ -1473,7 +1499,7 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
   if (!pending_) return;
   const std::string type = pending_->type;
-  if (type != "gemsOnSurface" && type != "prongsOnSurface") return;
+  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue") return;
   QString pt = QString("%1 %2 %3 %4 %5 %6").arg(h.x, 0, 'g', 7).arg(h.y, 0, 'g', 7).arg(h.z, 0, 'g', 7).arg(n.x, 0, 'g', 6).arg(n.y, 0, 'g', 6).arg(n.z, 0, 'g', 6);
   if (placingNode_.isEmpty() || !doc_->node(placingNode_)) {
     auto params = pending_->params;
@@ -1484,7 +1510,7 @@ void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
     doc_->setParam(placingNode_, "points", (cur.empty() ? "" : cur + "; ") + pt.toStdString());
   }
   int count = int(QString::fromStdString(doc_->node(placingNode_)->str("points")).count(';')) + 1;
-  setPrompt(QString("%1 %2%3 placed. Keep clicking on the metal, Enter when done").arg(count).arg(type == "gemsOnSurface" ? "stone" : "prong").arg(count == 1 ? "" : "s"));
+  setPrompt(QString("%1 %2%3 placed. Keep clicking on the metal, Enter when done").arg(count).arg(type == "gemsOnSurface" ? "stone" : type == "sprue" ? "sprue" : "prong").arg(count == 1 ? "" : "s"));
 }
 
 void MainWindow::buildToolbar() {
