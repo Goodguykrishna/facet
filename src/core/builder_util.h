@@ -119,6 +119,7 @@ BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); Bui
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
 // free modelling
 BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem(); BuilderDef gemFromScan(); BuilderDef shank(); BuilderDef galleryRail(); BuilderDef underBezel(); BuilderDef bangleRail(); BuilderDef matchingBand(); BuilderDef paveCutter(); BuilderDef dimension(); BuilderDef meshRepair(); BuilderDef meshReduce(); BuilderDef sprue(); BuilderDef ringSupport();
+BuilderDef filletCorners(); BuilderDef blendCurves(); BuilderDef curveFrom2Views(); BuilderDef projectCurve(); BuilderDef changeSeam(); BuilderDef rebuildCurve(); BuilderDef flipCurve();
 Mesh repairMesh(const Mesh& in, std::string& report);
 BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();
 BuilderDef gemsBetweenCurves(); BuilderDef gemOffsetCurve(); BuilderDef pearlCup(); BuilderDef prongsOnSurface(); BuilderDef milgrain(); BuilderDef rope();

@@ -744,6 +744,36 @@ int main(int argc, char** argv) {
       CHECK(mf.Status() == manifold::Manifold::Error::NoError && std::fabs(volume(fixed) - 1000) < 1, "Mesh Repair closes and orients a broken cube (1000 mm³)");
     }
 
+    // Curve tools: Fillet Corners, Blend, Curve from 2 Views, Project, Change Seam, Rebuild, Flip
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      using S = std::string;
+      std::vector<Node> ns{mkN("sq", "rectangle", {{"w", 10.0}, {"h", 10.0}, {"r", 0.0}}), mkN("f", "filletCorners", {{"curve", S("sq")}, {"radius", 1.0}}),
+                           mkN("a", "drawnCurve", {{"points", S("0 20 0; 10 20 0")}, {"style", S("poly")}}), mkN("b", "drawnCurve", {{"points", S("20 25 0; 30 25 0")}, {"style", S("poly")}}),
+                           mkN("bl", "blendCurves", {{"a", S("a")}, {"b", S("b")}}),
+                           mkN("top", "drawnCurve", {{"points", S("0 40 0; 10 40 0")}, {"style", S("poly")}}), mkN("front", "drawnCurve", {{"points", S("0 0 0; 10 0 10")}, {"style", S("poly")}}),
+                           mkN("c2", "curveFrom2Views", {{"top", S("top")}, {"front", S("front")}}),
+                           mkN("box", "box", {{"sx", 20.0}, {"sy", 20.0}, {"sz", 4.0}, {"z", 50.0}, {"x", 50.0}, {"y", 50.0}}),
+                           mkN("ln", "drawnCurve", {{"points", S("45 50 70; 55 50 70")}, {"style", S("poly")}}), mkN("pr", "projectCurve", {{"curve", S("ln")}, {"target", S("box")}}),
+                           mkN("seam", "changeSeam", {{"curve", S("sq")}, {"at", 0.5}}), mkN("rb", "rebuildCurve", {{"curve", S("a")}, {"count", 10.0}}), mkN("fl", "flipCurve", {{"curve", S("a")}})};
+      Graph cg;
+      Result cr = cg.evaluate(ns);
+      for (auto& e : cr.stats.errors) std::printf("  curve tool error: %s\n", e.c_str());
+      auto L = [&](const char* id) { auto it = cr.curveLength.find(id); return it == cr.curveLength.end() ? -1.0 : it->second; };
+      std::printf("  fillet: %.3f mm (exact %.3f) · blend %.2f · 2-views %.2f (exact %.2f) · project %.2f · seam %.2f · rebuild %.2f · flip %.2f\n", L("f"), 32 + 2 * PI,
+                  L("bl"), L("c2"), std::sqrt(200.0), L("pr"), L("seam"), L("rb"), L("fl"));
+      CHECK(cr.stats.errors.empty(), "every curve tool builds");
+      CHECK(std::fabs(L("f") - (32 + 2 * PI)) < 0.05, "Fillet Corners rounds a 10 mm square at r 1: 32 + 2π mm");
+      CHECK(L("bl") > 10.5 && L("bl") < 16, "Blend Curves joins the ends smoothly");
+      CHECK(std::fabs(L("c2") - std::sqrt(200.0)) < 0.05, "Curve from 2 Views: a flat line and a 45° line make a 3D diagonal");
+      CHECK(std::fabs(L("pr") - 10) < 0.05, "Project drops a line onto the metal at the same length");
+      CHECK(std::fabs(L("seam") - 40) < 0.05 && std::fabs(L("fl") - 10) < 1e-6, "Change Seam and Flip keep the length");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

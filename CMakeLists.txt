@@ -35,6 +35,7 @@ add_library(facet_core STATIC
   src/core/builders_more.cpp
   src/core/builders_annot.cpp
   src/core/builders_mesh.cpp
+  src/core/builders_curves2.cpp
   src/core/handles.cpp
   src/core/analysis.cpp
   src/core/exchange.cpp

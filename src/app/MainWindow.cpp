@@ -1049,6 +1049,13 @@ void MainWindow::buildCommands() {
   add("ellipse", "Ellipse", "ellipse", "Curve", "Draw", false, "Centre, then a corner", b("ellipse"));
   add("rectangle", "Rectangle", "rectangle", "Curve", "Draw", false, "Corner to corner", b("rectangle"));
   add("polygon", "Polygon", "polygon", "Curve", "Draw", false, "Centre, then a corner", b("polygon"));
+  add("filletCorners", "Fillet Corners", "filletCorners", "Curve", "Edit", false, "Round every sharp corner of a curve to a radius", b("filletCorners"));
+  add("blendCurves", "Blend Curves", "blendCurves", "Curve", "Edit", false, "A smooth curve joining the ends of two curves", b("blendCurves"));
+  add("curveFrom2Views", "Curve from 2 Views", "curveFrom2Views", "Curve", "Edit", false, "A 3D curve from one drawn in Top and one drawn in Front", b("curveFrom2Views"));
+  add("projectCurve", "Project", "projectCurve", "Curve", "Edit", false, "Drop a curve onto the metal's surface", b("projectCurve"));
+  add("changeSeam", "Change Seam", "changeSeam", "Curve", "Edit", false, "Move where a closed curve starts", b("changeSeam"));
+  add("rebuildCurve", "Rebuild", "rebuildCurve", "Curve", "Edit", false, "Even, smooth points (clean up a hand-drawn or imported curve)", b("rebuildCurve"));
+  add("flipCurve", "Flip", "flipCurve", "Curve", "Edit", false, "Reverse a curve's direction", b("flipCurve"));
   add("offsetCurve", "Offset", "offsetCurve", "Curve", "Edit", true, "Parallel copy of a closed curve", b("offsetCurve"));
   add("curveOnObject", "Curve on Object", "curveOnObject", "Curve", "Edit", false, "Project a curve onto a surface", b("curveOnObject"));
   // SOLIDS
