@@ -1,6 +1,8 @@
 // Transform (Matrix "Transform"): every operation keeps parametric history and works on curves, solids and gems.
 #include "builder_util.h"
 
+#include <sstream>
+
 namespace facet {
 using namespace bu;
 
@@ -133,6 +135,112 @@ BuilderDef taperOp() {
                   p.x = cx + (p.x - cx) * s;
                   p.y = cy + (p.y - cy) * s;
                 });
+}
+
+BuilderDef shearOp() {
+  return deform("shear", "Shear", "Pick a solid: slant it, the top moving sideways while the bottom stays (MatrixGold Shear)",
+                {num("angle", "Slant", -75, 75, 0.5, "°"), pick("dir", "Toward", {{"x", "X"}, {"y", "Y"}})}, {{"angle", 20.0}, {"dir", std::string("x")}},
+                [](manifold::vec3& p, V3 lo, V3, const Node& n) {
+                  const double k = std::tan(n.num("angle") * DEG) * (p.z - lo.z);
+                  if (n.str("dir") == "y") p.y += k; else p.x += k;
+                });
+}
+
+// MatrixGold 4.0 Mirror Cutter: keep one side of a plane, mirror it to the other, so the two halves meet exactly
+BuilderDef mirrorCutter() {
+  BuilderDef b{"mirrorCutter", "Mirror Cutter", "Cutters", "Pick a solid: cut at a plane, the kept half mirrored onto the other side (perfectly symmetric pieces)"};
+  b.params = {ref("input", "Solid", Kind::Solid), pick("axis", "Mirror across", {{"x", "X = 0 (left ↔ right)"}, {"y", "Y = 0 (front ↔ back)"}, {"z", "Z = 0 (up ↔ down)"}}),
+              flag("keepPlus", "Keep the + side", "Off: keep the − side"), num("offset", "Plane position", -50, 50, 0.01, "mm"), flag("hideInput", "Hide the original"), metalParam()};
+  b.defaults = {{"input", std::string()}, {"axis", std::string("x")}, {"keepPlus", true}, {"offset", 0.0}, {"hideInput", true}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("input"), Kind::Solid, err);
+    if (!in) return fail("pick a solid (" + err + ")");
+    const std::string ax = n.str("axis");
+    const manifold::vec3 normal = ax == "x" ? manifold::vec3{1, 0, 0} : ax == "y" ? manifold::vec3{0, 1, 0} : manifold::vec3{0, 0, 1};
+    const double off = n.num("offset");
+    manifold::Manifold m = toManifold(in->solid);
+    auto halves = m.SplitByPlane(n.flag("keepPlus") ? normal : -normal, n.flag("keepPlus") ? off : -off);
+    manifold::Manifold kept = halves.first;
+    if (kept.IsEmpty()) return fail("nothing on that side of the plane");
+    // mirror the kept half across the plane (move the plane to the origin, mirror, move back)
+    manifold::vec3 shift = normal * off;
+    manifold::Manifold mirrored = kept.Translate(-shift).Mirror(normal).Translate(shift);
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(kept + mirrored);
+    return o;
+  };
+  return b;
+}
+
+// MatrixGold Cut to Ring Rail: everything inside the finger hole is cut away (heads, galleries poking through)
+BuilderDef cutToRail() {
+  BuilderDef b{"cutToRail", "Cut to Ring Rail", "Cutters", "Pick the solid and the ring rail: whatever pokes into the finger hole is cut away (comfort fit option)"};
+  b.params = {ref("input", "Solid", Kind::Solid), ref("rail", "Ring rail", Kind::Curve), num("clear", "Extra clearance", 0, 2, 0.01, "mm"),
+              flag("comfort", "Comfort fit", "A gently rounded inside instead of a straight cylinder"), flag("hideInput", "Hide the original"), metalParam()};
+  b.defaults = {{"input", std::string()}, {"rail", std::string()}, {"clear", 0.0}, {"comfort", false}, {"hideInput", true}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("input"), Kind::Solid, err);
+    auto rail = c.input(n.str("rail"), Kind::Curve, err);
+    if (!in || !rail) return fail("pick the solid and the ring rail (" + err + ")");
+    const V3 ctr = rail->curve->centroid;
+    const double r = len(rail->curve->at(0) - ctr) + n.num("clear");
+    // the finger: a long cylinder along Y (the ring rail stands in the Front view); comfort fit bulges in the middle
+    manifold::Manifold finger = n.flag("comfort")
+                                    ? manifold::Manifold::Hull({manifold::Manifold::Cylinder(60, r, r, 128, true), manifold::Manifold::Sphere(r * 1.04, 96).Scale({1, 1, 0.12})})
+                                    : manifold::Manifold::Cylinder(60, r, r, 128, true);
+    finger = finger.Rotate(90, 0, 0).Translate(mv(ctr));
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(toManifold(in->solid) - finger);
+    return o;
+  };
+  return b;
+}
+
+// MatrixGold Object on Surface: copies of any object (a prong, a bead, a motif) where you click on the metal
+BuilderDef objectsOnSurface() {
+  BuilderDef b{"objectsOnSurface", "Object on Surface", "Solids", "Pick the object (made at the origin, standing up Z), then click on the metal where copies go"};
+  b.params = {ref("object", "Object", Kind::None), ParamDef{"points", "Points (x y z nx ny nz; …)", PKind::Text}, num("scale", "Scale", 0.05, 20, 0.01),
+              num("spin", "Spin", -180, 180, 1, "°"), num("sink", "Sink into the surface", -5, 5, 0.01, "mm"), flag("hideInput", "Hide the original")};
+  b.defaults = {{"object", std::string()}, {"points", std::string()}, {"scale", 1.0}, {"spin", 0.0}, {"sink", 0.0}, {"hideInput", true}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("object"), Kind::None, err);
+    if (!in) return fail("pick the object to place (" + err + ")");
+    std::vector<std::pair<V3, V3>> pts;
+    {
+      std::string t = n.str("points");
+      for (auto& ch : t) if (ch == ';') ch = '\n';
+      std::stringstream ss(t);
+      std::string line;
+      while (std::getline(ss, line)) {
+        std::stringstream ls(line);
+        V3 p, nn{0, 0, 1};
+        if (!(ls >> p.x >> p.y >> p.z)) continue;
+        if (!(ls >> nn.x >> nn.y >> nn.z)) nn = {0, 0, 1};
+        pts.push_back({p, norm(nn)});
+      }
+    }
+    if (pts.empty()) return fail("click on the metal where the copies go");
+    if (auto why = tooManyCopies(int(pts.size()), *in); !why.empty()) return fail(why);
+    std::vector<Output> parts;
+    for (auto& [p, nn] : pts) {
+      const V3 x = norm(std::fabs(nn.z) < 0.95 ? cross({0, 0, 1}, nn) : cross({0, 1, 0}, nn));
+      Frame f{p - nn * n.num("sink"), x, cross(nn, x), nn};
+      parts.push_back(transformOutput(*in, f.spin(n.num("spin")), n.num("scale"), false));
+    }
+    Output o = combine(parts);
+    return o;
+  };
+  return b;
 }
 
 }  // namespace facet

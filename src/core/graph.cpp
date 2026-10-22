@@ -223,7 +223,7 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
   // auto-hide: inputs consumed by booleans / transforms (Matrix "Auto-Hide")
   std::set<std::string> hidden;
   for (auto& n : nodes) {
-    if (n.flag("hideInput")) hidden.insert(n.str("input"));
+    if (n.flag("hideInput")) { hidden.insert(n.str("input")); if (n.p.count("object")) hidden.insert(n.str("object")); }
     if (n.type == "boolean" && n.flag("hideInputs")) { hidden.insert(n.str("a")); for (auto& id : n.list("b")) hidden.insert(id); }
   }
   // seat cutters of every auto-seat gem node, and finger-hole cylinders of every ring rail

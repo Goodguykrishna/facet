@@ -154,7 +154,6 @@ BuilderDef meshRepair() {
     manifold::Manifold mf = toManifold(fixed);
     if (mf.Status() != manifold::Manifold::Error::NoError || mf.IsEmpty()) return fail("still not a closed solid after repair (" + report + ")");
     Output o = metalOut(n, fromManifold(mf));
-    if (n.flag("hideInput")) o.owns.insert(n.str("input"));
     return o;
   };
   return b;
@@ -172,7 +171,6 @@ BuilderDef meshReduce() {
     manifold::Manifold m = toManifold(in->solid);
     if (m.Status() != manifold::Manifold::Error::NoError) return fail("not a closed solid: run Mesh Repair first");
     Output o = metalOut(n, fromManifold(m.Simplify(n.num("tolerance"))));
-    if (n.flag("hideInput")) o.owns.insert(n.str("input"));
     return o;
   };
   return b;

@@ -1097,6 +1097,45 @@ void MainWindow::buildCommands() {
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
+  add("cone", "Cone", "cone", "Solid", "Primitives", false, "A cone (a cylinder whose top closes to a point)", [this] { runBuilder("cylinder", {{"d1", 8.0}, {"d2", 0.0}, {"h", 10.0}}); });
+  add("objectsOnSurface", "Object on Surface", "objectsOnSurface", "Solid", "Along Curves", false, "Select the object (made at the origin, standing up), then click on the metal where copies go", [this] {
+    cancelCommand();
+    const QString obj = doc_->selected();
+    if (obj.isEmpty()) { setPrompt("Object on Surface: select the object to place first (make it at the origin, standing up Z)"); return; }
+    pending_ = Pending{"objectsOnSurface", {{"object", obj.toStdString()}}};
+    setToolAll(Viewport::Tool::PlaceProngs);
+    setPrompt("Object on Surface: click on the metal wherever a copy goes, Enter when done");
+  });
+  add("shear", "Shear", "shear", "Transform", "Deform", false, "Slant a solid: the top moves sideways, the bottom stays", b("shear"));
+  add("centerObjects", "Center Objects", "centerObjects", "Transform", "Position", false, "Move the selection so its middle sits on the world centre (0, 0, 0)", [this] {
+    const QStringList sel = doc_->selection();
+    if (sel.isEmpty()) { setPrompt("Center Objects: select something first"); return; }
+    V3 lo, hi;
+    if (!view_ || !view_->boundsOf(sel, lo, hi)) return;
+    const V3 c = (lo + hi) * 0.5;
+    for (auto& id : sel)
+      if (Node* n = doc_->node(id)) {
+        double sc; bool ident;
+        Frame f = nodeXform(*n, sc, ident);
+        f.o = f.o - c;
+        doc_->setParams(id, {{"_xf", xformString(f)}, {"_s", sc}});
+      }
+    setPrompt(QString("Centred: moved %1, %2, %3 mm").arg(-c.x, 0, 'f', 3).arg(-c.y, 0, 'f', 3).arg(-c.z, 0, 'f', 3));
+  });
+  add("mirrorCutter", "Mirror Cutter", "mirrorCutter", "Cutters", "Split", false, "Cut a solid at a plane and mirror the kept half: perfectly symmetric", b("mirrorCutter"));
+  add("cutToRail", "Cut to Ring Rail", "cutToRail", "Cutters", "Split", false, "Cut away whatever pokes into the finger hole (optional comfort fit)", b("cutToRail"));
+  add("ringResizer", "Ring Resizer", "ringResizer", "Tools", "Ring Rails", false, "Change the finger size of the whole ring: every ring rail, and everything built on it, follows", [this] {
+    QStringList rails;
+    for (auto& n : doc_->nodes()) if (n.type == "ringRail") rails << qs(n.id);
+    if (rails.isEmpty()) { setPrompt("Ring Resizer: this design has no ring rail"); return; }
+    Node* r0 = doc_->node(rails.first());
+    const SizeSystem& sys = sizeSystem(r0->str("region"));
+    bool ok = false;
+    const double size = QInputDialog::getDouble(this, "Ring Resizer", QString("New finger size (%1):").arg(qs(sys.label)), r0->num("size"), sys.min, sys.max, 2, &ok);
+    if (!ok) return;
+    doc_->setParamOn(rails, "size", size);
+    setPrompt(QString("Resized to %1 %2: the ring rebuilt around the new size").arg(qs(sys.label)).arg(size));
+  });
   // MatrixGold's Mesh category and the Manufacturing tools
   add("meshRepair", "Mesh Repair", "meshRepair", "Mesh", "Repair", true, "Pick an imported mesh or scan: welded, broken faces removed, winding fixed, holes closed", b("meshRepair"));
   add("meshReduce", "Reduce Mesh", "meshReduce", "Mesh", "Repair", true, "Pick a solid: fewer triangles within a tolerance (smaller files)", b("meshReduce"));
@@ -1506,7 +1545,7 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
   if (!pending_) return;
   const std::string type = pending_->type;
-  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue") return;
+  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue" && type != "objectsOnSurface") return;
   QString pt = QString("%1 %2 %3 %4 %5 %6").arg(h.x, 0, 'g', 7).arg(h.y, 0, 'g', 7).arg(h.z, 0, 'g', 7).arg(n.x, 0, 'g', 6).arg(n.y, 0, 'g', 6).arg(n.z, 0, 'g', 6);
   if (placingNode_.isEmpty() || !doc_->node(placingNode_)) {
     auto params = pending_->params;

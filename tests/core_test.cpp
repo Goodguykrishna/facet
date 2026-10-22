@@ -774,6 +774,32 @@ int main(int argc, char** argv) {
       CHECK(std::fabs(L("seam") - 40) < 0.05 && std::fabs(L("fl") - 10) < 1e-6, "Change Seam and Flip keep the length");
     }
 
+    // Shear (volume kept), Mirror Cutter (both halves equal), Cut to Ring Rail (nothing left in the finger hole), Object on Surface
+    {
+      auto mkN = [](std::string id, std::string type, std::map<std::string, Value> over) {
+        Node nn{id, type, id, true, builder(type)->defaults};
+        for (auto& [k, v] : over) nn.p[k] = v;
+        return nn;
+      };
+      using S = std::string;
+      auto volOf = [](const Result& r, const char* id) { double v = 0; for (auto& p : r.parts) if (p.nodeId == id && p.role == Part::Metal) v += volume(p.mesh); return v; };
+      Graph g1;
+      Result r1 = g1.evaluate({mkN("b", "box", {{"sx", 10.0}, {"sy", 4.0}, {"sz", 10.0}, {"r", 0.0}, {"z", 5.0}}), mkN("s", "shear", {{"input", S("b")}, {"angle", 30.0}})});
+      CHECK(std::fabs(volOf(r1, "s") - 400) < 1, "Shear slants a box and keeps its volume (400 mm³)");
+      Graph g2;  // an off-centre box across X = 0: the + side mirrored makes a symmetric piece
+      Result r2 = g2.evaluate({mkN("b", "box", {{"sx", 10.0}, {"sy", 4.0}, {"sz", 4.0}, {"r", 0.0}, {"x", 2.0}}), mkN("m", "mirrorCutter", {{"input", S("b")}, {"axis", S("x")}})});
+      CHECK(std::fabs(volOf(r2, "m") - 2 * 7 * 16) < 1, "Mirror Cutter keeps the + side (7 mm) and mirrors it: 224 mm³");
+      Graph g3;  // a plate right across the finger hole: Cut to Ring Rail leaves only what is outside the finger
+      Result r3 = g3.evaluate({mkN("r", "ringRail", {}), mkN("p", "box", {{"sx", 30.0}, {"sy", 2.0}, {"sz", 30.0}, {"r", 0.0}}), mkN("c", "cutToRail", {{"input", S("p")}, {"rail", S("r")}})});
+      double minR = 1e9;
+      for (auto& p : r3.parts) if (p.nodeId == "c") for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) minR = std::min(minR, std::hypot(double(p.mesh.pos[i]), double(p.mesh.pos[i + 2])));
+      std::printf("  shear %.1f · mirror cutter %.1f · cut to rail: nearest metal %.3f mm from the finger axis\n", volOf(r1, "s"), volOf(r2, "m"), minR);
+      CHECK(minR > 8.6, "Cut to Ring Rail: no metal left inside the finger hole (US 7: r 8.66 mm)");
+      Graph g4;
+      Result r4 = g4.evaluate({mkN("o", "sphere", {{"d", 1.0}}), mkN("os", "objectsOnSurface", {{"object", S("o")}, {"points", S("0 0 5 0 0 1; 3 0 5 0 0 1; 6 0 5 1 0 0")}})});
+      CHECK(r4.stats.errors.empty() && std::fabs(volOf(r4, "os") - 3 * 4.0 / 3 * PI * 0.125) < 0.05, "Object on Surface places one copy per click");
+    }
+
     // what a designer builds by hand: every stone's setting must be fused to the ring or pendant, never floating
     {
       auto mk = [](std::string id, std::string type, std::map<std::string, Value> over) {

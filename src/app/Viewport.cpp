@@ -1602,3 +1602,16 @@ bool Viewport::cpInsert(QPointF p) {
   emit textParamEdited(id, "points", pointsText(pts, f, sc), false);
   return true;
 }
+
+bool Viewport::boundsOf(const QStringList& ids, V3& lo, V3& hi) const {
+  lo = {1e18, 1e18, 1e18};
+  hi = {-1e18, -1e18, -1e18};
+  bool any = false;
+  auto grow = [&](V3 p) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; any = true; };
+  for (auto& p : doc_->result().parts) {
+    if (!ids.contains(QString::fromStdString(p.nodeId))) continue;
+    if (p.role == Part::Line) for (size_t i = 0; i + 2 < p.lines.size(); i += 3) grow({p.lines[i], p.lines[i + 1], p.lines[i + 2]});
+    else for (auto& f : p.role == Part::Gem ? p.frames : std::vector<Frame>{Frame{}}) for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) grow(f.apply({p.mesh.pos[i], p.mesh.pos[i + 1], p.mesh.pos[i + 2]}));
+  }
+  return any;
+}

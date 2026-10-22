@@ -50,6 +50,8 @@ class Viewport : public QRhiWidget {
   void setOsnap(int mask) { osnap_ = mask; update(); }
   int osnap() const { return osnap_; }
   bool snapPoint(QPointF mouse, facet::V3& out, QString& label);
+  /** Bounding box of these objects' drawn geometry (false: nothing drawn). */
+  bool boundsOf(const QStringList& ids, facet::V3& lo, facet::V3& hi) const;
   /** Tests: pretend these points have been clicked by the drawing tool (Perp / Tan measure from the last). */
   void setDrawnPoints(const std::vector<facet::V3>& p) { pts_ = p; }
   /** Project: snapped points drop onto the construction plane. SmartTrack: alignment lines through recent snap points. */
