@@ -109,7 +109,7 @@ void QuickCommandsPanel::setRecent(const std::vector<Command>& cmds, const QStri
         auto* b = new QToolButton;
         b->setObjectName("quickCmd");
         b->setIcon(c.icon);
-        b->setIconSize(QSize(20, 20));
+        b->setIconSize(QSize(28, 28));
         b->setText(c.label);
         b->setToolButtonStyle(Qt::ToolButtonIconOnly);
         b->setToolTip("<b>" + c.label + "</b> (recent)<br>" + c.tip + "<br><i>Shift-click: last time's values</i>");
@@ -132,7 +132,7 @@ void QuickCommandsPanel::build(const std::vector<Command>& cmds, const QStringLi
     auto* b = new QToolButton;
     b->setObjectName("quickCmd");
     b->setIcon(c.icon);
-    b->setIconSize(QSize(20, 20));
+    b->setIconSize(QSize(28, 28));
     b->setText(c.label);
     b->setToolButtonStyle(Qt::ToolButtonIconOnly);
     b->setToolTip("<b>" + c.label + "</b><br>" + c.tip);

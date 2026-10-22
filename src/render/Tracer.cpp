@@ -194,11 +194,11 @@ static void buildBvh(Scene& sc) {
   sc.tris.swap(ordered);
 }
 
-std::shared_ptr<const Scene> buildScene(const Result& r) {
+std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools) {
   auto sc = std::make_shared<Scene>();
   std::map<std::string, uint32_t> matOf;
   auto material = [&](const Part& p) {
-    const std::string key = (p.role == Part::Gem ? "s:" : "m:") + p.material;
+    const std::string key = (p.role == Part::Gem ? "s:" : p.role == Part::Tool ? "t:" : "m:") + p.material;
     if (auto it = matOf.find(key); it != matOf.end()) return it->second;
     Material m{};
     if (p.role == Part::Gem) {
@@ -208,6 +208,10 @@ std::shared_ptr<const Scene> buildScene(const Result& r) {
       m.dispersion = float(s.disp);
       m.color = lin(s.color);
       m.absorbs = (s.color & 0xffffff) != 0xffffff;  // colourless stones (diamond, moissanite, CZ…) stay clear
+    } else if (p.role == Part::Tool) {
+      m.kind = Material::Metal;
+      m.color = F3{0.8f, 0.14f, 0.1f};
+      m.roughness = 0.18f;
     } else {
       m.kind = Material::Metal;
       m.color = lin(metal(p.material).color);
@@ -217,7 +221,7 @@ std::shared_ptr<const Scene> buildScene(const Result& r) {
     return matOf[key] = uint32_t(sc->mats.size() - 1);
   };
   for (const Part& p : r.parts) {
-    if (p.role == Part::Metal) addMesh(*sc, p.mesh, Frame{}, material(p), true);
+    if (p.role == Part::Metal || (withTools && p.role == Part::Tool)) addMesh(*sc, p.mesh, Frame{}, material(p), true);
     else if (p.role == Part::Gem) for (const Frame& f : p.frames) addMesh(*sc, p.mesh, f, material(p), false);
   }
   if (!sc->tris.empty()) buildBvh(*sc);
@@ -329,16 +333,18 @@ static float fresnelDielectric(float cosI, float eta) {  // eta = n_i / n_t
   return 0.5f * (rs * rs + rp * rp);
 }
 
-static F3 radiance(const Scene& sc, F3 o, F3 d, const Settings& s, Rng& rng) {
+static F3 radiance(const Scene& sc, F3 o, F3 d, const Settings& s, Rng& rng, bool* hitPiece = nullptr) {
   F3 L{0, 0, 0}, T{1, 1, 1};
   int channel = -1;          // after the first dispersive stone: this path carries one colour (×3 to stay unbiased)
   bool insideStone = false;
   for (int depth = 0; depth < s.maxDepth; depth++) {
     Hit h = intersect(sc, o, d);
     if (h.tri == ~0u) {
+      if (depth == 0 && s.transparent) break;  // icons: nothing behind the piece
       L = L + T * (depth == 0 ? background(d, s.studio) : environment(d, s.studio));
       break;
     }
+    if (depth == 0 && hitPiece) *hitPiece = true;
     const Tri& t = sc.tris[h.tri];
     const Material& m = sc.mats[t.mat];
     F3 p = o + d * h.t;
@@ -403,9 +409,10 @@ static F3 radiance(const Scene& sc, F3 o, F3 d, const Settings& s, Rng& rng) {
   return L;
 }
 
-bool tracePass(const Scene& sc, const Settings& s, int pass, std::vector<float>& accum, const std::atomic<bool>& cancel) {
+bool tracePass(const Scene& sc, const Settings& s, int pass, std::vector<float>& accum, const std::atomic<bool>& cancel, std::vector<float>* coverage) {
   const int W = s.width, H = s.height;
   if (int(accum.size()) != W * H * 3) accum.assign(size_t(W) * H * 3, 0.f);
+  if (coverage && int(coverage->size()) != W * H) coverage->assign(size_t(W) * H, 0.f);
   const F3 eye = f3(s.eye), fwd = normalize(f3(s.target) - eye);
   const F3 right = normalize(cross(fwd, f3(s.up))), up = cross(right, fwd);
   const float th = std::tan(float(s.fovY) * 3.14159265f / 360), tw = th * W / float(H);
@@ -417,7 +424,9 @@ bool tracePass(const Scene& sc, const Settings& s, int pass, std::vector<float>&
       for (int x = 0; x < W; x++) {
         float px = (2 * (x + rng.uni()) / W - 1) * tw, py = (1 - 2 * (y + rng.uni()) / H) * th;
         F3 d = normalize(fwd + right * px + up * py);
-        F3 c = radiance(sc, eye, d, s, rng);
+        bool hit = false;
+        F3 c = radiance(sc, eye, d, s, rng, &hit);
+        if (coverage && hit) (*coverage)[size_t(y) * W + x] += 1;
         if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)) continue;  // never let one bad sample poison a pixel
         float* a = &accum[(size_t(y) * W + x) * 3];
         a[0] += std::min(c.x, 50.f); a[1] += std::min(c.y, 50.f); a[2] += std::min(c.z, 50.f);  // clamp fireflies

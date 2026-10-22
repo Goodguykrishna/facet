@@ -891,7 +891,10 @@ void MainWindow::buildStatusBar() {
 void MainWindow::buildCommands() {
   auto add = [this](QString id, QString label, QString icon, QString tab, QString group, bool big, QString tip, std::function<void()> run, bool dialog = false) {
     if (tab != "File" && tab != "View" && tab != "Render") run = [this, id, r = std::move(run)] { noteRecent(id); r(); };  // Recent Commands
-    cmds_.push_back({id, label, tip, tab, group, commandIcon(icon.toStdString()), big, std::move(run), dialog});
+    // parametric = it makes a step you can reopen (F5): a builder, or one of the commands that run a builder with a preset
+    static const QStringList viaBuilder{"scallopCutter", "microProngCutter", "azureCutter", "library"};
+    const bool dyn = builder(id.toStdString()) != nullptr || viaBuilder.contains(id);
+    cmds_.push_back({id, label, tip, tab, group, commandIcon(icon.toStdString()), big, std::move(run), dialog, dyn});
   };
   auto b = [this](const char* type) { return [this, type] { runBuilder(type); }; };
   auto withGem = [this](const char* type) { return [this, type] { runBuilder(type, library_->params()); }; };

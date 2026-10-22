@@ -12,12 +12,15 @@ class QHBoxLayout;
 class QGridLayout;
 class QToolButton;
 
+QIcon withBolt(const QIcon& icon);
+
 struct Command {
   QString id, label, tip, tab, group;
   QIcon icon;
   bool big = false;
   std::function<void()> run;
   bool opensDialog = false;  // skipped by the automated button audit
+  bool dynamic = false;      // parametric: reopen and change it later (F5) — MatrixGold's ⚡
 };
 
 class Ribbon : public QWidget {

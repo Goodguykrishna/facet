@@ -6,11 +6,11 @@
 # Usage: tools/package-mac.sh            (run from the repo root)
 set -e
 VER=$(sed -n 's/^project(Facet VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-cmake -S . -B build-rel -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew -DQT_NO_PRIVATE_MODULE_WARNING=ON >/dev/null
-cmake --build build-rel
-./build-rel/core_test >/dev/null || { echo "core tests failed — not packaging"; exit 1; }
+cmake -S . -B build.noindex/rel -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew -DQT_NO_PRIVATE_MODULE_WARNING=ON >/dev/null
+cmake --build build.noindex/rel
+./build.noindex/rel/core_test >/dev/null || { echo "core tests failed — not packaging"; exit 1; }
 
-rm -rf release && mkdir -p release && cp -R build-rel/Facet.app release/
+rm -rf release && mkdir -p release && cp -R build.noindex/rel/Facet.app release/
 A=release/Facet.app/Contents
 # the development build is "Facet Dev"; the installed app is Facet
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Facet" -c "Set :CFBundleDisplayName Facet" -c "Set :CFBundleIdentifier in.facet.cad" $A/Info.plist
@@ -52,4 +52,4 @@ rm -rf /Applications/Facet.app && cp -R release/Facet.app /Applications/
 echo "LOCAL install only (runs on this macOS version). Share the CI build, not this DMG."; echo "Facet $VER: $(du -sh release/Facet.app | cut -f1) app, $(du -sh release/Facet-$VER-arm64.dmg | cut -f1) dmg, installed to /Applications"
 rm -rf release/Facet.app; touch release/.metadata_never_index  # one Facet on this Mac: /Applications
 LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-$LSR -u "$(cd build-rel && pwd -P)/Facet.app" 2>/dev/null || true  # the dev build stays out of Launchpad
+$LSR -u "$(pwd -P)/build.noindex/rel/Facet.app" 2>/dev/null || true  # the dev build stays out of Launchpad

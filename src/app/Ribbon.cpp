@@ -1,5 +1,25 @@
 #include "Ribbon.h"
 
+#include <QPainter>
+#include <QPainterPath>
+
+// MatrixGold's ⚡ on a parametric command (one you can reopen and change later): a small cyan bolt, top right
+QIcon withBolt(const QIcon& icon) {
+  QPixmap pm(96, 96);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  icon.paint(&p, QRect(0, 8, 86, 86));
+  QPainterPath bolt;
+  bolt.moveTo(82, 0); bolt.lineTo(68, 22); bolt.lineTo(78, 22); bolt.lineTo(70, 40); bolt.lineTo(92, 14); bolt.lineTo(81, 14); bolt.lineTo(90, 0);
+  bolt.closeSubpath();
+  p.setPen(QPen(QColor(10, 40, 48), 2.5));
+  p.setBrush(QColor(64, 210, 230));
+  p.drawPath(bolt);
+  p.end();
+  return QIcon(pm);
+}
+
 #include <QCompleter>
 #include <QFontMetrics>
 #include <QFrame>
@@ -72,7 +92,7 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   v->addWidget(top);
   pages_ = new QStackedWidget;
   pages_->setObjectName("ribbonPages");
-  pages_->setFixedHeight(62);
+  pages_->setFixedHeight(80);
   v->addWidget(pages_);
   connect(tabs_, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
   connect(tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
@@ -207,15 +227,15 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
         auto* b = new QToolButton;
         b->setObjectName("rowCmd");
         b->setProperty("cmdId", c.id);
-        b->setIcon(c.icon);
-        b->setIconSize(QSize(24, 24));
+        b->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
+        b->setIconSize(QSize(40, 40));
         QFont small = b->font();
-        small.setPixelSize(10);  // the stylesheet's size: measure with it, not the default font
-        b->setText(QFontMetrics(small).elidedText(c.label, Qt::ElideRight, 64));  // "Gems on Cu…", like MatrixGold
+        small.setPixelSize(11);  // the stylesheet's size: measure with it, not the default font
+        b->setText(QFontMetrics(small).elidedText(c.label, Qt::ElideRight, 84));  // "Gems on Cu…", like MatrixGold
         b->setToolTip(QString("<b>%1</b><br>%2<br><span style='color:#8f8f97'>%3</span>").arg(c.label, c.tip, groupName));
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setAutoRaise(true);
-        b->setFixedWidth(68);  // equal buttons; long labels end in "…" like MatrixGold's (full name in the tooltip)
+        b->setFixedWidth(90);  // equal buttons; long labels end in "…" like MatrixGold's (full name in the tooltip)
         connect(b, &QToolButton::clicked, this, [this, id = c.id] { emit run(id); });
         row->addWidget(b);
       }

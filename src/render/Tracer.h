@@ -26,16 +26,18 @@ struct Settings {
   V3 eye{0, -60, 20}, target{0, 0, 4}, up{0, 0, 1};
   double fovY = 30.0;       // degrees (the viewport's perspective)
   int maxDepth = 24;        // stones need many bounces
+  bool transparent = false; // icons: no backdrop behind the piece (coverage goes to tracePass's alpha)
 };
 
 class Scene;
 /** The design's metal and stones (curves and cutter tools are not rendered). */
-std::shared_ptr<const Scene> buildScene(const Result& result);
+std::shared_ptr<const Scene> buildScene(const Result& result, bool withTools = false);  // withTools: cutters as red satin
 size_t triangleCount(const Scene& s);
 
 /** One sample per pixel added into accum (w*h*3 floats, linear radiance). Uses every core; returns early (false)
     when cancel is set. pass seeds the noise so passes differ. */
-bool tracePass(const Scene& scene, const Settings& s, int pass, std::vector<float>& accum, const std::atomic<bool>& cancel);
+bool tracePass(const Scene& scene, const Settings& s, int pass, std::vector<float>& accum, const std::atomic<bool>& cancel,
+               std::vector<float>* coverage = nullptr);  // coverage: per pixel, how many samples hit the piece
 
 /** Average of `passes` passes → 8-bit sRGB (exposure + filmic tone curve). */
 void toneMap(const std::vector<float>& accum, int passes, const Settings& s, std::vector<uint8_t>& rgb);

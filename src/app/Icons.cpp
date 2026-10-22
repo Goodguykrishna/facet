@@ -66,9 +66,11 @@ static const std::map<std::string, const char*>& svgNames();
 QIcon svgIcon(const QString& name, const QColor& color);
 
 static QPixmap builderPixmap(const std::string& type, QColor ink, bool record);
+static QIcon renderedIcon(const std::string& key);
 QIcon builderIcon(const std::string& type) {
   static std::map<std::string, QIcon> cache;
   if (auto it = cache.find(type); it != cache.end()) return it->second;
+  if (QIcon r = renderedIcon(type); !r.isNull()) return cache[type] = r;
   if (builderPixmap(type, iconInk(), false).isNull()) {  // no drawing of its own: the command's SVG, else letters (and noted)
     if (auto it = svgNames().find(type); it != svgNames().end()) return cache[type] = svgIcon(it->second);
     builderPixmap(type, iconInk(), true);
@@ -275,7 +277,20 @@ static const std::map<std::string, const char*>& svgNames() {
   return svg;
 }
 
+/** The rendered icon for a command or step type, if Facet --icons made one (aliases for types named differently). */
+static QIcon renderedIcon(const std::string& key) {
+  static const std::map<std::string, std::string> alias{{"outsideRingRail", "outsideRail"}, {"linearArray", "dimensions"}, {"flowCurve", "wave-sine"},
+                                                        {"gemFromScan", "customGem"}, {"importedMesh", ""}, {"spline", "drawnCurve"}, {"boolean", "difference"}};
+  std::string k = key;
+  if (auto it = alias.find(key); it != alias.end()) k = it->second;
+  static std::map<std::string, QIcon> cache;
+  if (auto it = cache.find(k); it != cache.end()) return it->second;
+  const QString f = ":/icons3d/" + QString::fromStdString(k) + ".png";
+  return cache[k] = QFile::exists(f) ? QIcon(f) : QIcon();
+}
+
 QIcon commandIcon(const std::string& k) {
+  if (QIcon r = renderedIcon(k); !r.isNull()) return r;
   const auto& svg = svgNames();
   if (auto it = svg.find(k); it != svg.end()) return svgIcon(it->second);
   return builderIcon(k);

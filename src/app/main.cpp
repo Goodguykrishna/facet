@@ -174,7 +174,7 @@ QMenu#flyout::item { padding: 5px 24px 5px 8px; }
 QToolButton#mainMenu { padding: 3px 6px; border-radius: 5px; min-width: 0; }
 QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; }
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
-QToolButton#rowCmd { color: #d6d6da; font-size: 10px; padding: 3px 2px 2px 2px; border-radius: 5px; }
+QToolButton#rowCmd { color: #d6d6da; font-size: 11px; padding: 3px 2px 2px 2px; border-radius: 5px; }
 QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
 QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
@@ -1601,6 +1601,7 @@ after3dm:
 
 /** Open a design from the Finder / Explorer or the command line: in the window that already has it, else an empty
     untouched window, else a new one. Problems are shown, not swallowed. */
+int makeIcons(const QString& dir);  // IconMaker.cpp
 static void openDesign(const QString& file) { MainWindow::openPath(file); }
 
 /** macOS hands over a double-clicked .facet as an event, not a command-line argument. */
@@ -1688,10 +1689,12 @@ int main(int argc, char** argv) {
   cli.addOption(renderOpt);
   QCommandLineOption samplesOpt("samples", "Render samples per pixel (with --render).", "n", "64");
   cli.addOption(samplesOpt);
+  QCommandLineOption iconsOpt("icons", "Render the command icons with Facet's own builders and renderer into <dir>, then quit.", "dir");
   QCommandLineOption camOpt("camera", "Render camera as ex,ey,ez,tx,ty,tz in mm (with --render).", "eye,target");
   QCommandLineOption studioOpt("studio", "Render backdrop: white, black or warm (with --render).", "name", "white");
   cli.addOption(studioOpt);
   cli.addOption(camOpt);
+  cli.addOption(iconsOpt);
   QCommandLineOption tabOpt("tab", "Open on this ribbon tab (screenshot checks).", "name");
   cli.addOption(tabOpt);
   QCommandLineOption smokeOpt("smoke", "Installed-app check: save, reopen, export, re-import, PDF, PNG into <dir>; exit code = failures.", "dir");
@@ -1709,6 +1712,7 @@ int main(int argc, char** argv) {
     gPrevHandler = qInstallMessageHandler(countRefused);
   }
 
+  if (cli.isSet(iconsOpt)) return makeIcons(cli.value(iconsOpt));
   MainWindow w;
   app.installEventFilter(new FileOpenFilter(&app));
   for (const QString& f : cli.positionalArguments()) openDesign(f);

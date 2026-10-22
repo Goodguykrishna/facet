@@ -6,6 +6,7 @@ build-*/
 third_party/*
 !third_party/miniz/
 *.png
+!src/app/icons3d/*.png
 !build/icon.png
 .DS_Store
 release/

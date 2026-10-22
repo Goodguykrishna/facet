@@ -105,6 +105,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Panels.cpp
   src/app/Preferences.cpp
   src/app/RenderWindow.cpp
+  src/app/IconMaker.cpp
   ${APP_ICON})
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon
@@ -114,6 +115,8 @@ target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPri
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
 qt_add_resources(Facet "docs" PREFIX "/" BASE src/app FILES src/app/guide.html)
+file(GLOB ICON_PNGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons3d/*.png)  # rendered by Facet --icons
+qt_add_resources(Facet "icons3d" PREFIX "/" BASE src/app FILES ${ICON_PNGS})
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES
   src/app/shaders/mesh.vert src/app/shaders/mesh.frag
   src/app/shaders/line.vert src/app/shaders/line.frag
