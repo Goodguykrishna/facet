@@ -45,6 +45,7 @@ struct Output {
   bool loop = false;            // gems form a closed line (necklace, eternity, halo)
   bool autoSeat = true;         // gems: cut open seats into other metal automatically
   std::vector<float> lines;     // construction curves for display
+  std::vector<std::pair<V3, std::string>> labels;  // text drawn in the view at a point (dimensions, notes)
   std::string error;
 };
 
@@ -106,6 +107,8 @@ struct Result {
   std::map<std::string, Kind> kinds;  // actual output kind per node (transforms take their input's kind)
   std::set<std::string> openCurves;
   std::map<std::string, double> curveLength;  // every curve step's true length (mm)
+  struct Label { std::string nodeId; V3 at; std::string text; };
+  std::vector<Label> labels;                  // dimension values and notes, drawn as text in the views
   std::map<std::string, std::vector<CtrlHandle>> handles;  // per node   // curve nodes whose curve is open (closed-only inputs reject them)
 };
 

@@ -21,7 +21,7 @@ class Viewport : public QRhiWidget {
   Q_OBJECT
  public:
   enum class Shading { Material, Studio, Clay };
-  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness, Angle };
+  enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness, Angle, DimLinear, DimAngle, DimText };
   enum class ViewKind { Top, Front, Right, Perspective };
   enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
@@ -198,6 +198,7 @@ class Viewport : public QRhiWidget {
   double guideGap_ = 0.15;
   int guideClashes_ = 0;
   std::vector<QLabel*> gemLabelPool_;
+  std::vector<QLabel*> dimLabelPool_;  // dimension values and notes
   mutable std::shared_ptr<const facet::Result> boundsFor_;  // held, so a new result can never reuse its address
   mutable QStringList boundsSel_;
   mutable facet::V3 boundsLo_{}, boundsHi_{};

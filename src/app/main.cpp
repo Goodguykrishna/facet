@@ -176,6 +176,7 @@ QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; 
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
 QToolButton#rowCmd { color: #d6d6da; font-size: 11px; padding: 3px 2px 2px 2px; border-radius: 5px; }
 QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QLabel#dimLabel { background: transparent; color: #f2e3a6; font-size: 12px; font-weight: 600; }
 QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
 QToolButton#rowCmd:pressed { background: #4772b3; }
@@ -1088,6 +1089,40 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.runCommand("areaVolume");
       check(prompt().contains("600.00 mm²") && prompt().contains("1000.00 mm³"), qPrintable("Area & Volume of a 10 mm cube: 600 mm², 1000 mm³: " + prompt()));
       ad->removeNodes({ln, cube});
+      waitIdle(w);
+    }
+    // Dimension tab: values that stay in the design; a radius follows its circle
+    {
+      Document* dd = w.document();
+      auto labelOf = [&](const QString& id) { for (auto& l : dd->result().labels) if (QString::fromStdString(l.nodeId) == id) return QString::fromStdString(l.text); return QString(); };
+      const QString lin = dd->addNodeWith("dimension", {{"kind", std::string("linear")}, {"points", std::string("-40 30 0; -26 30 0; -33 34 0")}}, false);
+      dd->acceptEdit();
+      const QString circ = dd->addNodeWith("circle", {{"d", 10.0}, {"cx", -33.0}, {"cy", 45.0}}, false);
+      dd->acceptEdit();
+      const QString rad = dd->addNodeWith("dimension", {{"kind", std::string("radius")}, {"curve", circ.toStdString()}}, false);
+      dd->acceptEdit();
+      const QString ang = dd->addNodeWith("dimension", {{"kind", std::string("angle")}, {"points", std::string("-20 30 0; -30 30 0; -30 40 0")}}, false);
+      dd->acceptEdit();
+      const QString note = dd->addNodeWith("dimension", {{"kind", std::string("text")}, {"points", std::string("-33 55 0")}, {"text", std::string("Polish inside")}}, false);
+      dd->acceptEdit();
+      waitIdle(w);
+      std::printf("    dimensions: %s · %s · %s · %s\n", qPrintable(labelOf(lin)), qPrintable(labelOf(rad)), qPrintable(labelOf(ang)), qPrintable(labelOf(note)));
+      check(labelOf(lin) == "14.00 mm" && labelOf(rad) == "R 5.00 mm" && labelOf(ang) == "90.0°" && labelOf(note) == "Polish inside", "Dimension tab: linear, radius, angle and note read right");
+      dd->setParam(circ, "d", 12.0);
+      waitIdle(w);
+      check(labelOf(rad) == "R 6.00 mm", "a radius dimension follows its circle (5 → 6 mm)");
+      Viewport* dv = w.viewport();
+      dv->setViewKind(Viewport::ViewKind::Top);
+      dv->frameAll();
+      waitIdle(w);
+      dv->grabFramebuffer();
+      int shown = 0;
+      for (auto* l : dv->findChildren<QLabel*>("dimLabel")) shown += l->isVisible();
+      check(shown >= 4, "dimension labels show in the view");
+      if (!shotDir.isEmpty()) w.grab().save(shotDir + "/dimensions.png");
+      dd->removeNodes({lin, circ, rad, ang, note});
+      dv->setViewKind(Viewport::ViewKind::Perspective);
+      dv->frameAll();
       waitIdle(w);
     }
     // Render Studio: F12 opens it, passes arrive and sharpen the picture, Stop keeps the image

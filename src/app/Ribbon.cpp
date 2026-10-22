@@ -178,10 +178,10 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
   }
   // MatrixGold's ribbon: category tabs (coloured dot) over ONE row of equal buttons, icon above a short label, a thin
   // divider between groups. File / Edit / View live in the main menu, not on the ribbon.
-  static const QStringList order = {"Curve", "Surface", "Solid", "Tools", "Gems", "Settings", "Cutters", "Transform", "Analyze", "Render", "View"};
+  static const QStringList order = {"Curve", "Surface", "Solid", "Tools", "Gems", "Settings", "Cutters", "Transform", "Render", "View", "Dimension", "Analyze"};
   static const std::map<QString, QColor> dot = {{"Curve", QColor(214, 196, 106)}, {"Surface", QColor(110, 200, 190)}, {"Solid", QColor(170, 120, 230)},
                                                 {"Tools", QColor(176, 108, 214)}, {"Gems", QColor(110, 150, 240)}, {"Settings", QColor(220, 110, 200)},
-                                                {"Cutters", QColor(240, 140, 100)}, {"Transform", QColor(236, 96, 96)}, {"Analyze", QColor(170, 170, 176)}, {"Render", QColor(240, 196, 90)},
+                                                {"Cutters", QColor(240, 140, 100)}, {"Transform", QColor(236, 96, 96)}, {"Analyze", QColor(170, 170, 176)}, {"Render", QColor(240, 196, 90)}, {"Dimension", QColor(110, 210, 120)},
                                                 {"View", QColor(110, 130, 230)}};
   QStringList groupOrder;
   for (auto& c : cmds) {

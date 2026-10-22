@@ -312,6 +312,7 @@ Result Graph::evaluate(const std::vector<Node>& nodes) {
       part.lines = o->lines;
       r.parts.push_back(std::move(part));
     }
+    for (auto& [at, text] : o->labels) r.labels.push_back({n.id, at, text});
     if (!o->gems.empty()) {
       std::map<std::string, Part> bySpec;  // one draw per gem template
       for (auto& gi : o->gems) {

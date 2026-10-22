@@ -98,7 +98,14 @@ static bool showIf(const Node& n, const std::string& cond) {
     else if (auto s = std::get_if<std::string>(&it->second)) have = *s;
     else have = std::get<bool>(it->second) ? "1" : "0";
   }
-  return (have == want) != neg;
+  // "kind=radius|diameter": any of the alternatives
+  bool match = false;
+  for (size_t i = 0, j; i <= want.size(); i = j + 1) {
+    j = want.find('|', i);
+    if (j == std::string::npos) j = want.size();
+    match |= have == want.substr(i, j - i);
+  }
+  return match != neg;
 }
 
 
@@ -1083,6 +1090,12 @@ void MainWindow::buildCommands() {
   add("channelCutter", "Channel Cutter", "channelCutter", "Cutters", "Seats", false, "Channel along a line of stones", b("channelCutter"));
   // ANALYZE
   add("measure", "Distance", "measure", "Analyze", "Measure", true, "Click two points (snaps work)", [this] { cancelCommand(); setToolAll(Viewport::Tool::Measure); setPrompt("Click the first point, then the second"); });
+  // MatrixGold's Dimension category: values that stay in the design and update with it
+  add("dimLinear", "Linear", "dimLinear", "Dimension", "Dimension", true, "Click two points, then where the dimension line goes", [this] { startDraw(Viewport::Tool::DimLinear, "dimension", "Linear dimension: click the two points, then where the line goes"); });
+  add("dimAngle", "Angle", "dimAngle", "Dimension", "Dimension", true, "Click a point, the corner, then a point on the other side", [this] { startDraw(Viewport::Tool::DimAngle, "dimension", "Angle dimension: a point, the corner, then a point on the other side"); });
+  add("dimRadius", "Radius", "dimRadius", "Dimension", "Dimension", true, "Pick a circle or arc: its radius, updating with it", [this] { runBuilder("dimension", {{"kind", std::string("radius")}}); });
+  add("dimDiameter", "Diameter", "dimDiameter", "Dimension", "Dimension", true, "Pick a circle: its diameter, updating with it", [this] { runBuilder("dimension", {{"kind", std::string("diameter")}}); });
+  add("dimText", "Text Note", "dimText", "Dimension", "Notes", true, "Click where, then type the note", [this] { startDraw(Viewport::Tool::DimText, "dimension", "Text note: click where it goes"); });
   add("angle", "Angle", "angle", "Analyze", "Measure", false, "Click a point, the corner, then a point on the other side", [this] {
     cancelCommand(); setToolAll(Viewport::Tool::Angle); setPrompt("Angle: click a point, then the corner, then a point on the other side");
   });
@@ -1400,6 +1413,21 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
       for (auto& v : q) s << QString("%1 %2 %3").arg(v.x, 0, 'g', 7).arg(v.y, 0, 'g', 7).arg(v.z, 0, 'g', 7);
       type = "drawnCurve";
       p = {{"points", s.join("; ").toStdString()}, {"style", std::string(tool == Viewport::Tool::Curve ? "interp" : "poly")}, {"closed", closed}};
+      break;
+    }
+    case Viewport::Tool::DimLinear:
+    case Viewport::Tool::DimAngle:
+    case Viewport::Tool::DimText: {
+      QStringList t;
+      for (auto& v : pts) t << QString("%1 %2 %3").arg(v.x, 0, 'g', 9).arg(v.y, 0, 'g', 9).arg(v.z, 0, 'g', 9);
+      type = "dimension";
+      p = {{"kind", std::string(tool == Viewport::Tool::DimLinear ? "linear" : tool == Viewport::Tool::DimAngle ? "angle" : "text")}, {"points", t.join("; ").toStdString()}};
+      if (tool == Viewport::Tool::DimText) {
+        bool ok = false;
+        const QString note = QInputDialog::getText(this, "Text note", "Note:", QLineEdit::Normal, "Note", &ok);
+        if (!ok) { setToolAll(Viewport::Tool::Select); return; }
+        p["text"] = note.toStdString();
+      }
       break;
     }
     case Viewport::Tool::Circle:

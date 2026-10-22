@@ -33,6 +33,7 @@ add_library(facet_core STATIC
   src/core/builders_transform.cpp
   src/core/builders_model.cpp
   src/core/builders_more.cpp
+  src/core/builders_annot.cpp
   src/core/handles.cpp
   src/core/analysis.cpp
   src/core/exchange.cpp

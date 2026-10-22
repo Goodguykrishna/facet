@@ -677,6 +677,11 @@ void Viewport::buildOverlay(std::vector<float>& v) {
     seg(measureA_ - pf.x * k, measureA_ + pf.x * k, mc); seg(measureB_ - pf.x * k, measureB_ + pf.x * k, mc);
   }
   if (tool_ == Tool::Measure && pts_.size() == 1 && hoverOk_) seg(pts_[0], hover_, QVector4D(0.3f, 0.95f, 0.7f, 0.8f));
+  if ((tool_ == Tool::DimLinear || tool_ == Tool::DimAngle) && hoverOk_ && !pts_.empty()) {
+    const QVector4D dc(1.0f, 0.86f, 0.35f, 0.8f);
+    for (size_t i = 0; i + 1 < pts_.size(); i++) seg(pts_[i], pts_[i + 1], dc);
+    seg(pts_.back(), hover_, dc);
+  }
   if (tool_ == Tool::Angle) {  // the two arms: picked so far, then to the mouse; the last measured angle stays drawn
     const QVector4D ac(0.3f, 0.95f, 0.7f, 0.9f);
     const auto& P = pts_.empty() ? anglePts_ : pts_;
@@ -749,6 +754,28 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       }
     }
     for (size_t i = size_t(used); i < gemLabelPool_.size(); i++) if (gemLabelPool_[i]->isVisible()) gemLabelPool_[i]->hide();
+  }
+  // dimension values and text notes (Dimension tab), always readable, facing the screen
+  {
+    size_t used = 0;
+    for (auto& lb : doc_->result().labels) {
+      if (used >= 300) break;
+      if (used >= dimLabelPool_.size()) {
+        auto* l = new QLabel(this);
+        l->setObjectName("dimLabel");
+        l->setAttribute(Qt::WA_TransparentForMouseEvents);
+        dimLabelPool_.push_back(l);
+      }
+      QLabel* l = dimLabelPool_[used++];
+      const QString t = QString::fromStdString(lb.text);
+      const bool sel = doc_->selection().contains(QString::fromStdString(lb.nodeId));
+      if (l->text() != t || l->property("sel").toBool() != sel) { l->setText(t); l->setProperty("sel", sel); l->setStyleSheet(sel ? "color:#ffd84a" : ""); l->adjustSize(); }
+      const QPointF sp = project(lb.at);
+      const QPoint pos(int(sp.x()) - l->width() / 2, int(sp.y()) - l->height() / 2);
+      if (l->pos() != pos) l->move(pos);
+      if (!l->isVisible()) l->show();
+    }
+    for (size_t i = used; i < dimLabelPool_.size(); i++) if (dimLabelPool_[i]->isVisible()) dimLabelPool_[i]->hide();
   }
   // MatrixGold 3.11: the selection's bounding box with its sizes, live while it is moved or edited
   {
@@ -1346,7 +1373,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
         }
       }
       pts_.push_back(q);
-      const size_t need = tool_ == Tool::Arc ? 3 : (tool_ == Tool::Curve || tool_ == Tool::Polyline) ? 0 : 2;
+      const size_t need = tool_ == Tool::Arc || tool_ == Tool::DimLinear || tool_ == Tool::DimAngle ? 3 : tool_ == Tool::DimText ? 1
+                          : (tool_ == Tool::Curve || tool_ == Tool::Polyline) ? 0 : 2;
       if (need && pts_.size() >= need) {
         auto pts = pts_;
         pts_.clear();
