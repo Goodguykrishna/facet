@@ -455,7 +455,7 @@ void Viewport::rebuildSnaps() {
   snapSegCurve_.clear();
   int curveNo = 0;
   const Result& r = doc_->result();
-  snapFor_ = &r;
+  snapFor_ = doc_->resultPtr();
   for (auto& p : r.parts) {
     if (p.role == Part::Gem) { for (auto& f : p.frames) snaps_.push_back({f.o, GemPt}); continue; }
     if (p.role != Part::Line || p.lines.size() < 6) continue;
@@ -552,7 +552,7 @@ bool Viewport::snapPoint(QPointF m, V3& out, QString& label) {
 
 bool Viewport::snapCore(QPointF m, V3& out, QString& label) {
   if (!osnap_ && !smartTrack_) return false;
-  if (snapFor_ != &doc_->result()) rebuildSnaps();
+  if (snapFor_ != doc_->resultPtr()) rebuildSnaps();
   double best = 12;
   const SnapPt* hit = nullptr;
   for (auto& sp : snaps_) {

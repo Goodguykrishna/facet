@@ -152,7 +152,7 @@ class Viewport : public QRhiWidget {
   std::vector<facet::V3> tracks_;            // SmartTrack: the last snapped points
   std::vector<std::pair<facet::V3, facet::V3>> trackLines_;  // drawn while aligned
   bool snapCore(QPointF m, facet::V3& out, QString& label);
-  const facet::Result* snapFor_ = nullptr;
+  std::shared_ptr<const facet::Result> snapFor_;  // held, not a raw address: a new result can reuse a freed one's address
   QString snapLabel_;
   facet::V3 measureA_{}, measureB_{};
   std::vector<facet::V3> markFail_, markWarn_;
