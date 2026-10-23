@@ -268,7 +268,7 @@ static const std::map<std::string, const char*>& svgNames() {
       {"undo", "arrow-back-up"}, {"redo", "arrow-forward-up"}, {"search", "search"}, {"export", "file-export"}, {"import", "file-import"},
       {"image", "camera"}, {"layers", "stack-2"}, {"library", "diamonds"}, {"gem", "diamond"}, {"fourViews", "layout-grid"}, {"oneView", "app-window"},
       {"frame", "focus-centered"}, {"gumball", "arrows-move"}, {"duplicate", "copy"}, {"delete", "trash"}, {"milgrain", "grain"}, {"rope", "ripple"},
-      {"objectsOnCurve", "playlist-add"}, {"scoop", "droplet"}, {"material", "palette"}, {"studio", "bulb"}, {"clay", "shape"}, {"templates", "artboard"},
+      {"objectsOnCurve", "playlist-add"}, {"scoop", "droplet"}, {"material", "palette"}, {"studio", "bulb"}, {"clay", "shape"}, {"ghosted", "layers-intersect"}, {"wireframe", "cube"}, {"templates", "artboard"},
       {"outsideRail", "circles"}, {"gemOffsetCurve", "circle-dashed"}, {"gemsBetweenCurves", "ease-in-out"}, {"prongsOnSurface", "needle"},
       {"pearlCup", "sphere-plus"}, {"rotate", "rotate"},
       // step types whose name differs from their command

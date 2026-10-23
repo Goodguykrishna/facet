@@ -10,6 +10,7 @@ class LayersPanel : public QWidget {
  public:
   explicit LayersPanel(Document* doc, QWidget* parent = nullptr);
   void refresh();
+  int selectLayer(const QString& id);  // select every visible, unlocked object on it; returns how many
 
  private:
   Document* doc_;

@@ -87,7 +87,7 @@ QString Viewport::cplane() const {
 
 void Viewport::releaseResources() {
   draws_.clear(); grid_.clear();
-  meshPipe_.reset(); linePipe_.reset(); overlayPipe_.reset();
+  meshPipe_.reset(); ghostPipe_.reset(); linePipe_.reset(); overlayPipe_.reset();
   layoutSrb_.reset(); layoutUbuf_.reset(); overlaySrb_.reset(); overlayUbuf_.reset(); overlayBuf_.reset();
   rhi_ = nullptr;
 }
@@ -122,6 +122,22 @@ void Viewport::initialize(QRhiCommandBuffer* cb) {
   blend.enable = true;
   blend.srcColor = QRhiGraphicsPipeline::SrcAlpha;
   blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+
+  ghostPipe_.reset(rhi_->newGraphicsPipeline());
+  ghostPipe_->setShaderStages({{QRhiShaderStage::Vertex, loadShader(":/shaders/mesh.vert.qsb")}, {QRhiShaderStage::Fragment, loadShader(":/shaders/mesh.frag.qsb")}});
+  ghostPipe_->setVertexInputLayout(ml);
+  ghostPipe_->setDepthTest(true);
+  ghostPipe_->setDepthWrite(false);
+  ghostPipe_->setCullMode(QRhiGraphicsPipeline::None);
+  QRhiGraphicsPipeline::TargetBlend ghost;
+  ghost.enable = true;
+  ghost.srcColor = QRhiGraphicsPipeline::ConstantAlpha;
+  ghost.dstColor = QRhiGraphicsPipeline::OneMinusConstantAlpha;
+  ghostPipe_->setTargetBlends({ghost});
+  ghostPipe_->setSampleCount(sampleCount());
+  ghostPipe_->setShaderResourceBindings(layoutSrb_.get());
+  ghostPipe_->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+  ghostPipe_->create();
 
   linePipe_.reset(rhi_->newGraphicsPipeline());
   linePipe_->setShaderStages({{QRhiShaderStage::Vertex, loadShader(":/shaders/line.vert.qsb")}, {QRhiShaderStage::Fragment, loadShader(":/shaders/line.frag.qsb")}});
@@ -193,7 +209,7 @@ Viewport::Draw Viewport::makeLineDraw(const std::vector<float>& xyz, QVector4D c
 
 // Facet edges of a cut stone: where two facets meet at an angle, plus open borders (the girdle outline on flat cuts).
 // Positions are matched, not vertex indices: faceted meshes repeat vertices per facet.
-static std::vector<float> facetEdges(const Mesh& m, const std::vector<Frame>& frames) {
+static std::vector<float> facetEdges(const Mesh& m, const std::vector<Frame>& frames, double cosLimit = 0.995) {
   struct Key { int64_t a[3], b[3]; bool operator<(const Key& o) const { return std::lexicographical_compare(&a[0], &a[0] + 6, &o.a[0], &o.a[0] + 6); } };
   auto q = [](float v) { return int64_t(std::llround(double(v) * 1e4)); };
   std::map<Key, std::vector<V3>> faces;  // edge → normals of the faces using it
@@ -212,7 +228,7 @@ static std::vector<float> facetEdges(const Mesh& m, const std::vector<Frame>& fr
   }
   std::vector<std::pair<V3, V3>> edges;
   for (auto& [key, ns] : faces)
-    if (ns.size() != 2 || dot(ns[0], ns[1]) < 0.995) edges.push_back(ends[key]);  // a crease (> ~6°) or a border
+    if (ns.size() != 2 || dot(ns[0], ns[1]) < cosLimit) edges.push_back(ends[key]);  // a crease (> ~6°) or a border
   std::vector<float> out;
   out.reserve(edges.size() * frames.size() * 6);
   for (auto& f : frames)
@@ -264,6 +280,13 @@ void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
     if (gem) {  // the stone's facet edges, drawn instead of the fill when gem wireframe is on
       Draw w = makeLineDraw(facetEdges(part.mesh, part.frames), gemColor, u);
       w.kind = 4;
+      w.nodeId = QString::fromStdString(part.nodeId);
+      w.part = std::shared_ptr<const Part>(shown_, &part);
+      draws_.push_back(std::move(w));
+    } else if (part.role == Part::Metal && (shading_ == Shading::Wireframe || shading_ == Shading::Ghosted)) {
+      // the metal's creases (> ~14°) and open borders: only built while a mode shows them, it costs a pass over every edge
+      Draw w = makeLineDraw(facetEdges(part.mesh, {Frame{}}, 0.97), {0.85f, 0.7f, 0.35f, 1}, u);
+      w.kind = 5;
       w.nodeId = QString::fromStdString(part.nodeId);
       w.part = std::shared_ptr<const Part>(shown_, &part);
       draws_.push_back(std::move(w));
@@ -329,14 +352,14 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   const QStringList selAll = doc_->selection();
   for (auto& d : draws_) {
     const bool isSel = selAll.contains(d.nodeId);
-    if (d.kind == 2 || d.kind == 4) {
+    if (d.kind == 2 || d.kind == 4 || d.kind == 5) {
       QVector4D c = isSel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
       if (d.kind == 4 && !isSel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
       u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
       u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &c);
       continue;
     }
-    float kind = d.kind == 3 ? 3.f : shading_ == Shading::Clay ? 2.f : float(d.kind);
+    float kind = d.kind == 3 ? 3.f : shading_ == Shading::Clay || (d.kind == 0 && shading_ == Shading::Ghosted) ? 2.f : float(d.kind);
     QVector4D cam(e, 1), col = d.color, params(kind, d.ior, d.disp, studio ? 1.f : 0.f);
     col.setW(isSel ? 1.f : 0.f);
     u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
@@ -368,11 +391,23 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   cb->setViewport(QRhiViewport(0, 0, s.width(), s.height()));
   cb->setGraphicsPipeline(meshPipe_.get());
   for (auto& d : draws_) {
-    if (d.kind == 2 || d.kind == 4 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
+    if (d.kind == 2 || d.kind == 4 || d.kind == 5 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
+    if (d.kind == 0 && (shading_ == Shading::Wireframe || shading_ == Shading::Ghosted)) continue;  // metal: edges only, or see-through below
     cb->setShaderResources(d.srb.get());
     const QRhiCommandBuffer::VertexInput in[] = {{d.vbuf.get(), 0}, {d.inst.get(), 0}};
     cb->setVertexInput(0, 2, in);
     cb->draw(quint32(d.vertices), quint32(d.instances));
+  }
+  if (shading_ == Shading::Ghosted) {  // metal at a third of its strength, without hiding what is behind it
+    cb->setGraphicsPipeline(ghostPipe_.get());
+    cb->setBlendConstants(QColor::fromRgbF(0, 0, 0, 0.3f));
+    for (auto& d : draws_) {
+      if (d.kind != 0 || !d.vertices) continue;
+      cb->setShaderResources(d.srb.get());
+      const QRhiCommandBuffer::VertexInput in[] = {{d.vbuf.get(), 0}, {d.inst.get(), 0}};
+      cb->setVertexInput(0, 2, in);
+      cb->draw(quint32(d.vertices), quint32(d.instances));
+    }
   }
   cb->setGraphicsPipeline(linePipe_.get());
   auto drawLines = [&](Draw& d) {
@@ -383,7 +418,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     cb->draw(quint32(d.vertices));
   };
   if (!studio && gridOn_) for (auto& g : grid_) drawLines(g);
-  for (auto& d : draws_) if (d.kind == 2 || (d.kind == 4 && gemWire_)) drawLines(d);
+  for (auto& d : draws_) if (d.kind == 2 || d.kind == 5 || (d.kind == 4 && gemWire_)) drawLines(d);
   if (!ov.empty()) {
     cb->setGraphicsPipeline(overlayPipe_.get());
     cb->setShaderResources(overlaySrb_.get());

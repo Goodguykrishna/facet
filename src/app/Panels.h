@@ -95,9 +95,9 @@ class DisplayModesPanel : public QWidget {
   Q_OBJECT
  public:
   explicit DisplayModesPanel(QWidget* parent = nullptr);
-  void addMode(const QString& name, const QIcon& icon, std::function<void()> apply, bool checked = false);
+  void addMode(const QString& name, const QIcon& icon, std::function<void(bool allViews)> apply, bool checked = false);  // click: the active view; right-click: every view
  private:
-  class QHBoxLayout* row_;
+  class QGridLayout* grid_;  // three to a row: every name reads whole in the narrow column
   QButtonGroup* group_;
 };
 

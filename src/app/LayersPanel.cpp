@@ -4,6 +4,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QMenu>
+#include <set>
 #include <QPainter>
 #include <QPushButton>
 #include <QTreeWidget>
@@ -82,6 +84,25 @@ LayersPanel::LayersPanel(Document* doc, QWidget* parent) : QWidget(parent), doc_
     QString id = it->data(0, Qt::UserRole).toString();
     for (auto l : doc_->layers()) if (l.id == id && l.name != it->text(0)) { l.name = it->text(0); doc_->updateLayer(id, l); }
   });
+  // MatrixGold: right-click a layer to pick everything on it
+  tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(tree_, &QWidget::customContextMenuRequested, this, [this](QPoint pt) {
+    auto* it = tree_->itemAt(pt);
+    if (!it) return;
+    tree_->setCurrentItem(it);
+    const QString id = it->data(0, Qt::UserRole).toString();
+    QMenu m;
+    m.addAction("Select Objects on Layer", this, [this, id] { selectLayer(id); });
+    m.addAction("Make Current", this, [this, id] { doc_->setCurrentLayer(id); });
+    m.addAction("Move Selection Here", this, [this, id] { for (auto& n : doc_->selection()) doc_->assignLayer(n, id); })->setEnabled(!doc_->selection().isEmpty());
+    m.addSeparator();
+    m.addAction("Colour…", this, [this, id] {
+      for (auto l : doc_->layers())
+        if (l.id == id) { QColor c = QColorDialog::getColor(l.color, this, "Layer colour"); if (c.isValid()) { l.color = c; doc_->updateLayer(id, l); } }
+    });
+    m.addAction("Rename", this, [this, it] { tree_->editItem(it, 0); });
+    m.exec(tree_->viewport()->mapToGlobal(pt));
+  });
   connect(doc_, &Document::layersChanged, this, &LayersPanel::refresh);
   refresh();
 }
@@ -114,4 +135,15 @@ void LayersPanel::refresh() {
   }
   if (tree_->isVisible()) tree_->setCurrentItem(highlight ? highlight : tree_->topLevelItem(0));  // hidden: macOS accessibility trips over it
   refreshing_ = false;
+}
+
+int LayersPanel::selectLayer(const QString& id) {
+  // the objects you can see in the view (curves eaten by a later step have no part of their own)
+  std::set<std::string> shown;
+  for (auto& part : doc_->result().parts) shown.insert(part.nodeId);
+  QStringList ids;
+  for (auto& n : doc_->nodes())
+    if (n.visible && shown.count(n.id) && doc_->layerOf(n) == id && !doc_->isLocked(QString::fromStdString(n.id))) ids << QString::fromStdString(n.id);
+  doc_->setSelection(ids);
+  return int(ids.size());
 }

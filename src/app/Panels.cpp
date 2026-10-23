@@ -305,27 +305,30 @@ int RecentCommandsPanel::count() const {
 
 DisplayModesPanel::DisplayModesPanel(QWidget* parent) : QWidget(parent) {
   setObjectName("displayPanel");
-  row_ = new QHBoxLayout(this);
-  row_->setContentsMargins(6, 6, 6, 6);
-  row_->setSpacing(4);
-  row_->addStretch();
+  grid_ = new QGridLayout(this);
+  grid_->setContentsMargins(6, 6, 6, 6);
+  grid_->setSpacing(4);
   group_ = new QButtonGroup(this);
   group_->setExclusive(true);
 }
 
-void DisplayModesPanel::addMode(const QString& name, const QIcon& icon, std::function<void()> apply, bool checked) {
+void DisplayModesPanel::addMode(const QString& name, const QIcon& icon, std::function<void(bool allViews)> apply, bool checked) {
   auto* b = new QToolButton;
   b->setObjectName("displayMode");
   b->setIcon(icon);
-  b->setIconSize(QSize(34, 34));
+  b->setIconSize(QSize(30, 30));
   b->setText(name);
   b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
   b->setCheckable(true);
   b->setChecked(checked);
-  b->setToolTip(name + " shading (all views)");
+  b->setToolTip("<b>" + name + "</b><br>Click: the active view · right-click: all views");
   group_->addButton(b);
-  connect(b, &QToolButton::clicked, this, apply);
-  row_->insertWidget(row_->count() - 1, b);
+  connect(b, &QToolButton::clicked, this, [apply] { apply(false); });
+  b->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(b, &QWidget::customContextMenuRequested, this, [b, apply] { b->setChecked(true); apply(true); });
+  b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  const int n = int(group_->buttons().size()) - 1;
+  grid_->addWidget(b, n / 3, n % 3);
 }
 
 // ---------------------------------------------------------------- Projects

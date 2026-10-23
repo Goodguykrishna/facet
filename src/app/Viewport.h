@@ -20,12 +20,13 @@ namespace facet { class Bvh; }
 class Viewport : public QRhiWidget {
   Q_OBJECT
  public:
-  enum class Shading { Material, Studio, Clay };
+  enum class Shading { Material, Studio, Clay, Wireframe, Ghosted };
   enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness, Angle, DimLinear, DimAngle, DimText };
   enum class ViewKind { Top, Front, Right, Perspective };
   enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
-  void setShading(Shading s) { shading_ = s; update(); }
+  void setShading(Shading s) { if (s != shading_) dirty_ = true; shading_ = s; update(); }  // dirty: the metal's edges are built only for the modes that show them
+  Shading shading() const { return shading_; }
   /** MatrixGold-style "hollow" stones: facet edges as lines instead of a filled stone (picking unchanged). */
   void setGemWire(bool on) { gemWire_ = on; update(); }
   bool gemWire() const { return gemWire_; }
@@ -163,7 +164,7 @@ class Viewport : public QRhiWidget {
 
   Document* doc_;
   QRhi* rhi_ = nullptr;
-  std::unique_ptr<QRhiGraphicsPipeline> meshPipe_, linePipe_, overlayPipe_;
+  std::unique_ptr<QRhiGraphicsPipeline> meshPipe_, ghostPipe_, linePipe_, overlayPipe_;
   std::unique_ptr<QRhiBuffer> layoutUbuf_, overlayBuf_, overlayUbuf_;
   std::unique_ptr<QRhiShaderResourceBindings> layoutSrb_, overlaySrb_;
   std::vector<Draw> draws_, grid_;

@@ -422,9 +422,30 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     p.drawEllipse(QRectF(4, 4, 60, 60));
     return QIcon(pm);
   };
-  display->addMode("Material", sphere(QColor(222, 186, 92), QColor(70, 50, 15), true), [this] { runCommand("v_material"); }, true);
-  display->addMode("Studio", sphere(QColor(236, 236, 240), QColor(120, 120, 130), true), [this] { runCommand("v_studio"); });
-  display->addMode("Clay", sphere(QColor(170, 170, 172), QColor(70, 70, 74), false), [this] { runCommand("v_clay"); });
+  auto shade = [this](Viewport::Shading s) {
+    return [this, s](bool all) {
+      if (all || !view_) for (auto* v : views_) v->setShading(s);
+      else view_->setShading(s);
+    };
+  };
+  auto ghost = [](bool see) {  // wire / ghost: a ring drawn as lines, its back half faint when ghosted
+    QPixmap pm(68, 68);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (see) { p.setBrush(QColor(222, 186, 92, 110)); p.setPen(Qt::NoPen); p.drawEllipse(QRectF(4, 4, 60, 60)); }
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(222, 186, 92), 2));
+    p.drawEllipse(QRectF(4, 4, 60, 60));
+    p.drawEllipse(QRectF(4, 24, 60, 20));
+    p.drawEllipse(QRectF(24, 4, 20, 60));
+    return QIcon(pm);
+  };
+  display->addMode("Material", sphere(QColor(222, 186, 92), QColor(70, 50, 15), true), shade(Viewport::Shading::Material), true);
+  display->addMode("Studio", sphere(QColor(236, 236, 240), QColor(120, 120, 130), true), shade(Viewport::Shading::Studio));
+  display->addMode("Clay", sphere(QColor(170, 170, 172), QColor(70, 70, 74), false), shade(Viewport::Shading::Clay));
+  display->addMode("Ghosted", ghost(true), shade(Viewport::Shading::Ghosted));
+  display->addMode("Wire", ghost(false), shade(Viewport::Shading::Wireframe));
   // MatrixGold draws stones as see-through wireframes while modelling; the shaded stone stays one click away
   auto* displayBox = new QWidget;
   auto* dv = new QVBoxLayout(displayBox);
@@ -643,7 +664,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 9;  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 10;  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -685,7 +706,7 @@ void MainWindow::defaultDocks(const QString& ws) {
       tb->setUsesScrollButtons(true);
     }
   });
-  resizeDocks({D("quick"), D("layers"), D("display")}, {170, 420, 110}, Qt::Vertical);
+  resizeDocks({D("quick"), D("layers"), D("display")}, {170, 380, 160}, Qt::Vertical);
   resizeDocks({D("quick")}, {std::clamp(int(width() * 0.15), 220, 290)}, Qt::Horizontal);
   // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
   const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.17), 240, 300);
@@ -1225,6 +1246,8 @@ void MainWindow::buildCommands() {
   add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
   add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
   add("v_clay", "Clay", "clay", "View", "Display", false, "Matte form check", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
+  add("v_ghosted", "Ghosted", "ghosted", "View", "Display", false, "See-through metal with its edges: check what is inside", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Ghosted); });
+  add("v_wire", "Wireframe", "wireframe", "View", "Display", false, "Metal as its edges only", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Wireframe); });
   add("v_one", "1 View", "oneView", "View", "Viewports", true, "One large view", [this] {
     const Viewport::ViewKind k = view_ ? view_->viewKind() : Viewport::ViewKind::Perspective;
     areas_->load(AreaHost::preset("single"));

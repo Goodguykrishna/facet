@@ -58,6 +58,7 @@
 #include "GemLibrary.h"
 #include "Areas.h"
 #include "MainWindow.h"
+#include "LayersPanel.h"
 #include "Perf.h"
 #include "ProductionPanel.h"
 #include "Ribbon.h"
@@ -1204,7 +1205,35 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       check(loose == 0, "no loose file / undo icons in the top bar");
       int quick = int(w.findChildren<QToolButton*>("quickCmd").size());
       check(quick >= 20, "Quick Commands grid");
-      check(w.findChildren<QToolButton*>("displayMode").size() == 3, "Display Modes: Material, Studio, Clay");
+      {
+        QMap<QString, QToolButton*> modes;
+        for (auto* b : w.findChildren<QToolButton*>("displayMode")) modes[b->text()] = b;
+        check(modes.size() == 5 && modes.contains("Ghosted") && modes.contains("Wire"), "Display Modes: Material, Studio, Clay, Ghosted, Wire");
+        if (modes.contains("Ghosted") && modes.contains("Wire") && modes.contains("Material")) {
+          Viewport* other = nullptr;
+          for (auto* v : w.findChildren<Viewport*>()) if (v != w.viewport()) other = v;
+          modes["Ghosted"]->click();
+          check(w.viewport()->shading() == Viewport::Shading::Ghosted && (!other || other->shading() != Viewport::Shading::Ghosted), "Display Modes: a click shades only the active view");
+          w.viewport()->grabFramebuffer().save(shotDir + "/display-ghosted.png");
+          emit modes["Wire"]->customContextMenuRequested(QPoint(4, 4));
+          bool all = true;
+          for (auto* v : w.findChildren<Viewport*>()) all &= v->shading() == Viewport::Shading::Wireframe;
+          check(all && modes["Wire"]->isChecked(), "Display Modes: right-click shades every view");
+          w.viewport()->grabFramebuffer().save(shotDir + "/display-wire.png");
+          emit modes["Material"]->customContextMenuRequested(QPoint(4, 4));
+        }
+      }
+      if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
+        Document* d = w.document();
+        QString metal;
+        for (auto& l : d->layers()) if (l.name == "Metal") metal = l.id;
+        const int n = lp->selectLayer(metal);
+        bool same = n > 0;
+        for (auto& id : d->selection()) if (auto* nd = d->node(id)) same &= d->layerOf(*nd) == metal;
+        std::printf("    Metal layer: %d objects selected\n", n);
+        check(same && d->selection().size() == n, "Layers: select every object on a layer");
+        d->setSelection({});
+      }
       auto* hist = w.findChild<QLineEdit*>("panelFilter");
       const int visibleBefore = [&] { int n = 0; auto* t = w.findChild<QTreeWidget*>(); for (int i = 0; t && i < t->topLevelItemCount(); i++) n += !t->topLevelItem(i)->isHidden(); return n; }();
       if (hist) hist->setText("zzz-no-such");
