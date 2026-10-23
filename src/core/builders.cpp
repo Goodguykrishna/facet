@@ -23,7 +23,7 @@ const std::vector<BuilderDef>& builders() {
         // Surfaces
         extrude(), revolve(), loftOp(), pipe(),
         // Solids
-        sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), textSolid(), milgrain(), rope(), objectsOnCurve(), importedMesh(),
+        sphereSolid(), boxSolid(), cylinderSolid(), torusSolid(), textSolid(), textOnCurve(), milgrain(), rope(), objectsOnCurve(), importedMesh(),
         // Transform
         transformOp(), mirrorOp(), polarArray(), linearArray(), twistOp(), taperOp(), bendOp(), flowAlongCurve(),
     };

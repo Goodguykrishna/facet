@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLayout>
+#include <array>
 #include <QListWidget>
 #include <QTableWidget>
 #include <QInputDialog>
@@ -1327,6 +1328,55 @@ static int selftest(MainWindow& w, const QString& shotDir) {
         check(!id.isEmpty() && w.document()->selection() == QStringList{id}, "Gem Report: Select picks that row's stones in the view");
         w.document()->setSelection({});
       } else check(false, "Gem Report: Select picks that row's stones in the view");
+      {  // Text on Curve: letters bent around a circle; text longer than an open curve says so
+        Document* d = w.document();
+        const QString circ = d->addNodeWith("circle", {{"d", 20.0}, {"plane", std::string("top")}}, false);
+        d->acceptEdit();
+        const QString t = d->addNodeWith("textOnCurve", {{"curve", circ.toStdString()}, {"text", std::string("Forever")}, {"size", 3.0}, {"depth", 0.8}}, false);
+        d->acceptEdit();
+        const QString ln = d->addNodeWith("drawnCurve", {{"points", std::string("0 0 0; 5 0 0")}, {"style", std::string("poly")}}, false);
+        d->acceptEdit();
+        const QString t2 = d->addNodeWith("textOnCurve", {{"curve", ln.toStdString()}, {"text", std::string("A much longer inscription")}, {"size", 3.0}}, false);
+        d->acceptEdit();
+        waitIdle(w);
+        double rMin = 1e9, rMax = 0, vol = 0;
+        std::string longErr;
+        auto signedVolume = [&](const QString& id) {  // < 0: the letters came out mirrored (inside out)
+          double v6 = 0;
+          for (auto& p : d->result().parts)
+            if (p.nodeId == id.toStdString())
+              for (size_t k = 0; k + 2 < p.mesh.tri.size(); k += 3) {
+                auto P = [&](int j) { const auto* q = &p.mesh.pos[size_t(p.mesh.tri[k + j]) * 3]; return V3{q[0], q[1], q[2]}; };
+                v6 += dot(P(0), cross(P(1), P(2)));
+              }
+          return v6 / 6;
+        };
+        for (auto& p : d->result().parts)
+          if (p.nodeId == t.toStdString())
+            for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) { const double r = std::hypot(p.mesh.pos[i], p.mesh.pos[i + 1]); rMin = std::min(rMin, r); rMax = std::max(rMax, r); }
+        const double volOut = signedVolume(t);
+        d->setParam(t, "flip", true);
+        waitIdle(w);
+        const double volIn = signedVolume(t);
+        double rInMax = 0;
+        for (auto& p : d->result().parts)
+          if (p.nodeId == t.toStdString())
+            for (size_t i = 0; i + 2 < p.mesh.pos.size(); i += 3) rInMax = std::max(rInMax, double(std::hypot(p.mesh.pos[i], p.mesh.pos[i + 1])));
+        std::printf("    Text on Curve: outward letters %.1f mm³, the other side %.1f mm³ (inside r %.2f)\n", volOut, volIn, rInMax);
+        check(volOut > 0.5 && volIn > 0.5 && rInMax < 10.05, "Text on Curve: Other side puts the letters inside the circle, never mirrored");
+        d->setParam(t, "flip", false);
+        waitIdle(w);
+        for (auto& e : d->result().stats.errors) if (e.find("longer than the curve") != std::string::npos) longErr = e;
+        vol = d->result().stats.metalVolume;
+        std::printf("    Text on Curve: letters between r %.2f and %.2f mm of a 10 mm circle; too long: %s\n", rMin, rMax, longErr.c_str());
+        check(rMin > 9.95 && rMax < 13.5 && vol > 0, "Text on Curve: on a circle the letters stand outward like a coin's");
+        check(longErr.find("longer than the curve") != std::string::npos, "Text on Curve: text longer than an open curve says so");
+        w.viewport()->frameAll();
+        waitIdle(w);
+        w.viewport()->grabFramebuffer().save(shotDir + "/text-on-curve.png");
+        d->removeNodes({t, t2, circ, ln});
+        waitIdle(w);
+      }
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();
         QString metal;
@@ -1797,11 +1847,20 @@ static int smoke(MainWindow& w, const QString& dir, const QStringList& files) {
     check(wrote, "export Rhino .3dm with stones" + (wrote ? QString() : " (" + err + ")"));
     QFile in4(rh);
     const std::string back = in4.open(QIODevice::ReadOnly) ? Document::meshData3dm(in4.readAll(), &err) : std::string();
-    size_t want = d->result().metalUnion.tri.size() / 3;
-    for (auto& p : d->result().parts) if (p.role == facet::Part::Gem) want += p.frames.size() * p.mesh.tri.size() / 3;
+    // every triangle that has an area: slivers whose corners round to one float point are dropped on export (Rhino drops them too)
+    size_t want = 0, slivers = 0;
+    auto count = [&](const facet::Mesh& m, size_t copies) {
+      for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+        auto P = [&](int j) { const float* q = &m.pos[size_t(m.tri[t + j]) * 3]; return std::array<float, 3>{q[0], q[1], q[2]}; };
+        const bool flat = P(0) == P(1) || P(1) == P(2) || P(0) == P(2);
+        (flat ? slivers : want) += copies;
+      }
+    };
+    count(d->result().metalUnion, 1);
+    for (auto& p : d->result().parts) if (p.role == facet::Part::Gem) count(p.mesh, p.frames.size());
     const size_t got = back.empty() ? 0 : size_t(std::count(back.begin() + back.find('|') + 1, back.end(), ' ')) / 3;
-    std::printf("    .3dm: %zu of %zu triangles read back\n", got, want);
-    check(got == want && want > 0, "the .3dm reads back with every triangle (openNURBS)");
+    std::printf("    .3dm: %zu of %zu triangles read back (%zu zero-area slivers left out)\n", got, want, slivers);
+    check(got == want && want > 0, "the .3dm reads back with every triangle that has an area (openNURBS)");
   }
 after3dm:
   {

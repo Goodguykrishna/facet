@@ -114,6 +114,70 @@ BuilderDef textSolid() {
   return b;
 }
 
+BuilderDef textOnCurve() {
+  BuilderDef b{"textOnCurve", "Text on Curve", "Solids", "Letters that follow a curve: names around a pendant, inscriptions along a band, monograms on an arc"};
+  b.params = {ref("curve", "Curve", Kind::Curve), ParamDef{"text", "Text", PKind::Text},
+              pick("font", "Font", {{"Helvetica Neue", "Helvetica"}, {"Avenir Next", "Avenir"}, {"Futura", "Futura"}, {"Didot", "Didot"}, {"Georgia", "Georgia"},
+                                    {"Times New Roman", "Times"}, {"Snell Roundhand", "Script (Snell)"}, {"Zapfino", "Calligraphy (Zapfino)"}, {"Brush Script MT", "Brush script"},
+                                    {"Copperplate", "Copperplate"}, {"Kohinoor Devanagari", "Devanagari"}}),
+              num("size", "Letter height", 0.5, 50, 0.1, "mm"), num("depth", "Thickness", 0.1, 10, 0.05, "mm"), flag("bold", "Bold"),
+              num("spacing", "Letter spacing", -5, 10, 0.05, "mm"),
+              pick("align", "Place", {{"center", "Centred on the curve"}, {"start", "From the start"}, {"end", "To the end"}}),
+              num("offset", "Slide along", -200, 200, 0.1, "mm"), num("lift", "Lift off the curve", -20, 20, 0.05, "mm"),
+              flag("flip", "Other side of the curve"), metalParam()};
+  b.defaults = {{"curve", std::string()}, {"text", std::string("Forever")}, {"font", std::string("Snell Roundhand")}, {"size", 4.0}, {"depth", 0.8}, {"bold", true},
+                {"spacing", 0.0}, {"align", std::string("center")}, {"offset", 0.0}, {"lift", 0.0}, {"flip", false}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    if (!textOutlines()) return fail("text is not available in this build");
+    if (n.str("text").size() > kMaxTextChars) return fail("text is longer than " + std::to_string(kMaxTextChars) + " characters");
+    std::string err;
+    auto in = c.input(n.str("curve"), Kind::Curve, err);
+    if (!in) return fail("pick a curve (" + err + ")");
+    const Curve& cv = *in->curve;
+    auto polys = textOutlines()(n.str("text"), n.str("font"), n.num("size"), n.flag("bold"), n.num("spacing"));
+    if (polys.empty()) return fail("type some text");
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9;
+    for (auto& p : polys) for (auto& q : p) { x0 = std::min(x0, q.x); x1 = std::max(x1, q.x); y0 = std::min(y0, q.y); }
+    const double W = x1 - x0, L = cv.length;
+    if (L < 1e-6) return fail("the curve has no length");
+    if (!cv.closed && W > L + 1e-6) return fail("the text is longer than the curve (" + std::to_string(int(W + 0.5)) + " mm on " + std::to_string(int(L + 0.5)) + " mm)");
+    manifold::Polygons pp;
+    for (auto& p : polys) {
+      manifold::SimplePolygon sp;
+      for (auto& q : p) sp.push_back({q.x - x0, q.y - y0});  // x: along the text from 0, y: up from the baseline
+      pp.push_back(sp);
+    }
+    const double depth = n.num("depth");
+    // flat letters, cut fine enough to bend smoothly, then every point carried onto the curve by its distance along it
+    Manifold m = Manifold::Extrude(CrossSection(pp, CrossSection::FillRule::NonZero).ToPolygons(), depth)
+                     .Translate({0, 0, -depth / 2})
+                     .RefineToLength(std::max(0.08, n.num("size") / 14));
+    const std::string align = n.str("align");
+    const double start = (align == "start" ? 0 : align == "end" ? L - W : (L - W) / 2) + n.num("offset");
+    // closed curves default to a coin's lettering (tops outward, reading clockwise seen from above); Other side swaps
+    const bool flip = n.flag("flip") != cv.closed;
+    const V3 up = cv.normal.value_or(V3{0, 0, 1});
+    const double lift = n.num("lift");
+    m = m.Warp([&](manifold::vec3& p) {
+      const double s = flip ? start + W - p.x : start + p.x;
+      const double u = s / L;
+      V3 t = cv.tangent(u);
+      if (flip) t = -t;
+      const V3 side = norm(cross(up, t));  // the letters' up: across the curve, in its plane
+      const V3 q = cv.at(u) + side * (p.y + lift) + up * p.z;  // (t, side, up) stays right-handed: letters never mirror
+      p = {q.x, q.y, q.z};
+    });
+    if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) return fail("the letters fold over each other here: use smaller letters or a gentler curve");
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(m);
+    return o;
+  };
+  return b;
+}
+
 BuilderDef booleanOp() {
   BuilderDef b{"boolean", "Boolean", "Cutters", "Join, cut or intersect solids, and it stays live (edit the inputs any time)"};
   b.params = {ref("a", "Main solid", Kind::Solid), ref("b", "Tool solids", Kind::Solid, true),

@@ -1133,6 +1133,7 @@ void MainWindow::buildCommands() {
   add("cylinder", "Cylinder", "cylinder", "Solid", "Primitives", false, "Posts, tubes, cones", b("cylinder"));
   add("torus", "Torus", "torus", "Solid", "Primitives", false, "Round-wire rings", b("torus"));
   add("text", "Text", "text", "Tools", "Text", true, "Solid letters in any installed font", b("text"));
+  add("textOnCurve", "Text on Curve", "textOnCurve", "Tools", "Text", false, "Letters that follow a curve: names around a pendant, inscriptions along a band", b("textOnCurve"));
   add("milgrain", "Milgrain", "milgrain", "Solid", "Along Curves", false, "Tiny beads along a curve", b("milgrain"));
   add("rope", "Rope", "rope", "Solid", "Along Curves", false, "Twisted strands along a curve", b("rope"));
   add("objectsOnCurve", "Objects on Curve", "objectsOnCurve", "Solid", "Along Curves", false, "Copies of an object along a curve", b("objectsOnCurve"));

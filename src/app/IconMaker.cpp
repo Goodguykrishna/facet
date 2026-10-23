@@ -101,6 +101,7 @@ std::vector<Icon> icons() {
   v.push_back({"rope", {mk("c", "drawnCurve", {{"points", S("0 0 0; 16 0 0")}, {"style", S("poly")}}), mk("r", "rope", {{"curve", S("c")}, {"dia", 3.0}})}});
   v.push_back({"objectsOnCurve", {mk("c", "arc", {{"d", 18.0}, {"a0", 20.0}, {"a1", 160.0}}), mk("o", "sphere", {{"d", 2.5}}), mk("a", "objectsOnCurve", {{"object", S("o")}, {"curve", S("c")}, {"count", 6.0}})}, false, {0.2, -1.0, 1.4}});
   v.push_back({"text", {mk("t", "text", {{"text", S("Aa")}, {"size", 10.0}, {"depth", 2.0}})}, false, {0.3, -1.0, 1.4}});
+  v.push_back({"textOnCurve", {mk("c", "circle", {{"d", 18.0}, {"plane", top}}), mk("t", "textOnCurve", {{"curve", S("c")}, {"text", S("ABCDE")}, {"font", S("Futura")}, {"size", 4.5}, {"depth", 1.6}})}, false, {0.15, -0.6, 1.4}});
   auto booleanIcon = [&](S key, S op) {
     v.push_back({key, {mk("a", "sphere", {{"d", 10.0}, {"x", -2.6}}), mk("b", "sphere", {{"d", 10.0}, {"x", 2.6}, {"metal", S("au18w")}}),
                        mk("u", "boolean", {{"a", S("a")}, {"b", S("b")}, {"op", op}})}});

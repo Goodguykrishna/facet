@@ -114,7 +114,7 @@ BuilderDef head(); BuilderDef prongPlacer(); BuilderDef bezel();
 // findings
 BuilderDef bail(); BuilderDef earringPost(); BuilderDef chain(); BuilderDef jumpRing();
 // solids
-BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); BuilderDef torusSolid(); BuilderDef pipe(); BuilderDef textSolid(); BuilderDef booleanOp();
+BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); BuilderDef torusSolid(); BuilderDef pipe(); BuilderDef textSolid(); BuilderDef textOnCurve(); BuilderDef booleanOp();
 // transform
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
 // free modelling
