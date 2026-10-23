@@ -1105,6 +1105,7 @@ void MainWindow::buildCommands() {
   add("ringFromCurve", "Ring from Curve", "ringFromCurve", "Tools", "Shank", true, "Turn any closed curve into a ring band", b("ringFromCurve"));
   add("profilePlacer", "Profile Placer", "profilePlacer", "Tools", "Shank", false, "Cross-section at a point on a curve", b("profilePlacer"));
   add("sweep1", "Sweep 1", "sweep1", "Surface", "Sweep", false, "Sweep profiles along a curve", b("sweep1"));
+  add("sweep2", "Sweep 2", "sweep2", "Surface", "Sweep", false, "Pick two rails: the profile spans the gap between them, so the width follows both curves", b("sweep2"));
   add("signet", "Signet Ring", "ringRail", "Tools", "Shank", false, "Flat-top signet / award ring", b("signet"));
   add("scoop", "Scoop", "scoop", "Tools", "Shank", true, "Hollow out the inside to save metal", b("scoop"));
   // CURVES

@@ -194,6 +194,65 @@ BuilderDef sweep1() {
   return b;
 }
 
+// MatrixGold Sweep 2: a profile carried between two rails; its width is the gap between them at every point
+BuilderDef sweep2() {
+  BuilderDef b{"sweep2", "Sweep 2", "Ring", "Pick two rails (and optionally profiles on the first): the shape spans the gap between them, so its width follows the rails"};
+  b.params = {ref("rail", "First rail", Kind::Curve), ref("rail2", "Second rail", Kind::Curve), ref("profiles", "Profiles (optional)", Kind::Profiles, true),
+              pick("profile", "Profile (no profiles picked)", opts(profiles())), num("height", "Height (no profiles picked)", 0.2, 30, 0.05, "mm"),
+              flag("flip", "Other side up"), metalParam()};
+  b.defaults = {{"rail", std::string()}, {"rail2", std::string()}, {"profiles", std::string()}, {"profile", std::string("comfort")}, {"height", 1.6},
+                {"flip", false}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto r1 = c.input(n.str("rail"), Kind::Curve, err);
+    if (!r1) return fail("pick the first rail (" + err + ")");
+    auto r2 = c.input(n.str("rail2"), Kind::Curve, err);
+    if (!r2) return fail("pick the second rail (" + err + ")");
+    const Curve &A = *r1->curve, &B = *r2->curve;
+    if (A.closed != B.closed) return fail("the rails must both be closed or both open");
+    std::vector<Station> st;
+    for (auto& id : n.list("profiles")) {
+      auto pr = c.input(id, Kind::Profiles, err);
+      if (!pr) return fail("a profile input is broken (" + err + ")");
+      st.insert(st.end(), pr->stations.begin(), pr->stations.end());
+    }
+    if (st.empty()) st.push_back({0, 1, n.num("height"), n.str("profile")});
+    std::sort(st.begin(), st.end(), [](auto& a, auto& b) { return a.u < b.u; });
+    // open rails drawn in opposite directions: follow the second one backwards
+    const bool reversed = !A.closed && len(A.at(0) - B.at(1)) + len(A.at(1) - B.at(0)) < len(A.at(0) - B.at(0)) + len(A.at(1) - B.at(1));
+    const V3 planeUp = A.normal.value_or(V3{0, 0, 1});
+    const int N = std::clamp(int(std::max(A.length, B.length) / 0.15), 120, 720);
+    const int count = A.closed ? N : N + 1;
+    std::vector<std::vector<V3>> rings;
+    double narrowest = 1e9;
+    for (int i = 0; i < count; i++) {
+      const double u = double(i) / N;
+      const V3 a = A.at(u), b2 = B.at(reversed ? 1 - u : u), mid = (a + b2) * 0.5;
+      const double w = len(b2 - a);
+      narrowest = std::min(narrowest, w);
+      const V3 x = w > 1e-9 ? (b2 - a) * (1 / w) : V3{1, 0, 0};
+      const double e = 0.5 / N;
+      const V3 t = norm((A.at(u + e) + B.at(reversed ? 1 - u - e : u + e)) * 0.5 - (A.at(u - e) + B.at(reversed ? 1 - u + e : u - e)) * 0.5);
+      V3 up = norm(cross(x, t));
+      if (dot(up, planeUp) < 0) up = -up;  // the same side up all the way round
+      if (n.flag("flip")) up = -up;
+      const Section s = sectionAt(st, u, A.closed);
+      std::vector<V3> ring;
+      for (auto& q : s.pts) ring.push_back(mid + x * (q.x * w) + up * (q.y * s.h));
+      rings.push_back(std::move(ring));
+    }
+    if (narrowest < 0.05) return fail("the rails touch: they need a gap between them all the way along");
+    Output o;
+    o.kind = Kind::Solid;
+    o.metal = n.str("metal");
+    o.solid = fromManifold(toManifold(loft(rings, A.closed)));
+    if (o.solid.tri.empty()) return fail("the sweep folds over itself: check the rails don't cross");
+    return o;
+  };
+  return b;
+}
+
 // MatrixGold's shank tools in one builder: Plain, Cathedral (shoulders rise to the head), Split (two arms open at the top),
 // Bypass (the two ends pass each other). Sizes stay when the style changes.
 BuilderDef shank() {

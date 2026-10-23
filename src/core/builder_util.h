@@ -105,7 +105,7 @@ CrossSection outlineSection(const std::vector<V2>& o);
 
 namespace facet {
 // rings (Matrix "Tools" + "Surface")
-BuilderDef ringRail(); BuilderDef profilePlacer(); BuilderDef sweep1(); BuilderDef gemOnRail();
+BuilderDef ringRail(); BuilderDef profilePlacer(); BuilderDef sweep1(); BuilderDef sweep2(); BuilderDef gemOnRail();
 // curves
 BuilderDef circleCurve(); BuilderDef ellipseCurve(); BuilderDef rectCurve(); BuilderDef polygonCurve();
 BuilderDef arcCurve(); BuilderDef lineCurve(); BuilderDef splineCurve(); BuilderDef offsetCurve();

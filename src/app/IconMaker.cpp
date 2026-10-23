@@ -113,6 +113,8 @@ std::vector<Icon> icons() {
   v.push_back({"ringRail", {mk("r", "ringRail"), wire("r", 1.0)}, false, {0.3, -1.6, 0.6}});
   v.push_back({"outsideRail", {mk("r", "ringRail"), mk("o", "outsideRingRail", {{"rail", S("r")}}), wire("r", 1.4), mk("w2", "pipe", {{"curve", S("o")}, {"d0", 1.4}, {"d1", 1.4}})}, false, {0.3, -1.6, 0.6}});
   v.push_back({"bangleRail", {mk("r", "bangleRail"), wire("r", 2.5)}, false, {0.3, -1.6, 0.6}});
+  v.push_back({"sweep2", {mk("a", "drawnCurve", {{"points", S("-4 -9 0; -1.2 0 0; -3 9 0")}, {"style", S("curve")}}), mk("b", "drawnCurve", {{"points", S("4 -9 0; 1.2 0 0; 3 9 0")}, {"style", S("curve")}}),
+                          mk("s", "sweep2", {{"rail", S("a")}, {"rail2", S("b")}, {"profile", S("comfort")}, {"height", 2.0}})}, false, {0.5, -1.0, 1.3}});
   v.push_back({"sweep1", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}})}, false, {0.6, -1.5, 0.6}});
   v.push_back({"profilePlacer", {mk("r", "ringRail"), mk("p", "profilePlacer", {{"rail", S("r")}, {"width", 3.0}, {"height", 2.4}}), mk("s", "sweep1", {{"rail", S("r")}, {"profiles", S("p")}})}, false, {0.6, -1.5, 0.6}});
   v.push_back({"shank", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}, {"style", S("cathedral")}, {"rise", 3.0}})}, false, {0.6, -1.5, 0.6}});

@@ -1081,6 +1081,23 @@ int main(int argc, char** argv) {
     for (auto& part : r2.parts) if (part.nodeId == "k") five = toManifold(part.mesh).Decompose().size();
     CHECK(five == 5, "Prong Guides: one prong per angle typed in");
   }
+  {  // Sweep 2: the profile spans the gap between the rails
+    Graph g;
+    auto mk2 = [](std::string id, std::string type, std::map<std::string, Value> over) { Node n{id, type, id, true, builder(type)->defaults}; for (auto& [k, v] : over) n.p[k] = v; return n; };
+    auto vol = [&](std::vector<Node> nodes) { Result r = g.evaluate(nodes); return r.stats.errors.empty() ? r.stats.metalVolume : -1.0; };
+    const double box = vol({mk2("a", "drawnCurve", {{"points", std::string("-2 0 0; -1 20 0")}, {"style", std::string("poly")}}),
+                            mk2("b", "drawnCurve", {{"points", std::string("2 0 0; 1 20 0")}, {"style", std::string("poly")}}),
+                            mk2("s", "sweep2", {{"rail", std::string("a")}, {"rail2", std::string("b")}, {"profile", std::string("flat")}, {"height", 1.6}})});
+    const double back = vol({mk2("a", "drawnCurve", {{"points", std::string("-2 0 0; -1 20 0")}, {"style", std::string("poly")}}),
+                             mk2("b", "drawnCurve", {{"points", std::string("1 20 0; 2 0 0")}, {"style", std::string("poly")}}),
+                             mk2("s", "sweep2", {{"rail", std::string("a")}, {"rail2", std::string("b")}, {"profile", std::string("flat")}, {"height", 1.6}})});
+    const double ring = vol({mk2("a", "circle", {{"d", 20.0}, {"plane", std::string("top")}}), mk2("b", "circle", {{"d", 24.0}, {"plane", std::string("top")}}),
+                             mk2("s", "sweep2", {{"rail", std::string("a")}, {"rail2", std::string("b")}, {"profile", std::string("flat")}, {"height", 1.0}})});
+    const double boxWant = 3.0 * 1.6 * 20, ringWant = PI * (12 * 12 - 10 * 10) * 1.0;  // a flat profile fills ~97 % of its box
+    std::printf("sweep 2: taper %.1f mm³ (box %.1f), second rail reversed %.1f, washer %.1f (box %.1f)\n", box, boxWant, back, ring, ringWant);
+    CHECK(box > boxWant * 0.92 && box < boxWant * 1.001 && std::fabs(back - box) < 0.5 && ring > ringWant * 0.92 && ring < ringWant * 1.001,
+          "Sweep 2: width follows the gap between the rails, either rail direction, closed rails too");
+  }
   {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
     const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
     double lo = 1e9, hi = 0;

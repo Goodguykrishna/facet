@@ -15,7 +15,7 @@ const std::vector<BuilderDef>& builders() {
         // Cutters
         gemCutterOp(), channelCutter(), booleanOp(),
         // Ring
-        ringRail(), outsideRingRail(), ringFromCurve(), profilePlacer(), sweep1(), gemOnRail(), signetRing(), scoop(),
+        ringRail(), outsideRingRail(), ringFromCurve(), profilePlacer(), sweep1(), sweep2(), gemOnRail(), signetRing(), scoop(),
         // Findings
         bail(), jumpRing(), earringPost(), chain(),
         // Curves
