@@ -1327,6 +1327,17 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       const int visibleAfter = [&] { int n = 0; auto* t = w.findChild<QTreeWidget*>(); for (int i = 0; t && i < t->topLevelItemCount(); i++) n += !t->topLevelItem(i)->isHidden(); return n; }();
       if (hist) hist->clear();
       check(visibleBefore > 0 && visibleAfter == 0, "Dynamic Commands search filters the list");
+      if (auto* t = w.historyTree(); t && t->topLevelItemCount()) {  // pointing at a step lights it up in the view
+        QTreeWidgetItem* it = nullptr;
+        for (int i = 0; i < t->topLevelItemCount() && !it; i++) if (w.document()->node(t->topLevelItem(i)->data(0, Qt::UserRole).toString())) it = t->topLevelItem(i);
+        const QString id = it ? it->data(0, Qt::UserRole).toString() : QString();
+        if (it) emit t->itemEntered(it, 0);
+        const bool lit = !id.isEmpty() && w.viewport()->hover() == QStringList{id};
+        w.viewport()->grabFramebuffer().save(shotDir + "/hover.png");
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(t->viewport(), &leave);
+        check(lit && w.viewport()->hover().isEmpty(), "Dynamic Commands: hovering a step highlights it in the view, leaving clears it");
+      }
     }
     // the "viewport-first" measure: the main view's share of the window, at two common window sizes
     const QSize was = w.size();

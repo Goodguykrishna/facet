@@ -27,6 +27,9 @@ class Viewport : public QRhiWidget {
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { if (s != shading_) dirty_ = true; shading_ = s; update(); }  // dirty: the metal's edges are built only for the modes that show them
   Shading shading() const { return shading_; }
+  /** MatrixGold: the objects under the mouse in Dynamic Commands glow cyan in the view. */
+  void setHover(const QStringList& ids) { if (ids != hoverIds_) { hoverIds_ = ids; update(); } }
+  QStringList hover() const { return hoverIds_; }
   /** MatrixGold-style "hollow" stones: facet edges as lines instead of a filled stone (picking unchanged). */
   void setGemWire(bool on) { gemWire_ = on; update(); }
   bool gemWire() const { return gemWire_; }
@@ -172,6 +175,7 @@ class Viewport : public QRhiWidget {
   bool dirty_ = true, uploadedOnce_ = false;
   Shading shading_ = Shading::Material;
   bool gemWire_ = true;
+  QStringList hoverIds_;
 
   // camera (turntable around target, Z up)
   QVector3D target_{0, 0, 4};

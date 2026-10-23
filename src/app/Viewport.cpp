@@ -355,13 +355,14 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     if (d.kind == 2 || d.kind == 4 || d.kind == 5) {
       QVector4D c = isSel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
       if (d.kind == 4 && !isSel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
+      if (hoverIds_.contains(d.nodeId)) c = QVector4D(0.25f, 0.95f, 1.0f, 1);
       u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
       u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &c);
       continue;
     }
     float kind = d.kind == 3 ? 3.f : shading_ == Shading::Clay || (d.kind == 0 && shading_ == Shading::Ghosted) ? 2.f : float(d.kind);
     QVector4D cam(e, 1), col = d.color, params(kind, d.ior, d.disp, studio ? 1.f : 0.f);
-    col.setW(isSel ? 1.f : 0.f);
+    col.setW(hoverIds_.contains(d.nodeId) ? 2.f : isSel ? 1.f : 0.f);  // 2: pointed at in Dynamic Commands
     u->updateDynamicBuffer(d.ubuf.get(), 0, 64, vp.constData());
     u->updateDynamicBuffer(d.ubuf.get(), 64, 16, &cam);
     u->updateDynamicBuffer(d.ubuf.get(), 80, 16, &col);

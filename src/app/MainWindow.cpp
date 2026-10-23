@@ -551,6 +551,14 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     m.addAction(svgIcon("trash"), QString("Delete the group (%1)").arg(members.size()), this, [this, members] { doc_->removeNodes(members); });
     m.exec(global);
   };
+  // MatrixGold: pointing at a step lights its objects up in the view
+  history_->setMouseTracking(true);
+  history_->viewport()->installEventFilter(this);  // leaving the list clears it
+  connect(history_, &QTreeWidget::itemEntered, this, [this](QTreeWidgetItem* it) {
+    const QString id = it ? it->data(0, Qt::UserRole).toString() : QString();
+    const QStringList ids = id.startsWith("group:") ? doc_->groupMembers(id.mid(6)) : QStringList{id};
+    for (auto* v : views_) v->setHover(ids);
+  });
   connect(history_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* it) { histCollapsed_.remove(it->data(0, Qt::UserRole).toString().mid(6)); });
   connect(history_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* it) { histCollapsed_.insert(it->data(0, Qt::UserRole).toString().mid(6)); });
   connect(history_, &QTreeWidget::itemClicked, this, [this, rowMenu, groupMenu](QTreeWidgetItem* it, int col) {
@@ -3231,6 +3239,7 @@ void MainWindow::showWelcome() {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+  if (o == history_->viewport() && e->type() == QEvent::Leave) for (auto* v : views_) v->setHover({});
   // a ribbon command dragged onto Quick Commands (MatrixGold's way of building your own panel)
   if (auto* b = qobject_cast<QToolButton*>(o); b && b->objectName() == "rowCmd") {
     if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) dragFrom_ = static_cast<QMouseEvent*>(e)->pos();

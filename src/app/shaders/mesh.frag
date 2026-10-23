@@ -59,6 +59,7 @@ void main() {
     float l = 0.25 + 0.75 * max(dot(N, normalize(vec3(0.4, -0.6, 0.8))), 0.0);
     col = vec3(0.72, 0.70, 0.66) * l + 0.08 * studio(reflect(-V, N));
   }
-  if (color.w > 0.5) col = mix(col, vec3(0.35, 0.6, 1.0), 0.45 * pow(1.0 - max(dot(N, V), 0.0), 2.0));  // selection: rim glow, keeps the material readable
+  if (color.w > 1.5) col = mix(col, vec3(0.25, 0.95, 1.0), 0.25 + 0.6 * pow(1.0 - max(dot(N, V), 0.0), 1.5));  // pointed at in Dynamic Commands: cyan
+  else if (color.w > 0.5) col = mix(col, vec3(0.35, 0.6, 1.0), 0.45 * pow(1.0 - max(dot(N, V), 0.0), 2.0));  // selection: rim glow, keeps the material readable
   fragColor = vec4(aces(col * 1.1), 1.0);
 }
