@@ -43,6 +43,7 @@ class MainWindow : public QMainWindow {
  public:
   MainWindow();
   Viewport* viewport() const { return view_; }  // the active viewport
+  bool editJobDetails();  // File ▸ Job Details (⌘I); false = cancelled
   Document* document() const { return doc_; }
   static QList<QPointer<MainWindow>>& windows();
   static MainWindow* newWindow();

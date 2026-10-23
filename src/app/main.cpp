@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QStackedWidget>
@@ -969,15 +970,44 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       pic.fill(QColor(200, 30, 30));
       QByteArray png; QBuffer pb(&png); pb.open(QIODevice::WriteOnly); pic.save(&pb, "PNG");
       w.document()->setThumbnail(png);
+      // the job bag: File ▸ Job Details fills it, the .facet keeps it, Projects shows and searches it
+      QTimer::singleShot(0, [shotDir] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg || dlg->objectName() != "jobDialog") return;
+        dlg->findChild<QLineEdit*>("job_customer")->setText("Asha Rao");
+        dlg->findChild<QLineEdit*>("job_jobNo")->setText("J-1042");
+        dlg->findChild<QComboBox*>("job_status")->setCurrentText("Approved");
+        dlg->grab().save(shotDir + "/job-details.png");
+        dlg->accept();
+      });
+      check(w.editJobDetails() && w.document()->job()["customer"].toString() == "Asha Rao" && w.document()->job()["status"].toString() == "Approved",
+            "Job Details: customer, job number and status go into the design");
+      w.document()->addCadSeconds(3725);
       QString err;
       const QString f = pdir.path() + "/ring-a.facet";
       check(w.document()->save(f, &err), "save into the projects folder");
+      {
+        Document again;
+        check(again.open(f, &err) && again.job()["jobNo"].toString() == "J-1042" && again.cadSeconds() == 3725, "the job details and CAD time are saved inside the .facet");
+      }
       pp->refresh();
+      {
+        auto* search = pp->findChild<QLineEdit*>("projectsSearch");
+        auto* list = pp->findChild<QListWidget*>("projectsList");
+        auto shown = [&] { int n = 0; for (int i = 0; i < list->count(); i++) n += !list->item(i)->isHidden(); return n; };
+        search->setText("asha j-1042");
+        const int hit = shown();
+        search->setText("nobody");
+        const int miss = shown();
+        search->clear();
+        check(hit == 1 && miss == 0 && list->item(0)->text().contains("Asha Rao"), "Projects: the card shows the customer and the search finds it by customer and job no.");
+      }
       QFile ff(f); ff.open(QIODevice::ReadOnly);
       QPixmap back; back.loadFromData(QByteArray::fromBase64(QJsonDocument::fromJson(ff.readAll()).object().value("thumbnail").toString().toLatin1()), "PNG");
       check(pp->count() == 1 && !back.isNull() && back.toImage().pixelColor(10, 10).red() > 150, "Projects lists the saved design with its picture");
       if (savedFolder.isValid()) st.setValue("prefs/projectsFolder", savedFolder); else st.remove("prefs/projectsFolder");
       w.document()->setThumbnail({});
+      w.document()->setJob({});
     }
     // Gem Override (many stones at once) and Proxy Gem (stones that follow a base)
     {

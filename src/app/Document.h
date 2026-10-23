@@ -139,6 +139,7 @@ class Document : public QObject {
   void designLoaded();      // a different design replaced the current one (frame it once built)
   void layersChanged();
   void editChanged();
+  void jobChanged();
 
  private:
   QByteArray serialize(const QJsonObject& extra = {}) const;  // the .facet file contents
@@ -153,12 +154,18 @@ class Document : public QObject {
   void setDynamicPower(bool on);
   /** A small PNG saved inside the .facet (the Projects panel shows it). */
   void setThumbnail(const QByteArray& png) { thumb_ = png; }
+  /** MatrixGold's job bag, kept inside the .facet: customer, designer, jobNo, status, fingerSize, tags, notes, cadSeconds. */
+  QJsonObject job() const { return job_; }
+  void setJob(const QJsonObject& j);  // an edit: the design needs saving
+  int cadSeconds() const { return job_["cadSeconds"].toInt(); }
+  void addCadSeconds(int s);  // negative: back to 0
   bool dynamicPower() const { return power_; }
   void buildNow();  // one build even with Dynamic Power off (exports, reports, render)
  private:
   bool power_ = true, force_ = false;
   void followBase(const std::string& baseId);
   QByteArray thumb_;
+  QJsonObject job_;
   void reset(std::vector<facet::Node> n, QString path);
   /** One undo step: the design as JSON, with big values (imported meshes) kept beside it, never as markers
       inside it. Steps share a value that didn't change, and it is freed with the last step that uses it. */

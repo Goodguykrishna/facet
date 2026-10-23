@@ -530,6 +530,7 @@ void Document::reset(std::vector<Node> n, QString path) {
   pos_ = -1;
   commit();
   selected_ = nodes_.empty() ? QString() : QString::fromStdString(nodes_.front().id);
+  job_ = {};
   dirty_ = false;
   if (layers_.empty()) defaultLayers();
   engine_ = std::make_shared<Engine>();  // empty cache; a build still running keeps the old engine until it ends
@@ -663,6 +664,8 @@ bool Document::open(const QString& file, QString* err) {
     }
   }
   reset(std::move(nodes), file);
+  job_ = o["job"].toObject();
+  emit jobChanged();  // after reset(): that cleared it and announced the design
   emit layersChanged();
   return true;
 }
@@ -673,6 +676,7 @@ QByteArray Document::serialize(const QJsonObject& extra) const {
   for (auto& l : layers_) ls.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"color", l.color.name()}, {"visible", l.visible}, {"locked", l.locked}});
   doc["layers"] = ls;
   if (!thumb_.isEmpty()) doc["thumbnail"] = QString::fromLatin1(thumb_.toBase64());
+  if (!job_.isEmpty()) doc["job"] = job_;
   for (auto it = extra.begin(); it != extra.end(); ++it) doc[it.key()] = it.value();
   return QJsonDocument(doc).toJson();
 }
@@ -928,4 +932,18 @@ std::string Document::meshData(const QByteArray& data, bool obj, QString* err) {
   if (damaged) { *err = "the file contains invalid coordinates (not a number)."; return {}; }
   if (tri.empty()) { *err = "no triangles found."; return {}; }
   return meshText(pos, tri);
+}
+
+void Document::setJob(const QJsonObject& j) {
+  if (j == job_) return;
+  job_ = j;
+  dirty_ = true;
+  emit jobChanged();
+}
+
+void Document::addCadSeconds(int s) {
+  // the timer's time belongs to the design (the job's CAD labour); it is saved with it but is not an edit
+  const int t = s < 0 ? 0 : cadSeconds() + s;
+  if (t) job_["cadSeconds"] = t;
+  else job_.remove("cadSeconds");
 }

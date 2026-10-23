@@ -872,13 +872,16 @@ void MainWindow::buildStatusBar() {
   timeLbl->setObjectName("timerText");
   auto* tick = new QTimer(this);
   tick->setInterval(1000);
-  auto* seconds = new int(0);
-  connect(tick, &QTimer::timeout, timeLbl, [timeLbl, seconds] {
-    ++*seconds;
-    timeLbl->setText(QString("%1:%2:%3").arg(*seconds / 3600, 2, 10, QChar('0')).arg(*seconds / 60 % 60, 2, 10, QChar('0')).arg(*seconds % 60, 2, 10, QChar('0')));
-  });
+  // the time is the design's own (its job's CAD labour, saved in the .facet): opening another design shows its time
+  auto showTime = [this, timeLbl] {
+    const int t = doc_->cadSeconds();
+    timeLbl->setText(QString("%1:%2:%3").arg(t / 3600, 2, 10, QChar('0')).arg(t / 60 % 60, 2, 10, QChar('0')).arg(t % 60, 2, 10, QChar('0')));
+  };
+  connect(tick, &QTimer::timeout, timeLbl, [this, showTime] { doc_->addCadSeconds(1); showTime(); });
+  connect(doc_, &Document::designLoaded, timeLbl, showTime);
+  connect(doc_, &Document::jobChanged, timeLbl, showTime);
   connect(timePlay, &QToolButton::toggled, tick, [tick, timePlay](bool on) { on ? tick->start() : tick->stop(); timePlay->setIcon(svgIcon(on ? "player-pause" : "player-play")); });
-  connect(timeReset, &QToolButton::clicked, timeLbl, [timeLbl, seconds] { *seconds = 0; timeLbl->setText("00:00:00"); });
+  connect(timeReset, &QToolButton::clicked, timeLbl, [this, showTime] { doc_->addCadSeconds(-1); showTime(); });
   tl->addWidget(timerLbl);
   tl->addWidget(timePlay);
   tl->addWidget(timeReset);
@@ -949,6 +952,7 @@ void MainWindow::buildCommands() {
   add("open", "Open", "open", "File", "Design", true, "Open a .facet design", [this] { openFile(); }, true);
   add("save", "Save", "save", "File", "Design", true, "Save the design", [this] { saveFile(false); }, true);
   add("saveas", "Save As", "save", "File", "Design", false, "Save under a new name", [this] { saveFile(true); }, true);
+  add("jobDetails", "Job Details", "jobDetails", "File", "Design", false, "Customer, designer, job number, status, finger size, tags and notes, saved with the design", [this] { editJobDetails(); }, true);
   add("newwindow", "New Window", "oneView", "File", "Design", false, "Open another design window", [] { MainWindow::newWindow(); }, true);
   for (auto& t : templates())
     add(qs("tpl_" + t.key), qs(t.label), "templates", "File", "Templates", false, qs(t.description), [this, k = t.key] {
@@ -1731,6 +1735,7 @@ void MainWindow::buildTopMenus() {
   file->addSeparator();
   cmd(file, "save", QKeySequence::Save);
   cmd(file, "saveas", QKeySequence::SaveAs);
+  cmd(file, "jobDetails", QKeySequence("Ctrl+I"));
   addAction(file->addAction(svgIcon("x"), "Close Window", QKeySequence::Close, this, [this] { close(); }));
   file->addSeparator();
   cmd(file, "import");
@@ -2150,6 +2155,70 @@ void MainWindow::techReport() {
   if (paintTechReport(pdf, base)) statusBar()->showMessage("Tech report saved: " + f, 6000);
 }
 
+bool MainWindow::editJobDetails() {
+  QDialog dlg(this);
+  dlg.setWindowTitle("Job Details");
+  dlg.setObjectName("jobDialog");
+  auto* form = new QFormLayout(&dlg);
+  const QJsonObject j = doc_->job();
+  auto line = [&](const char* key, const QString& placeholder) {
+    auto* e = new QLineEdit(j[key].toString());
+    e->setObjectName(QString("job_") + key);
+    e->setPlaceholderText(placeholder);
+    e->setMinimumWidth(320);
+    return e;
+  };
+  auto* customer = line("customer", "Who it is for");
+  auto* designer = line("designer", "Who is drawing it");
+  auto* jobNo = line("jobNo", "Your job or order number");
+  auto* finger = line("fingerSize", "e.g. US 6½");
+  auto* tags = line("tags", "Comma separated: engagement, halo, oval");
+  auto* status = new QComboBox;
+  status->setObjectName("job_status");
+  for (auto& [name, colour] : jobStatuses()) {
+    QPixmap dot(12, 12);
+    dot.fill(Qt::transparent);
+    QPainter p(&dot);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(colour);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(0, 0, 12, 12);
+    p.end();
+    status->addItem(QIcon(dot), name);
+  }
+  status->setCurrentIndex(std::max(0, status->findText(j["status"].toString())));
+  auto* notes = new QPlainTextEdit(j["notes"].toString());
+  notes->setObjectName("job_notes");
+  notes->setFixedHeight(90);
+  const int t = doc_->cadSeconds();
+  auto* time = new QLabel(QString("%1 h %2 min").arg(t / 3600).arg(t / 60 % 60));
+  time->setToolTip("Counted by the timer in the status bar while it runs");
+  form->addRow("Customer", customer);
+  form->addRow("Designer", designer);
+  form->addRow("Job number", jobNo);
+  form->addRow("Status", status);
+  form->addRow("Finger size", finger);
+  form->addRow("Tags", tags);
+  form->addRow("Notes", notes);
+  form->addRow("CAD time", time);
+  auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+  connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  form->addRow(bb);
+  if (dlg.exec() != QDialog::Accepted) return false;
+  QJsonObject out = j;  // keeps cadSeconds and anything a later version adds
+  auto put = [&](const char* key, const QString& v) { if (v.trimmed().isEmpty()) out.remove(key); else out[key] = v.trimmed(); };
+  put("customer", customer->text());
+  put("designer", designer->text());
+  put("jobNo", jobNo->text());
+  put("fingerSize", finger->text());
+  put("tags", tags->text());
+  put("notes", notes->toPlainText());
+  out["status"] = status->currentText();
+  doc_->setJob(out);
+  return true;
+}
+
 void MainWindow::printReport() {
   QPrinter printer(QPrinter::HighResolution);
   printer.setPageSize(QPageSize(QPageSize::A4));
@@ -2179,6 +2248,15 @@ bool MainWindow::paintTechReport(QPagedPaintDevice& pdf, const QString& base) {
   };
   text(base, 20, true);
   text(QString("Facet tech report · %1").arg(QDateTime::currentDateTime().toString("d MMM yyyy, HH:mm")), 9, false, QColor(110, 110, 110));
+  {  // the job (File ▸ Job Details)
+    const QJsonObject j = doc_->job();
+    QStringList parts;
+    for (auto [key, label] : std::vector<std::pair<const char*, const char*>>{{"customer", "Customer"}, {"jobNo", "Job"}, {"designer", "Designer"}, {"status", "Status"}, {"fingerSize", "Finger size"}})
+      if (!j[key].toString().isEmpty()) parts << QString(label) + ": " + j[key].toString();
+    if (const int t = j["cadSeconds"].toInt()) parts << QString("CAD time: %1 h %2 min").arg(t / 3600).arg(t / 60 % 60);
+    if (!parts.isEmpty()) text(parts.join("   ·   "), 10);
+    if (!j["notes"].toString().isEmpty()) text("Notes: " + j["notes"].toString(), 10);
+  }
   y += 10;
   // the four views, drawn off screen: the report doesn't depend on how the window is arranged
   int vw = (W - 20) / 2, vh = vw * 3 / 4;

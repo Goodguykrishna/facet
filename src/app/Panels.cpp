@@ -361,11 +361,17 @@ ProjectsPanel::ProjectsPanel(QWidget* parent) : QWidget(parent) {
   connect(reveal, &QPushButton::clicked, this, [] { QDir().mkpath(folder()); QDesktopServices::openUrl(QUrl::fromLocalFile(folder())); });
   row->addWidget(reveal);
   v->addLayout(row);
+  search_ = new QLineEdit;
+  search_->setObjectName("projectsSearch");
+  search_->setPlaceholderText("Search name, customer, job no., tags");
+  search_->setClearButtonEnabled(true);
+  connect(search_, &QLineEdit::textChanged, this, [this] { filter(); });
+  v->addWidget(search_);
   list_ = new QListWidget;
   list_->setObjectName("projectsList");
   list_->setViewMode(QListView::IconMode);
   list_->setIconSize(QSize(96, 72));
-  list_->setGridSize(QSize(108, 100));
+  list_->setGridSize(QSize(108, 116));  // name and customer under the picture
   list_->setResizeMode(QListView::Adjust);
   list_->setMovement(QListView::Static);
   list_->setWordWrap(true);
@@ -387,6 +393,17 @@ int ProjectsPanel::count() const {
   return n;
 }
 
+void ProjectsPanel::filter() {
+  const QStringList words = search_->text().split(' ', Qt::SkipEmptyParts);
+  for (int i = 0; i < list_->count(); i++) {
+    auto* it = list_->item(i);
+    const QString hay = it->data(Qt::UserRole + 1).toString();
+    bool hit = true;
+    for (auto& w : words) hit &= hay.contains(w, Qt::CaseInsensitive);
+    it->setHidden(!hay.isEmpty() && !hit);
+  }
+}
+
 void ProjectsPanel::refresh() {
   const QString dir = folder();
   where_->setText(QDir::toNativeSeparators(dir).replace(QDir::homePath(), "~"));
@@ -394,19 +411,22 @@ void ProjectsPanel::refresh() {
   if (!watch_->directories().isEmpty()) watch_->removePaths(watch_->directories());
   if (QFileInfo(dir).isDir()) watch_->addPath(dir);
   // the picture is read from inside each .facet, once per file version
-  static std::map<QString, std::pair<qint64, QIcon>> cache;
+  struct Card { qint64 stamp; QIcon icon; QJsonObject job; };
+  static std::map<QString, Card> cache;
   const QFileInfoList files = QDir(dir).entryInfoList({"*.facet"}, QDir::Files, QDir::Time);
   list_->clear();
   for (const QFileInfo& fi : files) {
     QIcon icon;
+    QJsonObject job;
     auto c = cache.find(fi.absoluteFilePath());
-    if (c != cache.end() && c->second.first == fi.lastModified().toMSecsSinceEpoch()) icon = c->second.second;
+    if (c != cache.end() && c->second.stamp == fi.lastModified().toMSecsSinceEpoch()) { icon = c->second.icon; job = c->second.job; }
     else {
       QPixmap pm;
       QFile f(fi.absoluteFilePath());
       if (fi.size() < (64 << 20) && f.open(QIODevice::ReadOnly)) {
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
         pm.loadFromData(QByteArray::fromBase64(o.value("thumbnail").toString().toLatin1()), "PNG");
+        job = o.value("job").toObject();
       }
       if (pm.isNull()) {  // saved before pictures were kept: a plain card
         pm = QPixmap(96, 72);
@@ -415,14 +435,32 @@ void ProjectsPanel::refresh() {
         p.setPen(QColor(150, 150, 158));
         p.drawText(pm.rect(), Qt::AlignCenter, ".facet");
       }
+      for (auto& [name, colour] : jobStatuses())  // the job's stage as a dot in the corner
+        if (name == job["status"].toString() && name != "Design") {
+          pm = pm.scaled(96, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+          QPainter p(&pm);
+          p.setRenderHint(QPainter::Antialiasing);
+          p.setPen(QPen(QColor(20, 20, 24), 1.5));
+          p.setBrush(colour);
+          p.drawEllipse(QRectF(pm.width() - 15, 3, 12, 12));
+        }
       icon = QIcon(pm);
-      cache[fi.absoluteFilePath()] = {fi.lastModified().toMSecsSinceEpoch(), icon};
+      cache[fi.absoluteFilePath()] = {fi.lastModified().toMSecsSinceEpoch(), icon, job};
     }
-    auto* it = new QListWidgetItem(icon, fi.completeBaseName());
+    const QString customer = job["customer"].toString(), jobNo = job["jobNo"].toString();
+    auto* it = new QListWidgetItem(icon, customer.isEmpty() ? fi.completeBaseName() : fi.completeBaseName() + "\n" + customer);
     it->setData(Qt::UserRole, fi.absoluteFilePath());
-    it->setToolTip(fi.fileName() + "\n" + fi.lastModified().toString("d MMM yyyy, HH:mm"));
+    // what the search looks through
+    it->setData(Qt::UserRole + 1, QStringList{fi.completeBaseName(), customer, jobNo, job["designer"].toString(), job["tags"].toString(), job["status"].toString()}.join(' '));
+    QStringList tip{"<b>" + fi.fileName().toHtmlEscaped() + "</b>"};
+    for (auto [key, label] : std::vector<std::pair<const char*, const char*>>{{"customer", "Customer"}, {"jobNo", "Job"}, {"designer", "Designer"}, {"status", "Status"}, {"fingerSize", "Finger size"}, {"tags", "Tags"}})
+      if (!job[key].toString().isEmpty()) tip << QString(label) + ": " + job[key].toString().toHtmlEscaped();
+    if (const int t = job["cadSeconds"].toInt()) tip << QString("CAD time: %1 h %2 min").arg(t / 3600).arg(t / 60 % 60);
+    tip << fi.lastModified().toString("d MMM yyyy, HH:mm");
+    it->setToolTip(tip.join("<br>"));
     list_->addItem(it);
   }
+  filter();
   if (files.isEmpty()) {
     auto* it = new QListWidgetItem("Designs you save here show up as pictures");
     it->setFlags(Qt::NoItemFlags);

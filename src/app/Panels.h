@@ -3,6 +3,7 @@
 #pragma once
 #include <QUrl>
 #include <functional>
+#include <QColor>
 #include <QIcon>
 #include <QWidget>
 #include <map>
@@ -41,6 +42,11 @@ class PropertiesEditor : public QWidget {
 
 /** MatrixGold's Quick Commands: the commands used all day as a grid of icons (tooltips name them). */
 using QuickTabs = std::vector<std::pair<QString, QStringList>>;  // (tab name, command ids)
+/** A job's stage, with the colour its badge shows in Projects (MatrixGold's job-bag status). */
+inline std::vector<std::pair<QString, QColor>> jobStatuses() {
+  return {{"Design", QColor(138, 138, 146)}, {"Awaiting approval", QColor(224, 164, 58)}, {"Approved", QColor(76, 175, 106)},
+          {"In production", QColor(74, 143, 224)}, {"Delivered", QColor(154, 106, 224)}};
+}
 inline constexpr const char* kCommandMime = "application/x-facet-command";
 
 /** MatrixGold's Quick Commands: your own tabs of commands. Drag a command in from the ribbon (or drag one to move it),
@@ -114,7 +120,9 @@ class ProjectsPanel : public QWidget {
  protected:
   void showEvent(class QShowEvent* e) override;
  private:
+  void filter();  // the search box: every word must match the name, customer, job no., designer, tags or status
   class QListWidget* list_;
+  class QLineEdit* search_;
   class QLabel* where_;
   class QFileSystemWatcher* watch_;
 };
