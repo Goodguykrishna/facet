@@ -1817,6 +1817,10 @@ void MainWindow::buildTopMenus() {
   win->addSeparator();
   QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Workspaces") cmd(ws, c.id);
+  win->addAction(svgIcon("rotate"), "Reset Window Layout", this, [this] {
+    for (auto& [id, d] : docks_) if (d->isFloating()) d->setFloating(false);  // floated panels come home too
+    defaultDocks(workspace_);
+  })->setToolTip("Put every panel back where this workspace has it");
   win->addSeparator();
   for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"projects", "Projects"}, {"recent", "Recent Commands"}, {"layers", "Layers"}, {"display", "Display Modes"},
                                                                    {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {

@@ -1253,6 +1253,19 @@ static int selftest(MainWindow& w, const QString& shotDir) {
           emit modes["Material"]->customContextMenuRequested(QPoint(4, 4));
         }
       }
+      {  // Window ▸ Reset Window Layout brings hidden and floated panels back
+        QDockWidget *layers = nullptr, *display = nullptr;
+        for (auto* d : w.findChildren<QDockWidget*>()) { if (d->windowTitle() == "Layers") layers = d; if (d->windowTitle() == "Display Modes") display = d; }
+        QAction* reset = nullptr;
+        for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Reset Window Layout") reset = a;
+        if (layers && display && reset) {
+          layers->hide();
+          display->setFloating(true);
+          reset->trigger();
+          QApplication::processEvents();
+          check(layers->isVisible() && !display->isFloating() && display->isVisible(), "Reset Window Layout puts every panel back");
+        } else check(false, "Reset Window Layout puts every panel back");
+      }
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();
         QString metal;
