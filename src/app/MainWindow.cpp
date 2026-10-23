@@ -1175,6 +1175,14 @@ void MainWindow::buildCommands() {
     setToolAll(Viewport::Tool::PlaceProngs);
     setPrompt("Object on Surface: click on the metal wherever a copy goes, Enter when done");
   });
+  add("pushPull", "Pull / Push", "pushPull", "Transform", "Deform", false, "Select a solid, then click spots on it: each pulls out (or pushes in) smoothly; Amount and Radius in Properties", [this] {
+    cancelCommand();
+    const QString obj = doc_->selected();
+    if (obj.isEmpty()) { setPrompt("Pull / Push: select the solid to shape first"); return; }
+    pending_ = Pending{"pushPull", {{"input", obj.toStdString()}}};
+    setToolAll(Viewport::Tool::PlaceProngs);
+    setPrompt("Pull / Push: click on the solid where it pulls out, Enter when done (a negative Amount pushes in)");
+  });
   add("shear", "Shear", "shear", "Transform", "Deform", false, "Slant a solid: the top moves sideways, the bottom stays", b("shear"));
   add("centerObjects", "Center Objects", "centerObjects", "Transform", "Position", false, "Move the selection so its middle sits on the world centre (0, 0, 0)", [this] {
     const QStringList sel = doc_->selection();
@@ -1683,7 +1691,7 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
   if (!pending_) return;
   const std::string type = pending_->type;
-  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue" && type != "objectsOnSurface") return;
+  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue" && type != "objectsOnSurface" && type != "pushPull") return;
   QString pt = QString("%1 %2 %3 %4 %5 %6").arg(h.x, 0, 'g', 7).arg(h.y, 0, 'g', 7).arg(h.z, 0, 'g', 7).arg(n.x, 0, 'g', 6).arg(n.y, 0, 'g', 6).arg(n.z, 0, 'g', 6);
   if (placingNode_.isEmpty() || !doc_->node(placingNode_)) {
     auto params = pending_->params;
@@ -1694,7 +1702,7 @@ void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
     doc_->setParam(placingNode_, "points", (cur.empty() ? "" : cur + "; ") + pt.toStdString());
   }
   int count = int(QString::fromStdString(doc_->node(placingNode_)->str("points")).count(';')) + 1;
-  setPrompt(QString("%1 %2%3 placed. Keep clicking on the metal, Enter when done").arg(count).arg(type == "gemsOnSurface" ? "stone" : type == "sprue" ? "sprue" : "prong").arg(count == 1 ? "" : "s"));
+  setPrompt(QString("%1 %2%3 placed. Keep clicking on the metal, Enter when done").arg(count).arg(type == "gemsOnSurface" ? "stone" : type == "sprue" ? "sprue" : type == "pushPull" ? "spot" : type == "objectsOnSurface" ? "copy" : "prong").arg(count == 1 ? "" : "s"));
 }
 
 void MainWindow::buildToolbar() {

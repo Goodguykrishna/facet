@@ -10,21 +10,6 @@
 namespace facet {
 using namespace bu;
 namespace {
-std::vector<std::pair<V3, V3>> pointsWithNormals(const std::string& txt) {
-  std::vector<std::pair<V3, V3>> out;
-  std::string t = txt;
-  for (auto& ch : t) if (ch == ';') ch = '\n';
-  std::stringstream ss(t);
-  std::string line;
-  while (std::getline(ss, line)) {
-    std::stringstream ls(line);
-    V3 p, n{0, 0, 1};
-    if (!(ls >> p.x >> p.y >> p.z)) continue;
-    if (!(ls >> n.x >> n.y >> n.z)) n = {0, 0, 1};
-    out.push_back({p, len(n) > 1e-9 ? norm(n) : V3{0, 0, 1}});
-  }
-  return out;
-}
 Output metalOut(const Node& n, const Mesh& m) {
   Output o;
   o.kind = Kind::Solid;

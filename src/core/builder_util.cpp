@@ -431,6 +431,23 @@ int springApart(std::vector<V3>& pts, const std::vector<V3>& normals, double min
   return tooClose;
 }
 
+// clicked points "x y z nx ny nz; …" (Sprue, Object on Surface, Pull / Push); the normal defaults to +Z
+std::vector<std::pair<V3, V3>> pointsWithNormals(const std::string& txt) {
+  std::vector<std::pair<V3, V3>> out;
+  std::string t = txt;
+  for (auto& ch : t) if (ch == ';') ch = '\n';
+  std::stringstream ss(t);
+  std::string line;
+  while (std::getline(ss, line)) {
+    std::stringstream ls(line);
+    V3 p, n{0, 0, 1};
+    if (!(ls >> p.x >> p.y >> p.z)) continue;
+    if (!(ls >> n.x >> n.y >> n.z)) n = {0, 0, 1};
+    out.push_back({p, len(n) > 1e-9 ? norm(n) : V3{0, 0, 1}});
+  }
+  return out;
+}
+
 }  // namespace facet::bu
 
 namespace facet {

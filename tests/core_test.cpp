@@ -1098,6 +1098,23 @@ int main(int argc, char** argv) {
     CHECK(box > boxWant * 0.92 && box < boxWant * 1.001 && std::fabs(back - box) < 0.5 && ring > ringWant * 0.92 && ring < ringWant * 1.001,
           "Sweep 2: width follows the gap between the rails, either rail direction, closed rails too");
   }
+  {  // Pull / Push: a smooth bump of exactly the volume the cosine falloff gives, out or in; the original hides
+    Graph g;
+    auto mk2 = [](std::string id, std::string type, std::map<std::string, Value> over) { Node n{id, type, id, true, builder(type)->defaults}; for (auto& [k, v] : over) n.p[k] = v; return n; };
+    auto run = [&](double amt, double& top, int& metalParts) {
+      Result r = g.evaluate({mk2("b", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 10.0}, {"r", 0.0}}), mk2("p", "pushPull", {{"input", std::string("b")}, {"points", std::string("0 0 5 0 0 1")}, {"amount", amt}, {"radius", 3.0}})});
+      top = -1e9;
+      metalParts = 0;
+      for (auto& part : r.parts) if (part.role == Part::Metal) { metalParts++; for (size_t i = 2; i < part.mesh.pos.size(); i += 3) top = std::max(top, double(part.mesh.pos[i])); }
+      return r.stats.errors.empty() ? r.stats.metalVolume : -1.0;
+    };
+    double topOut = 0, topIn = 0, top0 = 0;
+    int partsOut = 0, partsIn = 0, parts0 = 0;
+    const double v0 = run(0.0, top0, parts0), vOut = run(1.0, topOut, partsOut), vIn = run(-1.0, topIn, partsIn), bump = PI * 9 * (0.5 - 2 / (PI * PI));
+    std::printf("pull/push: cube %.1f, out +%.2f mm³, in -%.2f (bump %.2f), top %.2f mm, parts %d\n", v0, vOut - v0, v0 - vIn, bump, topOut, partsOut);
+    CHECK(std::fabs(vOut - v0 - bump) < bump * 0.1 && std::fabs(v0 - vIn - bump) < bump * 0.1 && std::fabs(topOut - top0 - 1) < 0.05 && partsOut == 1 && partsIn == 1,
+          "Pull / Push: a smooth bump of the right volume, out or in, replacing the original");
+  }
   {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
     const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
     double lo = 1e9, hi = 0;

@@ -101,6 +101,7 @@ bool boundsOf(const Output& o, V3& lo, V3& hi);
 Output transformOutput(const Output& in, const Frame& f, double s, bool mirror);
 CrossSection outlineSection(const std::vector<V2>& o);
 
+std::vector<std::pair<V3, V3>> pointsWithNormals(const std::string& txt);
 }  // namespace facet::bu
 
 namespace facet {
@@ -121,7 +122,7 @@ BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); Bui
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
 // free modelling
 BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem(); BuilderDef gemFromScan(); BuilderDef shank(); BuilderDef galleryRail(); BuilderDef underBezel(); BuilderDef bangleRail(); BuilderDef matchingBand(); BuilderDef paveCutter(); BuilderDef dimension(); BuilderDef meshRepair(); BuilderDef meshReduce(); BuilderDef sprue(); BuilderDef ringSupport();
-BuilderDef filletCorners(); BuilderDef blendCurves(); BuilderDef curveFrom2Views(); BuilderDef projectCurve(); BuilderDef changeSeam(); BuilderDef rebuildCurve(); BuilderDef flipCurve(); BuilderDef shearOp(); BuilderDef mirrorCutter(); BuilderDef cutToRail(); BuilderDef objectsOnSurface();
+BuilderDef filletCorners(); BuilderDef blendCurves(); BuilderDef curveFrom2Views(); BuilderDef projectCurve(); BuilderDef changeSeam(); BuilderDef rebuildCurve(); BuilderDef flipCurve(); BuilderDef shearOp(); BuilderDef mirrorCutter(); BuilderDef cutToRail(); BuilderDef objectsOnSurface(); BuilderDef pushPull();
 Mesh repairMesh(const Mesh& in, std::string& report);
 BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();
 BuilderDef gemsBetweenCurves(); BuilderDef gemOffsetCurve(); BuilderDef pearlCup(); BuilderDef prongsOnSurface(); BuilderDef milgrain(); BuilderDef rope();

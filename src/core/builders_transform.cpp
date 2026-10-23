@@ -205,6 +205,39 @@ BuilderDef cutToRail() {
 }
 
 // MatrixGold Object on Surface: copies of any object (a prong, a bead, a motif) where you click on the metal
+// MatrixGold Pull Push: a smooth dent or bulge where you click; the solid stays one closed piece
+BuilderDef pushPull() {
+  BuilderDef b{"pushPull", "Pull / Push", "Transform", "Select a solid, then click spots on it: each pulls out (or pushes in) with a smooth falloff"};
+  b.params = {ref("input", "Solid", Kind::Solid), ParamDef{"points", "Points (x y z nx ny nz; …)", PKind::Text},
+              num("amount", "Amount", -10, 10, 0.05, "mm", "Out from the surface; negative pushes in"), num("radius", "Radius", 0.3, 30, 0.05, "mm", "How far round each spot it reaches"),
+              flag("hideInput", "Hide the original")};
+  b.defaults = {{"input", std::string()}, {"points", std::string()}, {"amount", 0.8}, {"radius", 3.0}, {"hideInput", true}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("input"), Kind::Solid, err);
+    if (!in) return fail("select a solid first (" + err + ")");
+    const auto pts = pointsWithNormals(n.str("points"));
+    if (pts.empty()) return fail("click on the solid where it pulls or pushes");
+    const double R = n.num("radius"), amt = n.num("amount");
+    // fine enough near the spots for a smooth shape; the rest of the solid is left as it was
+    Manifold m = toManifold(in->solid).RefineToLength(std::max(0.08, R / 10));
+    m = m.Warp([&](manifold::vec3& v) {
+      V3 q{v.x, v.y, v.z}, move{};
+      for (auto& [p, nn] : pts) {
+        const double d = len(q - p);
+        if (d < R) move = move + nn * (amt * 0.5 * (1 + std::cos(PI * d / R)));  // cosine falloff: full at the spot, nothing at the radius
+      }
+      v = {q.x + move.x, q.y + move.y, q.z + move.z};
+    });
+    if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) return fail("the surface folds over itself: use a smaller amount or a larger radius");
+    Output o = *in;
+    o.solid = fromManifold(m);
+    return o;
+  };
+  return b;
+}
+
 BuilderDef objectsOnSurface() {
   BuilderDef b{"objectsOnSurface", "Object on Surface", "Solids", "Pick the object (made at the origin, standing up Z), then click on the metal where copies go"};
   b.params = {ref("object", "Object", Kind::None), ParamDef{"points", "Points (x y z nx ny nz; …)", PKind::Text}, num("scale", "Scale", 0.05, 20, 0.01),
