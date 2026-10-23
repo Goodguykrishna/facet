@@ -354,6 +354,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   info_ = new QTextBrowser;
   metalTable_ = new QTableWidget;
   gemTable_ = new QTableWidget;
+  gemTable_->setObjectName("gemTable");
   for (auto* t : {metalTable_, gemTable_}) {
     t->verticalHeader()->hide();
     t->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -373,10 +374,23 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   auto* gemBox = new QWidget;
   auto* gvb = new QVBoxLayout(gemBox);
   gvb->setContentsMargins(0, 0, 0, 0);
-  auto* csv = new QPushButton("Export gem report (CSV)…");
+  auto* csv = new QPushButton("Export CSV…");
   connect(csv, &QPushButton::clicked, this, &MainWindow::exportGemCsv);
+  auto* pick = new QPushButton("Select");
+  pick->setObjectName("gemReportSelect");
+  pick->setToolTip("Select the stones of the highlighted rows in the view (double-click a row does the same)");
+  auto selectRows = [this] {  // MatrixGold: pick stones straight from the report
+    QStringList ids;
+    for (auto* it : gemTable_->selectedItems()) { const QString id = it->data(Qt::UserRole).toString(); if (!id.isEmpty() && !ids.contains(id)) ids << id; }
+    if (!ids.isEmpty()) doc_->setSelection(ids);
+  };
+  connect(pick, &QPushButton::clicked, this, selectRows);
+  connect(gemTable_, &QTableWidget::itemDoubleClicked, this, selectRows);
+  auto* gemButtons = new QHBoxLayout;
+  gemButtons->addWidget(pick);
+  gemButtons->addWidget(csv, 1);
   gvb->addWidget(gemTable_);
-  gvb->addWidget(csv);
+  gvb->addLayout(gemButtons);
   production_ = new ProductionPanel;
   auto* prodScroll = new QScrollArea;
   prodScroll->setWidgetResizable(true);
@@ -2951,6 +2965,7 @@ void MainWindow::refreshProduction() {
   gemTable_->setHorizontalHeaderLabels(heads);
   double stonesValue = 0;
   std::vector<QStringList> gemRows;
+  QStringList gemIds;  // each row's object: Select picks it in the view
   for (auto& p : r.parts) {
     if (p.role != Part::Gem) continue;
     QString name, shape, cut;
@@ -2967,6 +2982,7 @@ void MainWindow::refreshProduction() {
       L = std::max(L, 2.0 * std::fabs(double(p.mesh.pos[i + 1]))); Wd = std::max(Wd, 2.0 * std::fabs(double(p.mesh.pos[i])));
       z0 = std::min(z0, double(p.mesh.pos[i + 2])); z1 = std::max(z1, double(p.mesh.pos[i + 2]));
     }
+    gemIds.push_back(qs(p.nodeId));
     gemRows.push_back(QStringList{name, qs(stone(p.material).label), shape, cut, QString::number(L, 'f', 2), QString::number(Wd, 'f', 2), QString::number(z1 - z0, 'f', 2), QString::number(p.count),
                   QString::number(p.weight / std::max(1, p.count), 'f', 3), QString::number(p.weight, 'f', 3)});
     if (priced) { const double v = p.weight * prefs::stonePricePerCarat(p.material); stonesValue += v; gemRows.back() << prefs::money(v); }
@@ -2975,7 +2991,10 @@ void MainWindow::refreshProduction() {
   const int row = int(gemRows.size());
   gemTable_->setRowCount(row + 1);
   for (int i = 0; i < row; i++)
-    for (int k = 0; k < gemCols; k++) gemTable_->setItem(i, k, cell(gemRows[i].value(k), false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
+    for (int k = 0; k < gemCols; k++) {
+      gemTable_->setItem(i, k, cell(gemRows[i].value(k), false, k >= 4 ? right : Qt::AlignLeft | Qt::AlignVCenter));
+      gemTable_->item(i, k)->setData(Qt::UserRole, gemIds.value(i));
+    }
   gemTable_->setItem(row, 0, cell("Total", true));
   gemTable_->setItem(row, 7, cell(QString::number(r.stats.stones), true, right));
   gemTable_->setItem(row, 9, cell(QString::number(r.stats.carats, 'f', 3), true, right));

@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QTableWidget>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QStackedWidget>
@@ -1309,6 +1310,14 @@ static int selftest(MainWindow& w, const QString& shotDir) {
           check(layers->isVisible() && !display->isFloating() && display->isVisible(), "Reset Window Layout puts every panel back");
         } else check(false, "Reset Window Layout puts every panel back");
       }
+      if (auto* gt = w.findChild<QTableWidget*>("gemTable"); gt && gt->rowCount() > 1) {  // Gem Report ▸ Select
+        gt->clearSelection();
+        gt->selectRow(0);
+        const QString id = gt->item(0, 0)->data(Qt::UserRole).toString();
+        if (auto* b = w.findChild<QPushButton*>("gemReportSelect")) b->click();
+        check(!id.isEmpty() && w.document()->selection() == QStringList{id}, "Gem Report: Select picks that row's stones in the view");
+        w.document()->setSelection({});
+      } else check(false, "Gem Report: Select picks that row's stones in the view");
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();
         QString metal;
