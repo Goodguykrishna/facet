@@ -194,7 +194,7 @@ static void buildBvh(Scene& sc) {
   sc.tris.swap(ordered);
 }
 
-std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools, float metalRoughness) {
+std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools, const Look& look) {
   auto sc = std::make_shared<Scene>();
   std::map<std::string, uint32_t> matOf;
   auto material = [&](const Part& p) {
@@ -202,7 +202,7 @@ std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools, float m
     if (auto it = matOf.find(key); it != matOf.end()) return it->second;
     Material m{};
     if (p.role == Part::Gem) {
-      const Stone& s = stone(p.material);
+      const Stone& s = stone(look.stone.empty() ? p.material : look.stone);
       m.kind = Material::Stone;
       m.ior = float(s.ior);
       m.dispersion = float(s.disp);
@@ -214,8 +214,9 @@ std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools, float m
       m.roughness = 0.18f;
     } else {
       m.kind = Material::Metal;
-      m.color = lin(metal(p.material).color);
-      m.roughness = p.material == "wax" ? 0.45f : metalRoughness >= 0 ? metalRoughness : 0.035f;
+      const std::string mk = look.metal.empty() || p.material == "wax" ? p.material : look.metal;
+      m.color = lin(metal(mk).color);
+      m.roughness = mk == "wax" ? 0.45f : look.metalRoughness >= 0 ? look.metalRoughness : 0.035f;
     }
     sc->mats.push_back(m);
     return matOf[key] = uint32_t(sc->mats.size() - 1);

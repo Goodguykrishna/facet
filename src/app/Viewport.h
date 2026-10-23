@@ -120,7 +120,7 @@ class Viewport : public QRhiWidget {
  private:
   struct Draw {
     QString nodeId;
-    int kind = 0;  // 0 metal, 1 gem, 2 line, 3 cutter, 4 gem wire (facet edges)
+    int kind = 0;  // 0 metal, 1 gem, 2 line, 3 cutter, 4 gem wire (facet edges), 5 metal edges, 6 thickness-coloured metal
     QVector4D color;
     float ior = 1.5f, disp = 0;
     std::unique_ptr<QRhiBuffer> vbuf, inst, ubuf;
@@ -201,7 +201,11 @@ class Viewport : public QRhiWidget {
   std::vector<std::tuple<QString, facet::Frame, double>> xf0s_;  // every selected object's frame when a move / rotate / scale began
   bool captureXforms();
   bool boxing_ = false;
-  bool showBox_ = true, gemLabels_ = false, gemGuides_ = false;
+  bool showBox_ = true, gemLabels_ = false, gemGuides_ = false, print_ = false;
+  bool thickMap_ = false;
+  double thickMin_ = 0.8, thinnest_ = 0;
+  std::unique_ptr<QRhiGraphicsPipeline> thickPipe_;
+  QLabel* thickLegend_ = nullptr;
   double guideGap_ = 0.15;
   int guideClashes_ = 0;
   std::vector<QLabel*> gemLabelPool_;
@@ -213,6 +217,13 @@ class Viewport : public QRhiWidget {
   QLabel* boxLabels_[3] = {nullptr, nullptr, nullptr};
  public:
   void setShowBox(bool on) { showBox_ = on; update(); }
+  /** Thickness colour map: the metal coloured by how thick it is straight through, against the minimum wall. */
+  void setThicknessMap(bool on, double minWall);
+  bool thicknessMap() const { return thickMap_; }
+  double thinnestShown() const { return thinnest_; }  // after a frame with the map on: the thinnest vertex, mm
+  /** Pictures for reports: the design alone (no gumball, grid, sizes, selection tint or construction curves),
+      stones shaded, on a light background that prints well. */
+  void setPrintMode() { print_ = true; shading_ = Shading::Studio; gumball_ = gridOn_ = showBox_ = gemLabels_ = gemGuides_ = gemWire_ = false; hoverIds_.clear(); update(); }
   void setGemLabels(bool on) { gemLabels_ = on; update(); }
   /** Gem Guides: rings at half the minimum stone gap around each girdle (red where stones are too close). */
   void setGemGuides(bool on, double gap) { gemGuides_ = on; guideGap_ = gap; update(); }

@@ -1047,6 +1047,24 @@ int main(int argc, char** argv) {
     }
   std::printf("all %zu cut styles × 5 shapes build\n", cutStyles().size());
 
+  {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
+    const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
+    double lo = 1e9, hi = 0;
+    for (float t : ball) { lo = std::min(lo, double(t)); hi = std::max(hi, double(t)); }
+    if (lo < 9.8 || hi > 10.01) { std::printf("FAIL: ball thickness %.3f..%.3f, want 10\n", lo, hi); return 1; }
+    const Mesh plate = fromManifold(manifold::Manifold::Cube({10, 10, 1}).RefineToLength(1));
+    const auto pt = vertexThickness(plate);
+    int faceVerts = 0, right = 0;
+    for (size_t v = 0; v < pt.size(); v++) {
+      const double x = plate.pos[v * 3], y = plate.pos[v * 3 + 1];
+      if (x < 0.5 || x > 9.5 || y < 0.5 || y > 9.5) continue;  // away from the plate's edges
+      faceVerts++;
+      right += std::fabs(pt[v] - 1.0) < 0.01;
+    }
+    if (faceVerts < 50 || right != faceVerts) { std::printf("FAIL: plate thickness right at %d of %d face vertices\n", right, faceVerts); return 1; }
+    std::printf("thickness map: ball 10 mm through (%.2f..%.2f), plate 1 mm at all %d face vertices\n", lo, hi, faceVerts);
+  }
+
   std::printf("OK\n");
   return 0;
 }

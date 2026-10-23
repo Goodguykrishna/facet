@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <numeric>
 #include <QDoubleSpinBox>
 #include <QDateTime>
 #include <QDockWidget>
@@ -1203,6 +1204,7 @@ void MainWindow::buildCommands() {
     doc_->setParamOn(rails, "size", size);
     setPrompt(QString("Resized to %1 %2: the ring rebuilt around the new size").arg(qs(sys.label)).arg(size));
   });
+  add("gemMap", "Gem Map", "gemMap", "Gems", "Report", false, "A page for the setter: every stone keyed by size on a top and a front view, with the key (PDF; also in the Tech Report)", [this] { gemMapPdf(); }, true);
   add("eternity", "Eternity", "eternity", "Tools", "Ring Rails", true, "A whole eternity ring in one go: finger size, stone, full / ¾ / half coverage, shared prong, channel or U-cut", [this] {
     QDialog dlg(this);
     dlg.setWindowTitle("Eternity");
@@ -1323,6 +1325,12 @@ void MainWindow::buildCommands() {
                     : QString("Area & Volume: there is no metal to measure"));
   });
   add("thickness", "Thickness", "thickness", "Analyze", "Measure", true, "Click any metal to read its wall thickness", [this] { cancelCommand(); setToolAll(Viewport::Tool::Thickness); setPrompt("Click on the metal to read its thickness"); });
+  add("thicknessMap", "Thickness Map", "thicknessMap", "Analyze", "Measure", true, "Colour the whole piece by wall thickness against Production Check's minimum wall (again to turn off)", [this] {
+    const bool on = !(view_ && view_->thicknessMap());
+    const double minWall = production_ ? production_->rules().minWall : 0.8;
+    for (auto* v : views_) v->setThicknessMap(on, minWall);
+    setPrompt(on ? QString("Thickness Map: red is thinner than %1 mm (Production Check ▸ minimum wall). Thickness Map again turns it off.").arg(minWall, 0, 'f', 2) : QString("Thickness Map off"));
+  });
   add("prodcheck", "Production Check", "production", "Analyze", "Check", true,
       "Walls, prongs, beads and stones against the limits for your casting or printing process", [this] { productionCheck(); }, true);
   add("clash", "Clash Check", "clash", "Analyze", "Check", true, "Stones touching metal or each other", [this] { clashCheck(); }, true);
@@ -2281,6 +2289,135 @@ QStringList MainWindow::addEternity(const EternitySpec& e) {
   return doc_->pasteNodes(nodes);
 }
 
+int MainWindow::paintGemMap(QPainter& p, const QRect& area) {
+  // MatrixGold's Gem Map: every stone marked with its size's key letter on a top and a front view, the key underneath
+  struct Size { QString stone, shape, text; int count = 0; double ct = 0; QColor colour; QChar key; };
+  std::vector<Size> sizes;
+  std::vector<std::pair<V3, int>> marks;  // centre, size index
+  std::vector<V3> faces;                   // the table's direction (which view a stone shows in)
+  static const QColor palette[] = {QColor(214, 158, 20), QColor(32, 140, 210), QColor(214, 70, 120), QColor(70, 160, 60), QColor(140, 90, 210), QColor(220, 110, 40), QColor(20, 160, 150), QColor(90, 90, 96)};
+  for (auto& part : doc_->result().parts) {
+    if (part.role != Part::Gem || part.frames.empty()) continue;
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (size_t i = 0; i + 2 < part.mesh.pos.size(); i += 3) { x0 = std::min<double>(x0, part.mesh.pos[i]); x1 = std::max<double>(x1, part.mesh.pos[i]); y0 = std::min<double>(y0, part.mesh.pos[i + 1]); y1 = std::max<double>(y1, part.mesh.pos[i + 1]); }
+    const double L = y1 - y0, Wd = x1 - x0;
+    QString shape = "Round";
+    if (auto* nn = doc_->node(qs(part.nodeId))) {
+      shape = qs(gemShape(nn->str("shape").empty() ? "round" : nn->str("shape")).label);
+      if (nn->type == "customGem") shape = "Custom";
+    }
+    const QString text = std::fabs(L - Wd) < 0.02 ? QString("%1 mm").arg(L, 0, 'f', 2) : QString("%1 × %2 mm").arg(L, 0, 'f', 2).arg(Wd, 0, 'f', 2);
+    const QString stone = qs(facet::stone(part.material).label);
+    size_t k = 0;
+    while (k < sizes.size() && !(sizes[k].text == text && sizes[k].shape == shape && sizes[k].stone == stone)) k++;
+    if (k == sizes.size()) sizes.push_back({stone, shape, text, 0, 0, palette[k % 8], QChar('A' + int(k % 26))});
+    sizes[k].count += int(part.frames.size());
+    sizes[k].ct += part.weight;
+    for (auto& f : part.frames) { marks.push_back({f.o, int(k)}); faces.push_back(f.z); }
+  }
+  int y = area.top();
+  p.setPen(Qt::black);
+  p.setFont(QFont("Helvetica", 16, QFont::Bold));
+  p.drawText(QRect(area.left(), y, area.width(), 40), Qt::AlignLeft | Qt::AlignVCenter, "Gem Map");
+  y += 46;
+  if (sizes.empty()) {
+    p.setFont(QFont("Helvetica", 10));
+    p.drawText(QRect(area.left(), y, area.width(), 30), Qt::AlignLeft, "This design has no stones.");
+    return 0;
+  }
+  const int gap = 20, vw = (area.width() - gap) / 2, vh = vw * 3 / 4;
+  const Viewport::ViewKind kinds[2] = {Viewport::ViewKind::Top, Viewport::ViewKind::Front};
+  static const char* names[2] = {"Top", "Front"};
+  for (int v = 0; v < 2; v++) {
+    Viewport shot(doc_);
+    if (view_) shot.copySettings(*view_);
+    shot.setTool(Viewport::Tool::Select);
+    shot.setMarkers({}, {});
+    shot.setPrintMode();
+    shot.resize(1200, 900);
+    shot.setViewKind(kinds[v]);
+    shot.frameAll();
+    const QImage img = shot.grabFramebuffer();
+    const QRect rect(area.left() + v * (vw + gap), y, vw, vh);
+    if (!img.isNull()) p.drawImage(rect, img.scaled(rect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    // the image keeps its 4:3 shape inside the rect: map view pixels onto it the same way
+    const double sc = std::min(double(rect.width()) / 1200, double(rect.height()) / 900);
+    const QPointF off(rect.left() + (rect.width() - 1200 * sc) / 2, rect.top() + (rect.height() - 900 * sc) / 2);
+    const QVector3D eye = shot.cameraEye();
+    const double rad = std::clamp(rect.width() / 70.0, 4.0, 9.0);
+    std::vector<QPointF> drawn;
+    p.setRenderHint(QPainter::Antialiasing);
+    std::vector<size_t> order(marks.size());  // nearest first: a stone in front keeps its marker over one behind it
+    std::iota(order.begin(), order.end(), 0);
+    auto dist = [&](size_t i) { const V3& o = marks[i].first; return (QVector3D(float(o.x), float(o.y), float(o.z)) - eye).length(); };
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return dist(a) < dist(b); });
+    for (size_t i : order) {
+      const V3& o = marks[i].first;
+      const QVector3D d = QVector3D(float(o.x), float(o.y), float(o.z)) - eye;
+      const QVector3D fz(float(faces[i].x), float(faces[i].y), float(faces[i].z));
+      if (QVector3D::dotProduct(d.normalized(), fz) > 0.35f) continue;  // the stone's back is to this view
+      const QPointF at = off + shot.screenOf(o) * sc;
+      bool covered = false;  // stones seen edge-on line up behind each other: one marker per spot
+      for (auto& q : drawn) covered |= QLineF(q, at).length() < rad * 1.7;
+      if (covered) continue;
+      drawn.push_back(at);
+      const Size& sz = sizes[size_t(marks[i].second)];
+      p.setPen(QPen(Qt::white, 1.2));
+      p.setBrush(sz.colour);
+      p.drawEllipse(at, rad, rad);
+      p.setPen(Qt::white);
+      p.setFont(QFont("Helvetica", std::max(5, int(rad * 0.95)), QFont::Bold));
+      p.drawText(QRectF(at.x() - rad, at.y() - rad, 2 * rad, 2 * rad), Qt::AlignCenter, QString(sz.key));
+    }
+    p.setPen(QColor(60, 60, 60));
+    p.setFont(QFont("Helvetica", 8));
+    p.drawText(rect.adjusted(6, rect.height() + 2, 0, 24), names[v]);
+  }
+  y += vh + 34;
+  // the key
+  const int cols[] = {0, 50, 210, 330, 470, 530, 620};
+  p.setFont(QFont("Helvetica", 9, QFont::Bold));
+  p.setPen(Qt::black);
+  const QStringList heads{"Key", "Stone", "Shape", "Size", "Qty", "ct each", "ct total"};
+  const double unit = area.width() / 720.0;
+  for (int c = 0; c < 7; c++) p.drawText(QPointF(area.left() + cols[c] * unit, y), heads[c]);
+  y += int(22 * unit);
+  int total = 0;
+  double ct = 0;
+  p.setFont(QFont("Helvetica", 9));
+  for (auto& sz : sizes) {
+    const double r = 7 * unit;
+    p.setPen(Qt::NoPen);
+    p.setBrush(sz.colour);
+    p.drawEllipse(QPointF(area.left() + r, y - r * 0.6), r, r);
+    p.setPen(Qt::white);
+    p.drawText(QRectF(area.left(), y - r * 1.6, 2 * r, 2 * r), Qt::AlignCenter, QString(sz.key));
+    p.setPen(Qt::black);
+    const QStringList cells{"", sz.stone, sz.shape, sz.text, QString::number(sz.count), QString::number(sz.ct / std::max(1, sz.count), 'f', 3), QString::number(sz.ct, 'f', 3)};
+    for (int c = 1; c < 7; c++) p.drawText(QPointF(area.left() + cols[c] * unit, y), cells[c]);
+    y += int(22 * unit);
+    total += sz.count;
+    ct += sz.ct;
+  }
+  p.setFont(QFont("Helvetica", 9, QFont::Bold));
+  p.drawText(QPointF(area.left() + cols[1] * unit, y + 4), QString("Total: %1 stones, %2 ct").arg(total).arg(ct, 0, 'f', 3));
+  return int(sizes.size());
+}
+
+void MainWindow::gemMapPdf() {
+  const QString base = doc_->path().isEmpty() ? "design" : QFileInfo(doc_->path()).completeBaseName();
+  const QString f = QFileDialog::getSaveFileName(this, "Gem Map", base + "-gem-map.pdf", "PDF (*.pdf)");
+  if (f.isEmpty()) return;
+  QPdfWriter pdf(f);
+  pdf.setPageSize(QPageSize(QPageSize::A4));
+  pdf.setResolution(150);
+  pdf.setTitle(base + " gem map");
+  QPainter p(&pdf);
+  const int kinds = paintGemMap(p, QRect(0, 0, pdf.width(), pdf.height()));
+  p.end();
+  statusBar()->showMessage(QString("Gem Map saved (%1 stone size%2): %3").arg(kinds).arg(kinds == 1 ? "" : "s").arg(f), 6000);
+}
+
 bool MainWindow::editJobDetails() {
   QDialog dlg(this);
   dlg.setWindowTitle("Job Details");
@@ -2392,6 +2529,7 @@ bool MainWindow::paintTechReport(QPagedPaintDevice& pdf, const QString& base) {
     if (view_) shot.copySettings(*view_);
     shot.setTool(Viewport::Tool::Select);
     shot.setMarkers({}, {});
+    shot.setPrintMode();
     shot.resize(1200, 900);
     shot.setViewKind(reportKinds[i]);
     shot.frameAll();
@@ -2441,6 +2579,10 @@ bool MainWindow::paintTechReport(QPagedPaintDevice& pdf, const QString& base) {
     QStringList nc;
     for (auto& n : rep->notChecked) nc << qs(n);
     text("Not checked by Facet (check at the bench): " + nc.join("; ") + ".", 9, false, QColor(110, 110, 110));
+  }
+  if (r.stats.stones > 0) {  // the Gem Map gets a page of its own
+    pdf.newPage();
+    paintGemMap(p, QRect(0, 0, W, pdf.height()));
   }
   p.end();
   return true;

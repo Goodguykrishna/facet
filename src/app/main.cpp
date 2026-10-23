@@ -63,6 +63,7 @@
 #include "Areas.h"
 #include "MainWindow.h"
 #include "LayersPanel.h"
+#include "core/analysis.h"
 #include "Perf.h"
 #include "ProductionPanel.h"
 #include "Ribbon.h"
@@ -184,6 +185,7 @@ QToolButton#rowCmd:hover, QToolButton#filteredCmd:hover, QToolButton#rowGroup:ho
 QToolButton#rowGroup::menu-indicator { image: none; width: 0; }
 QLabel#filteredTitle { color: #8f8f97; font-size: 11px; padding: 0 6px; }
 QMainWindow > QTabBar::tab { padding: 5px 5px; font-size: 12px; min-width: 0; }
+QLabel#thickLegend { background: rgba(20, 20, 24, 215); color: #e6e6ea; border: 1px solid #3a3a42; border-radius: 6px; padding: 6px 9px; font-size: 11px; }
 QLabel#dimLabel { background: transparent; color: #f2e3a6; font-size: 12px; font-weight: 600; }
 QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
@@ -1211,6 +1213,41 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       check(mean > 20 && var > 100, "Render Studio: the picture shows the design (not blank)");
       check(!rw->running(), "Render Studio: Stop stops");
       if (!shotDir.isEmpty()) { img.save(shotDir + "/render.png"); rw->grab().save(shotDir + "/render-window.png"); }
+      // materials, batch and turntable at the quick size and draft quality
+      rw->findChild<QComboBox*>("renderSize")->setCurrentIndex(5);
+      rw->findChild<QComboBox*>("renderQuality")->setCurrentIndex(0);
+      auto renderOnce = [&](const QString& metal, const QString& stone) {
+        rw->setLook(metal, "Satin", stone);
+        rw->start();
+        QElapsedTimer t2;
+        t2.start();
+        while (rw->running() && t2.elapsed() < 120000) QApplication::processEvents(QEventLoop::AllEvents, 30);
+        double rs = 0, gs = 0;
+        const QImage im = rw->image();
+        for (int yy = 0; yy < im.height(); yy += 5)
+          for (int xx = 0; xx < im.width(); xx += 5) { const QColor c = im.pixelColor(xx, yy); if (c.saturation() > 40) { rs += c.red(); gs += c.green(); } }
+        return gs > 0 ? rs / gs : 1.0;  // warmth of the coloured pixels
+      };
+      const double white = renderOnce("au18w", ""), rose = renderOnce("au18r", "ruby");
+      std::printf("    Render Studio materials: warmth white gold %.2f, rose gold + ruby %.2f\n", white, rose);
+      check(rose > white + 0.08, "Render Studio: the Metal and Stones choices change the picture (rose gold and ruby come out warmer)");
+      rw->setLook("", "Polished", "");
+      QTemporaryDir out;
+      rw->batch(out.path(), "t");
+      QElapsedTimer t4;
+      t4.start();
+      while (rw->running() && t4.elapsed() < 300000) QApplication::processEvents(QEventLoop::AllEvents, 30);
+      QApplication::processEvents();
+      const QStringList views = QDir(out.path()).entryList({"t-*.png"});
+      check(views.size() == 4 && views.contains("t-front.png") && views.contains("t-top.png"), QString("Render Studio Batch: 4 views written (%1)").arg(views.join(", ")).toUtf8().constData());
+      rw->turntable(out.path(), "tt", 4);
+      t4.restart();
+      while (rw->running() && t4.elapsed() < 300000) QApplication::processEvents(QEventLoop::AllEvents, 30);
+      QApplication::processEvents();
+      const QStringList frames = QDir(out.path()).entryList({"tt-turntable-*.png"});
+      const bool differ = frames.size() == 4 && QImage(out.filePath(frames[0])) != QImage(out.filePath(frames[1]));
+      check(frames.size() == 4 && differ, "Render Studio Turntable: 4 frames written, each from a different angle");
+      if (!shotDir.isEmpty() && frames.size() == 4) QFile::copy(out.filePath(frames[1]), shotDir + "/turntable-1.png");
       rw->close();
       QApplication::processEvents();
     }
@@ -1412,8 +1449,57 @@ static int selftest(MainWindow& w, const QString& shotDir) {
             d->removeNodes(ids);
             waitIdle(w);
           }
+        // Gem Map: an eternity of 2.2 mm stones plus one 6 mm centre: two sizes keyed A and B
+        {
+          MainWindow::EternitySpec e;
+          const QStringList ids = w.addEternity(e);
+          const QString centre = d->addNodeWith("gem", {{"L", 6.0}, {"W", 6.0}, {"z", 12.0}}, false);
+          d->acceptEdit();
+          waitIdle(w, 60000);
+          QImage page(1240, 1754, QImage::Format_RGB32);
+          page.fill(Qt::white);
+          QPainter gp(&page);
+          const int sizes = w.paintGemMap(gp, QRect(40, 40, 1160, 1674));
+          gp.end();
+          page.save(shotDir + "/gem-map.png");
+          int amber = 0, blue = 0;  // the A and B markers' colours
+          for (int yy = 0; yy < page.height(); yy += 2)
+            for (int xx = 0; xx < page.width(); xx += 2) {
+              const QColor c = page.pixelColor(xx, yy);
+              amber += std::abs(c.red() - 214) < 12 && std::abs(c.green() - 158) < 12 && c.blue() < 50;
+              blue += c.red() < 50 && std::abs(c.green() - 140) < 12 && std::abs(c.blue() - 210) < 12;
+            }
+          std::printf("    Gem Map: %d sizes keyed, marker pixels A %d, B %d\n", sizes, amber, blue);
+          check(sizes == 2 && amber > 300 && blue > 20, "Gem Map: each stone marked with its size's key on the views, with the key table");
+          d->removeNodes(ids + QStringList{centre});
+          waitIdle(w);
+        }
         d->setVisible(before, true);
         waitIdle(w);
+        // Thickness Map: switched on from its ribbon button; the thinnest wall agrees with Production Check's measure
+        QToolButton* mapBtn = nullptr;
+        for (auto* b : w.findChildren<QToolButton*>("rowCmd")) if (b->property("cmdId").toString() == "thicknessMap") mapBtn = b;
+        if (mapBtn) {
+          mapBtn->click();
+          w.viewport()->frameAll();
+          waitIdle(w);
+          const QImage img = w.viewport()->grabFramebuffer();
+          img.save(shotDir + "/thickness-map.png");
+          int red = 0, green = 0;
+          for (int yy = 0; yy < img.height(); yy += 3)
+            for (int xx = 0; xx < img.width(); xx += 3) {
+              const QColor c = img.pixelColor(xx, yy);
+              red += c.red() > 140 && c.green() < 70 && c.blue() < 60;
+              green += c.green() > 110 && c.red() < 110 && c.blue() < 110;
+            }
+          const double shown = w.viewport()->thinnestShown(), measured = facet::wallThickness(d->result().metalUnion, 0.8).min;
+          auto* legend = w.viewport()->findChild<QLabel*>("thickLegend");
+          std::printf("    Thickness Map: thinnest %.3f mm (Production Check measures %.3f), red px %d, green px %d\n", shown, measured, red, green);
+          check(green > 200 && std::fabs(shown - measured) < 0.15 && legend && legend->isVisible(), "Thickness Map colours the metal by wall thickness, with its legend");
+          mapBtn->click();
+          waitIdle(w);
+          check(!w.viewport()->thicknessMap() && !legend->isVisible(), "Thickness Map turns off again");
+        } else check(false, "Thickness Map colours the metal by wall thickness, with its legend");
       }
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();

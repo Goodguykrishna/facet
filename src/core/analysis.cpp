@@ -105,6 +105,27 @@ ClashReport findClashes(const Result& r, double metalTol, double gemTol) {
 // A wall made exactly at the limit reads a few µm under it on a faceted curve: far below any printer or casting resolution.
 static constexpr double kTolerance = 0.01;
 
+std::vector<float> vertexThickness(const Mesh& m) {
+  const size_t nv = m.pos.size() / 3, n = m.tris();
+  std::vector<V3> vn(nv);
+  auto P = [&](uint32_t v) { const float* p = &m.pos[size_t(v) * 3]; return V3{p[0], p[1], p[2]}; };
+  for (size_t t = 0; t < n; t++) {  // area-weighted vertex normals, outward
+    const uint32_t a = m.tri[t * 3], b = m.tri[t * 3 + 1], c = m.tri[t * 3 + 2];
+    const V3 f = cross(P(b) - P(a), P(c) - P(a));
+    vn[a] = vn[a] + f; vn[b] = vn[b] + f; vn[c] = vn[c] + f;
+  }
+  std::vector<float> out(nv, std::numeric_limits<float>::infinity());
+  if (!n) return out;
+  const Bvh bvh(m);
+  for (size_t v = 0; v < nv; v++) {
+    if (len(vn[v]) < 1e-12) continue;
+    const V3 d = -norm(vn[v]), o = P(uint32_t(v)) + d * 1e-4;
+    const double t = bvh.ray(o, d, 1e-6);
+    if (std::isfinite(t)) out[v] = float(t + 1e-4);
+  }
+  return out;
+}
+
 WallReport wallThickness(const Mesh& m, double limit, int samples) {
   WallReport w;
   const size_t n = m.tris();

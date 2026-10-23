@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 
+#include "core/analysis.h"
 #include "core/builder_util.h"
 #include "core/bvh.h"
 #include "core/data.h"
@@ -87,7 +88,7 @@ QString Viewport::cplane() const {
 
 void Viewport::releaseResources() {
   draws_.clear(); grid_.clear();
-  meshPipe_.reset(); ghostPipe_.reset(); linePipe_.reset(); overlayPipe_.reset();
+  meshPipe_.reset(); ghostPipe_.reset(); thickPipe_.reset(); linePipe_.reset(); overlayPipe_.reset();
   layoutSrb_.reset(); layoutUbuf_.reset(); overlaySrb_.reset(); overlayUbuf_.reset(); overlayBuf_.reset();
   rhi_ = nullptr;
 }
@@ -177,6 +178,19 @@ void Viewport::initialize(QRhiCommandBuffer* cb) {
   overlayPipe_->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
   overlayPipe_->create();
 
+  // thickness map: the overlay shaders (position + colour per vertex) on solid, depth-tested triangles
+  thickPipe_.reset(rhi_->newGraphicsPipeline());
+  thickPipe_->setShaderStages({{QRhiShaderStage::Vertex, loadShader(":/shaders/overlay.vert.qsb")}, {QRhiShaderStage::Fragment, loadShader(":/shaders/overlay.frag.qsb")}});
+  thickPipe_->setVertexInputLayout(ol);
+  thickPipe_->setTopology(QRhiGraphicsPipeline::Triangles);
+  thickPipe_->setDepthTest(true);
+  thickPipe_->setDepthWrite(true);
+  thickPipe_->setCullMode(QRhiGraphicsPipeline::None);
+  thickPipe_->setSampleCount(sampleCount());
+  thickPipe_->setShaderResourceBindings(overlaySrb_.get());
+  thickPipe_->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+  thickPipe_->create();
+
   QRhiResourceUpdateBatch* u = rhi_->nextResourceUpdateBatch();
   std::vector<float> minor, major, ax, ay;
   for (int i = -60; i <= 60; i++) {
@@ -239,6 +253,15 @@ static std::vector<float> facetEdges(const Mesh& m, const std::vector<Frame>& fr
   return out;
 }
 
+// the colour for a wall this thick: red under the minimum, orange / yellow close to it, green with room to spare
+static QVector4D thickColour(float t, double minWall) {
+  if (!std::isfinite(t)) return {0.55f, 0.55f, 0.58f, 1};
+  if (t < minWall) return {0.92f, 0.16f, 0.12f, 1};
+  if (t < minWall * 1.25) return {0.97f, 0.52f, 0.12f, 1};
+  if (t < minWall * 1.6) return {0.96f, 0.84f, 0.2f, 1};
+  return {0.26f, 0.72f, 0.36f, 1};
+}
+
 void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
   draws_.clear();
   shown_ = doc_->resultPtr();
@@ -292,6 +315,50 @@ void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
       draws_.push_back(std::move(w));
     }
   }
+  if (thickMap_ && !shown_->metalUnion.tri.empty()) {  // the printed metal, coloured by its thickness at each corner
+    const Mesh& m = shown_->metalUnion;
+    const std::vector<float> th = vertexThickness(m);
+    thinnest_ = 1e9;
+    for (float t : th) if (std::isfinite(t)) thinnest_ = std::min(thinnest_, double(t));
+    std::vector<float> v;
+    v.reserve(m.tri.size() * 7);
+    const V3 light = norm(V3{0.35, -0.55, 0.75});
+    for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+      auto P = [&](int k) { const float* q = &m.pos[size_t(m.tri[t + k]) * 3]; return V3{q[0], q[1], q[2]}; };
+      const V3 fn = norm(cross(P(1) - P(0), P(2) - P(0)));
+      const float shade = float(0.62 + 0.38 * std::fabs(dot(fn, light)));  // a little form, so the map still reads as a shape
+      for (int k = 0; k < 3; k++) {
+        const QVector4D c = thickColour(th[m.tri[t + k]], thickMin_);
+        const V3 p = P(k);
+        v.insert(v.end(), {float(p.x), float(p.y), float(p.z), c.x() * shade, c.y() * shade, c.z() * shade, 1.f});
+      }
+    }
+    Draw d;
+    d.kind = 6;
+    d.vertices = int(v.size() / 7);
+    d.vbuf.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(std::max<size_t>(28, v.size() * 4))));
+    d.vbuf->create();
+    if (!v.empty()) u->uploadStaticBuffer(d.vbuf.get(), v.data());
+    draws_.push_back(std::move(d));
+  }
+}
+
+void Viewport::setThicknessMap(bool on, double minWall) {
+  thickMap_ = on;
+  thickMin_ = minWall;
+  dirty_ = true;
+  if (!thickLegend_) {
+    thickLegend_ = new QLabel(this);
+    thickLegend_->setObjectName("thickLegend");
+    thickLegend_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  }
+  auto sw = [](const char* c) { return QString("<span style='color:%1'>■</span>").arg(c); };
+  thickLegend_->setText(QString("<b>Wall thickness</b><br>%1 under %2 mm<br>%3 %2–%4 mm<br>%5 %4–%6 mm<br>%7 over %6 mm")
+                            .arg(sw("#eb291f")).arg(minWall, 0, 'f', 2).arg(sw("#f7851f")).arg(minWall * 1.25, 0, 'f', 2).arg(sw("#f5d633")).arg(minWall * 1.6, 0, 'f', 2).arg(sw("#42b85c")));
+  thickLegend_->adjustSize();
+  thickLegend_->move(12, height() - thickLegend_->height() - 12);
+  thickLegend_->setVisible(on);
+  update();
 }
 
 void Viewport::setViewKind(ViewKind k) {
@@ -344,6 +411,7 @@ QPointF Viewport::project(const V3& p) const {
 }
 
 void Viewport::render(QRhiCommandBuffer* cb) {
+  if (thickLegend_ && thickLegend_->isVisible()) thickLegend_->move(12, height() - thickLegend_->height() - 12);  // stays in the corner as the view resizes
   QRhiResourceUpdateBatch* u = rhi_->nextResourceUpdateBatch();
   if (dirty_ && doc_->resultPtr()) { rebuildDraws(u); dirty_ = false; uploadedOnce_ = true; }
   const QMatrix4x4 vp = viewProj();
@@ -351,7 +419,8 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   const bool studio = shading_ == Shading::Studio;
   const QStringList selAll = doc_->selection();
   for (auto& d : draws_) {
-    const bool isSel = selAll.contains(d.nodeId);
+    const bool isSel = !print_ && selAll.contains(d.nodeId);
+    if (d.kind == 6) continue;  // thickness map: overlay uniforms (the view matrix) only
     if (d.kind == 2 || d.kind == 4 || d.kind == 5) {
       QVector4D c = isSel ? QVector4D(1.0f, 0.78f, 0.25f, 1) : (studio ? QVector4D(0, 0, 0, 0) : d.color);
       if (d.kind == 4 && !isSel) c = studio ? QVector4D(0.15f, 0.25f, 0.6f, 1) : QVector4D(0.35f + d.color.x() * 0.5f, 0.45f + d.color.y() * 0.45f, 0.75f + d.color.z() * 0.25f, 1);
@@ -386,19 +455,29 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   if (!ov.empty()) u->updateDynamicBuffer(overlayBuf_.get(), 0, quint32(ov.size() * 4), ov.data());
   u->updateDynamicBuffer(overlayUbuf_.get(), 0, 64, vp.constData());
 
-  const QColor bg = studio ? QColor(244, 244, 242) : QColor(60, 60, 60);
+  const QColor bg = studio ? QColor(244, 244, 242) : print_ ? QColor(232, 232, 230) : QColor(60, 60, 60);
   cb->beginPass(renderTarget(), bg, {1.0f, 0}, u);
   const QSize s = renderTarget()->pixelSize();
   cb->setViewport(QRhiViewport(0, 0, s.width(), s.height()));
   cb->setGraphicsPipeline(meshPipe_.get());
   for (auto& d : draws_) {
-    if (d.kind == 2 || d.kind == 4 || d.kind == 5 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
+    if (d.kind == 2 || d.kind == 4 || d.kind == 5 || d.kind == 6 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
     if (d.kind == 0 && (shading_ == Shading::Wireframe || shading_ == Shading::Ghosted)) continue;  // metal: edges only, or see-through below
+    if (d.kind == 0 && thickMap_) continue;  // drawn coloured by thickness below
     cb->setShaderResources(d.srb.get());
     const QRhiCommandBuffer::VertexInput in[] = {{d.vbuf.get(), 0}, {d.inst.get(), 0}};
     cb->setVertexInput(0, 2, in);
     cb->draw(quint32(d.vertices), quint32(d.instances));
   }
+  if (thickMap_)
+    for (auto& d : draws_) {
+      if (d.kind != 6 || !d.vertices) continue;
+      cb->setGraphicsPipeline(thickPipe_.get());
+      cb->setShaderResources(overlaySrb_.get());
+      const QRhiCommandBuffer::VertexInput in(d.vbuf.get(), 0);
+      cb->setVertexInput(0, 1, &in);
+      cb->draw(quint32(d.vertices));
+    }
   if (shading_ == Shading::Ghosted) {  // metal at a third of its strength, without hiding what is behind it
     cb->setGraphicsPipeline(ghostPipe_.get());
     cb->setBlendConstants(QColor::fromRgbF(0, 0, 0, 0.3f));
@@ -419,7 +498,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     cb->draw(quint32(d.vertices));
   };
   if (!studio && gridOn_) for (auto& g : grid_) drawLines(g);
-  for (auto& d : draws_) if (d.kind == 2 || d.kind == 5 || (d.kind == 4 && gemWire_)) drawLines(d);
+  for (auto& d : draws_) if ((d.kind == 2 && !print_) || d.kind == 5 || (d.kind == 4 && gemWire_)) drawLines(d);
   if (!ov.empty()) {
     cb->setGraphicsPipeline(overlayPipe_.get());
     cb->setShaderResources(overlaySrb_.get());

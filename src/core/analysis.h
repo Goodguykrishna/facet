@@ -40,6 +40,9 @@ struct WallReport {
     inward normal to the opposite wall (deterministic). Needs a closed mesh. samples = 0: about 60 per mm² (at least
     20 000, at most 300 000), so small features are resolved on large pieces too. */
 WallReport wallThickness(const Mesh& metal, double limit, int samples = 0);
+/** Wall thickness at every vertex (same order as metal.pos / 3): straight through the metal along the vertex's
+    inward normal to the opposite wall. Infinity where the ray finds no wall (an open edge). For the colour map. */
+std::vector<float> vertexThickness(const Mesh& metal);
 
 // ---- production check ----
 /** Limits for one way of making the piece. The defaults are common bench guidelines for lost-wax casting in gold:

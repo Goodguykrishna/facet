@@ -31,8 +31,13 @@ struct Settings {
 
 class Scene;
 /** The design's metal and stones (curves and cutter tools are not rendered). */
-std::shared_ptr<const Scene> buildScene(const Result& result, bool withTools = false,  // withTools: cutters as red satin
-                                        float metalRoughness = -1);  // >= 0: every metal this rough (icons: satin reads at 28 px)
+/** Render Studio's materials: empty keys keep what the design says; a roughness >= 0 gives every metal that finish
+    (0.035 polished, ~0.2 satin, ~0.35 brushed). */
+struct Look {
+  std::string metal, stone;
+  float metalRoughness = -1;
+};
+std::shared_ptr<const Scene> buildScene(const Result& result, bool withTools = false, const Look& look = {});  // withTools: cutters as red satin
 size_t triangleCount(const Scene& s);
 
 /** One sample per pixel added into accum (w*h*3 floats, linear radiance). Uses every core; returns early (false)

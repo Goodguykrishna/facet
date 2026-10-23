@@ -32,7 +32,7 @@ QImage renderIcon(const Icon& ic, int size, int passes) {
   Graph g;
   const Result r = g.evaluate(ic.nodes);
   // satin, not mirror polish: a polished piece in a white studio breaks into bright specks at button size
-  auto scene = render::buildScene(r, ic.tools, 0.3f);
+  auto scene = render::buildScene(r, ic.tools, {"", "", 0.3f});
   if (render::triangleCount(*scene) == 0) return {};
   // frame everything that is drawn (metal, stones, tools)
   V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};

@@ -50,6 +50,7 @@ class MainWindow : public QMainWindow {
     double size = 6.5, stone = 2.2;
   };
   QStringList addEternity(const EternitySpec& e);  // the new nodes' ids (one undo step)
+  int paintGemMap(class QPainter& p, const QRect& area);  // MatrixGold's Gem Map page; how many stone sizes it keyed
   Document* document() const { return doc_; }
   static QList<QPointer<MainWindow>>& windows();
   static MainWindow* newWindow();
@@ -121,6 +122,7 @@ class MainWindow : public QMainWindow {
   void techReport();
   void printReport();
   bool paintTechReport(QPagedPaintDevice& dev, const QString& base);
+  void gemMapPdf();
   void importMeshFile(const QString& file);
  public:
   static QStringList recentFiles();
