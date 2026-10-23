@@ -1115,6 +1115,24 @@ int main(int argc, char** argv) {
     CHECK(std::fabs(vOut - v0 - bump) < bump * 0.1 && std::fabs(v0 - vIn - bump) < bump * 0.1 && std::fabs(topOut - top0 - 1) < 0.05 && partsOut == 1 && partsIn == 1,
           "Pull / Push: a smooth bump of the right volume, out or in, replacing the original");
   }
+  {  // Smart Flow: a flat 10 x 10 x 1 plate carried onto a 40 mm ball hugs it: bottom on the ball, top 1 mm above
+    Graph g;
+    auto mk2 = [](std::string id, std::string type, std::map<std::string, Value> over) { Node n{id, type, id, true, builder(type)->defaults}; for (auto& [k, v] : over) n.p[k] = v; return n; };
+    Node ball = mk2("s", "sphere", {{"d", 40.0}});
+    ball.visible = false;  // the plate alone (touching metal would merge into one piece)
+    Result r = g.evaluate({mk2("p", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 1.0}, {"r", 0.0}}), ball,
+                           mk2("f", "smartFlow", {{"input", std::string("p")}, {"target", std::string("s")}, {"points", std::string("0 0 20 0 0 1")}, {"sink", 0.0}})});
+    double rlo = 1e9, rhi = 0, vol = 0;
+    for (auto& part : r.parts)
+      if (part.nodeId == "f") {
+        vol = part.volume;
+        for (size_t i = 0; i + 2 < part.mesh.pos.size(); i += 3) { const double rr = std::sqrt(part.mesh.pos[i] * part.mesh.pos[i] + part.mesh.pos[i + 1] * part.mesh.pos[i + 1] + part.mesh.pos[i + 2] * part.mesh.pos[i + 2]); rlo = std::min(rlo, rr); rhi = std::max(rhi, rr); }
+      }
+    for (auto& e : r.stats.errors) std::printf("  smart flow error: %s\n", e.c_str());
+    std::printf("smart flow: plate on a 20 mm-radius ball spans r %.3f..%.3f, volume %.1f mm³ (flat 100)\n", rlo, rhi, vol);
+    // the ball is a 1152-triangle mesh: its flat faces sit up to ~0.1 mm inside the true sphere
+    CHECK(r.stats.errors.empty() && std::fabs(rlo - 20) < 0.12 && std::fabs(rhi - 21) < 0.06 && vol > 95 && vol < 112, "Smart Flow: the design hugs the surface, its thickness kept");
+  }
   {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
     const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
     double lo = 1e9, hi = 0;

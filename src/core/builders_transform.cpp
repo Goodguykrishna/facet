@@ -1,7 +1,9 @@
 // Transform (Matrix "Transform"): every operation keeps parametric history and works on curves, solids and gems.
 #include "builder_util.h"
+#include "bvh.h"
 
 #include <sstream>
+#include <cstdio>
 
 namespace facet {
 using namespace bu;
@@ -231,6 +233,81 @@ BuilderDef pushPull() {
       v = {q.x + move.x, q.y + move.y, q.z + move.z};
     });
     if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) return fail("the surface folds over itself: use a smaller amount or a larger radius");
+    Output o = *in;
+    o.solid = fromManifold(m);
+    return o;
+  };
+  return b;
+}
+
+// MatrixGold Smart Flow + Auto Base: a design made flat (facing up +Z) carried onto a curved surface where you click.
+// Auto Base: the design's own footprint (its bottom, centred) is the base, so nothing has to be drawn for it.
+BuilderDef smartFlow() {
+  BuilderDef b{"smartFlow", "Smart Flow", "Transform", "Select the flat design, then Shift-select the surface it goes on, then click where: it hugs the curve"};
+  b.params = {ref("input", "Flat design", Kind::Solid), ref("target", "Onto", Kind::Solid), ParamDef{"points", "Where (x y z nx ny nz)", PKind::Text},
+              num("scale", "Scale", 0.05, 20, 0.01), num("spin", "Spin", -180, 180, 1, "°"), num("sink", "Sink into the surface", -5, 5, 0.01, "mm"),
+              flag("hideInput", "Hide the flat original")};
+  b.defaults = {{"input", std::string()}, {"target", std::string()}, {"points", std::string()}, {"scale", 1.0}, {"spin", 0.0}, {"sink", 0.05}, {"hideInput", true}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("input"), Kind::Solid, err);
+    if (!in) return fail("select the flat design (" + err + ")");
+    auto tg = c.input(n.str("target"), Kind::Solid, err);
+    if (!tg) return fail("Shift-select the surface it flows onto (" + err + ")");
+    const auto pts = pointsWithNormals(n.str("points"));
+    if (pts.empty()) return fail("click on the surface where the design goes");
+    const Mesh& T = tg->solid;
+    if (T.tri.empty()) return fail("the surface has no faces");
+    // Auto Base: the footprint's centre at the bottom of the design
+    V3 lo{1e18, 1e18, 1e18}, hi{-1e18, -1e18, -1e18};
+    for (size_t i = 0; i + 2 < in->solid.pos.size(); i += 3) {
+      const V3 q{in->solid.pos[i], in->solid.pos[i + 1], in->solid.pos[i + 2]};
+      lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+      hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+    }
+    const V3 base{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z};
+    const double sc = n.num("scale");
+    // smooth normals on the target, so the design bends with the surface instead of along its facets
+    std::vector<V3> vn(T.pos.size() / 3);
+    auto P = [&](uint32_t v) { const float* q = &T.pos[size_t(v) * 3]; return V3{q[0], q[1], q[2]}; };
+    for (size_t t = 0; t + 2 < T.tri.size(); t += 3) {
+      const V3 f = cross(P(T.tri[t + 1]) - P(T.tri[t]), P(T.tri[t + 2]) - P(T.tri[t]));
+      for (int k = 0; k < 3; k++) vn[T.tri[t + k]] = vn[T.tri[t + k]] + f;
+    }
+    const Bvh bvh(T);
+    const auto& [hit, hn] = pts.front();
+    const V3 Z = norm(hn);
+    // the design's axes on the surface: facing up, its X stays along world X; on a side, its +Y stays pointing up
+    V3 X, Y;
+    if (std::fabs(Z.z) >= 0.9) { X = norm(V3{1, 0, 0} - Z * Z.x); Y = cross(Z, X); }
+    else { Y = norm(V3{0, 0, 1} - Z * Z.z); X = cross(Y, Z); }
+    const double a = n.num("spin") * DEG;
+    const V3 Xr = X * std::cos(a) + Y * std::sin(a), Yr = cross(Z, Xr);
+    const double reach = len(hi - lo) * sc + 20;
+    int missed = 0;
+    Manifold m = toManifold(in->solid).RefineToLength(std::max(0.08, len(hi - lo) / 120)).Warp([&](manifold::vec3& v) {
+      const V3 local = (V3{v.x, v.y, v.z} - base) * sc;
+      // drop straight down onto the surface above the spot, then stand off along the surface's normal there
+      const V3 above = hit + Xr * local.x + Yr * local.y + Z * reach;
+      uint32_t tri = 0;
+      const double d = bvh.ray(above, -Z, 1e-6, &tri);
+      V3 q;
+      if (!std::isfinite(d)) { missed++; q = hit + Xr * local.x + Yr * local.y + Z * local.z; }
+      else {
+        const V3 s = above - Z * d, a0 = P(T.tri[tri * 3]), a1 = P(T.tri[tri * 3 + 1]), a2 = P(T.tri[tri * 3 + 2]);
+        // barycentric weights of the hit, to blend the corner normals
+        const V3 e0 = a1 - a0, e1 = a2 - a0, e2 = s - a0;
+        const double d00 = dot(e0, e0), d01 = dot(e0, e1), d11 = dot(e1, e1), d20 = dot(e2, e0), d21 = dot(e2, e1), den = d00 * d11 - d01 * d01;
+        const double wv = den != 0 ? (d11 * d20 - d01 * d21) / den : 0, ww = den != 0 ? (d00 * d21 - d01 * d20) / den : 0, wu = 1 - wv - ww;
+        V3 nn = vn[T.tri[tri * 3]] * wu + vn[T.tri[tri * 3 + 1]] * wv + vn[T.tri[tri * 3 + 2]] * ww;
+        nn = len(nn) > 1e-12 ? norm(nn) : Z;
+        q = s + nn * (local.z - n.num("sink"));
+      }
+      v = {q.x, q.y, q.z};
+    });
+    if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) return fail("the design folds over itself on this surface: make it smaller or pick a flatter spot");
+    if (missed * 10 > int(in->solid.pos.size() / 3)) return fail("most of the design hangs off the surface: click nearer its middle or scale it down");
     Output o = *in;
     o.solid = fromManifold(m);
     return o;

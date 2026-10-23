@@ -1183,6 +1183,14 @@ void MainWindow::buildCommands() {
     setToolAll(Viewport::Tool::PlaceProngs);
     setPrompt("Pull / Push: click on the solid where it pulls out, Enter when done (a negative Amount pushes in)");
   });
+  add("smartFlow", "Smart Flow", "smartFlow", "Transform", "Deform", false, "Select the flat design, Shift-select the surface it goes on, then click where: it hugs the curve (Auto Base: its own footprint)", [this] {
+    cancelCommand();
+    const QStringList sel = doc_->selection();
+    if (sel.size() < 2) { setPrompt("Smart Flow: select the flat design, then Shift-select the surface it goes on"); return; }
+    pending_ = Pending{"smartFlow", {{"input", sel.first().toStdString()}, {"target", sel.last().toStdString()}}};
+    setToolAll(Viewport::Tool::PlaceProngs);
+    setPrompt("Smart Flow: click on the surface where the design goes");
+  });
   add("shear", "Shear", "shear", "Transform", "Deform", false, "Slant a solid: the top moves sideways, the bottom stays", b("shear"));
   add("centerObjects", "Center Objects", "centerObjects", "Transform", "Position", false, "Move the selection so its middle sits on the world centre (0, 0, 0)", [this] {
     const QStringList sel = doc_->selection();
@@ -1691,7 +1699,8 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
   if (!pending_) return;
   const std::string type = pending_->type;
-  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue" && type != "objectsOnSurface" && type != "pushPull") return;
+  if (type != "gemsOnSurface" && type != "prongsOnSurface" && type != "sprue" && type != "objectsOnSurface" && type != "pushPull" && type != "smartFlow") return;
+  if (type == "smartFlow" && !placingNode_.isEmpty() && doc_->node(placingNode_)) placingNode_.clear();  // one spot: a new click places another copy
   QString pt = QString("%1 %2 %3 %4 %5 %6").arg(h.x, 0, 'g', 7).arg(h.y, 0, 'g', 7).arg(h.z, 0, 'g', 7).arg(n.x, 0, 'g', 6).arg(n.y, 0, 'g', 6).arg(n.z, 0, 'g', 6);
   if (placingNode_.isEmpty() || !doc_->node(placingNode_)) {
     auto params = pending_->params;
