@@ -40,22 +40,54 @@ class PropertiesEditor : public QWidget {
 
 
 /** MatrixGold's Quick Commands: the commands used all day as a grid of icons (tooltips name them). */
+using QuickTabs = std::vector<std::pair<QString, QStringList>>;  // (tab name, command ids)
+inline constexpr const char* kCommandMime = "application/x-facet-command";
+
+/** MatrixGold's Quick Commands: your own tabs of commands. Drag a command in from the ribbon (or drag one to move it),
+    right-click to remove; "+" adds a tab, right-click a tab to rename or delete it. */
 class QuickCommandsPanel : public QWidget {
   Q_OBJECT
  public:
   explicit QuickCommandsPanel(QWidget* parent = nullptr);
-  /** extra: tools that are not commands (select, move…) as {label, icon, run}. */
-  void build(const std::vector<Command>& cmds, const QStringList& ids, const std::vector<Command>& extra);
-  /** MatrixGold's Recent Commands: the last few, newest first, above the grid. */
-  void setRecent(const std::vector<Command>& cmds, const QStringList& ids);
+  /** extra: tools that are not commands (select, move…), always first on every tab. */
+  void build(const std::vector<Command>& cmds, const QuickTabs& tabs, const std::vector<Command>& extra);
+  int currentTab() const;
+  QuickTabs tabs() const { return tabs_; }
  signals:
   void run(const QString& commandId);
-  void removeRequested(const QString& commandId);
+  void tabsChanged(const QuickTabs& tabs);  // the owner saves and rebuilds
   void resetRequested();
+ protected:
+  void dragEnterEvent(class QDragEnterEvent* e) override;
+  void dragMoveEvent(class QDragMoveEvent* e) override;
+  void dropEvent(class QDropEvent* e) override;
+  bool eventFilter(QObject* o, QEvent* e) override;
+  void resizeEvent(class QResizeEvent* e) override;
  private:
+  void fill();
+  int columns() const;  // as many 36 px buttons as the panel's width holds
+  int cols_ = 0;
+  int indexAt(QPoint p) const;  // where a drop lands in the current tab's list
+  class QTabBar* bar_;
   class QGridLayout* grid_;
-  class QHBoxLayout* recent_ = nullptr;
-  class QLabel* recentLabel_ = nullptr;
+  class QWidget* gridHost_;
+  std::vector<Command> cmds_, extra_;
+  QuickTabs tabs_;
+  QPoint pressAt_;
+  QString pressId_;
+};
+
+/** MatrixGold's Recent Commands: the last commands you ran, newest first; click to run again (Shift: last values). */
+class RecentCommandsPanel : public QWidget {
+  Q_OBJECT
+ public:
+  explicit RecentCommandsPanel(QWidget* parent = nullptr);
+  void show(const std::vector<Command>& cmds, const QStringList& ids);
+  int count() const;
+ signals:
+  void run(const QString& commandId);
+ private:
+  class QListWidget* list_;
 };
 
 /** MatrixGold's Display Modes: big buttons, one per shading. */

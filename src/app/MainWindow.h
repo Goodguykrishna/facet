@@ -160,7 +160,9 @@ class MainWindow : public QMainWindow {
   void noteRecent(const QString& id);
   std::vector<Command> quickExtra_;
  public:
-  QStringList quickIds() const;
+  QStringList quickIds() const;  // the current Quick Commands tab
+  QuickTabs quickTabs() const;
+  void setQuickTabs(const QuickTabs& tabs);
   QTreeWidget* historyTree() const { return history_; }
   const std::map<std::string, std::map<std::string, facet::Value>>& lastParams() const { return lastParams_; }
   void setQuickIds(const QStringList& ids);
@@ -181,7 +183,9 @@ class MainWindow : public QMainWindow {
   LayersPanel* layers_;
   PropertiesEditor* propsEd_ = nullptr;    // right: Blender Properties editor (icon tabs)
   QuickCommandsPanel* quickPanel_ = nullptr;
-  ProjectsPanel* projects_ = nullptr;  // optional left panel: Matrix categories as a list
+  ProjectsPanel* projects_ = nullptr;
+  RecentCommandsPanel* recentPanel_ = nullptr;
+  QPoint dragFrom_;  // optional left panel: Matrix categories as a list
   class QTabBar* wsTabs_ = nullptr;         // workspace tabs in the top bar
   ProductionPanel* production_ = nullptr;
   std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on

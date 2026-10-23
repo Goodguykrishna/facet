@@ -1,4 +1,14 @@
 #include "Panels.h"
+#include <QResizeEvent>
+#include <QSignalBlocker>
+#include <QApplication>
+#include <QInputDialog>
+#include <QDropEvent>
+#include <QDragEnterEvent>
+#include <QMouseEvent>
+#include <QMimeData>
+#include <QDrag>
+#include <QTabBar>
 #include <map>
 #include <QPainter>
 #include <QDateTime>
@@ -85,81 +95,212 @@ QWidget* PropertiesEditor::page(const QString& id) const {
 
 QuickCommandsPanel::QuickCommandsPanel(QWidget* parent) : QWidget(parent) {
   setObjectName("quickPanel");
+  setAcceptDrops(true);
   auto* v = new QVBoxLayout(this);
-  v->setContentsMargins(6, 6, 6, 6);
+  v->setContentsMargins(4, 4, 4, 4);
   v->setSpacing(4);
-  recentLabel_ = new QLabel("RECENT");
-  recentLabel_->setObjectName("section");
-  recentLabel_->hide();
-  v->addWidget(recentLabel_);
-  recent_ = new QHBoxLayout;
-  recent_->setSpacing(2);
-  v->addLayout(recent_);
-  grid_ = new QGridLayout;
+  auto* top = new QHBoxLayout;
+  bar_ = new QTabBar;
+  bar_->setObjectName("quickTabs");
+  bar_->setExpanding(false);
+  bar_->setDrawBase(false);
+  bar_->setUsesScrollButtons(true);
+  bar_->setContextMenuPolicy(Qt::CustomContextMenu);
+  top->addWidget(bar_, 1);
+  auto* plus = new QToolButton;
+  plus->setObjectName("quickAddTab");
+  plus->setText("+");
+  plus->setToolTip("New Quick Commands tab");
+  plus->setAutoRaise(true);
+  top->addWidget(plus);
+  v->addLayout(top);
+  gridHost_ = new QWidget;
+  grid_ = new QGridLayout(gridHost_);
+  grid_->setContentsMargins(0, 0, 0, 0);
   grid_->setSpacing(2);
-  v->addLayout(grid_, 1);
+  v->addWidget(gridHost_, 1);
+  connect(bar_, &QTabBar::currentChanged, this, [this] { fill(); });
+  connect(plus, &QToolButton::clicked, this, [this] {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, "Quick Commands", "Name of the new tab:", QLineEdit::Normal, QString("Tab %1").arg(tabs_.size() + 1), &ok);
+    if (!ok || name.trimmed().isEmpty()) return;
+    tabs_.push_back({name.trimmed(), {}});
+    emit tabsChanged(tabs_);
+  });
+  connect(bar_, &QTabBar::customContextMenuRequested, this, [this](QPoint pt) {
+    const int t = bar_->tabAt(pt);
+    if (t < 0) return;
+    QMenu m;
+    m.addAction("Rename Tab…", this, [this, t] {
+      bool ok = false;
+      const QString name = QInputDialog::getText(this, "Quick Commands", "Tab name:", QLineEdit::Normal, tabs_[size_t(t)].first, &ok);
+      if (ok && !name.trimmed().isEmpty()) { tabs_[size_t(t)].first = name.trimmed(); emit tabsChanged(tabs_); }
+    });
+    auto* del = m.addAction("Delete Tab", this, [this, t] { tabs_.erase(tabs_.begin() + t); emit tabsChanged(tabs_); });
+    del->setEnabled(tabs_.size() > 1);
+    m.addSeparator();
+    m.addAction("Reset Quick Commands", this, [this] { emit resetRequested(); });
+    m.exec(bar_->mapToGlobal(pt));
+  });
 }
 
-void QuickCommandsPanel::setRecent(const std::vector<Command>& cmds, const QStringList& ids) {
-  while (QLayoutItem* it = recent_->takeAt(0)) { if (it->widget()) it->widget()->deleteLater(); delete it; }  // later: the click that got here may be on one of them
-  int n = 0;
-  for (auto& id : ids)
-    for (auto& c : cmds)
-      if (c.id == id) {
-        auto* b = new QToolButton;
-        b->setObjectName("quickCmd");
-        b->setIcon(c.icon);
-        b->setIconSize(QSize(28, 28));
-        b->setText(c.label);
-        b->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        b->setToolTip("<b>" + c.label + "</b> (recent)<br>" + c.tip + "<br><i>Shift-click: last time's values</i>");
-        b->setAutoRaise(true);
-        connect(b, &QToolButton::clicked, this, [this, id] { emit run(id); });
-        recent_->addWidget(b);
-        n++;
-        break;
-      }
-  recent_->addStretch();
-  recentLabel_->setVisible(n > 0);
+int QuickCommandsPanel::currentTab() const { return std::clamp(bar_->currentIndex(), 0, std::max(0, int(tabs_.size()) - 1)); }
+
+void QuickCommandsPanel::build(const std::vector<Command>& cmds, const QuickTabs& tabs, const std::vector<Command>& extra) {
+  cmds_ = cmds;
+  extra_ = extra;
+  tabs_ = tabs.empty() ? QuickTabs{{"Main", {}}} : tabs;
+  const int keep = bar_->currentIndex();
+  const QSignalBlocker block(bar_);  // the tab list is being replaced: fill once at the end
+  while (bar_->count()) bar_->removeTab(0);
+  for (auto& [name, ids] : tabs_) bar_->addTab(name);
+  bar_->setCurrentIndex(std::clamp(keep, 0, bar_->count() - 1));
+  bar_->setVisible(tabs_.size() > 1 || true);
+  fill();
 }
 
-void QuickCommandsPanel::build(const std::vector<Command>& cmds, const QStringList& ids, const std::vector<Command>& extra) {
-  while (QLayoutItem* it = grid_->takeAt(0)) { if (it->widget()) it->widget()->deleteLater(); delete it; }  // rebuilt when the user adds / removes one
+void QuickCommandsPanel::fill() {
+  while (QLayoutItem* it = grid_->takeAt(0)) { if (it->widget()) { it->widget()->hide(); it->widget()->deleteLater(); } delete it; }  // later: the click that got here may be on one of them
   for (int r = 0; r < grid_->rowCount(); r++) grid_->setRowStretch(r, 0);
+  if (tabs_.empty()) return;
+  const int cols = cols_ = columns();
   int i = 0;
-  const int cols = 6;
-  auto add = [&](const Command& c, std::function<void()> run) {
+  auto add = [&](const Command& c, std::function<void()> run, const QString& id) {
     auto* b = new QToolButton;
     b->setObjectName("quickCmd");
-    b->setIcon(c.icon);
+    b->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
     b->setIconSize(QSize(28, 28));
     b->setText(c.label);
     b->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    b->setToolTip("<b>" + c.label + "</b><br>" + c.tip);
+    b->setToolTip("<b>" + c.label + "</b>" + (c.dynamic ? QString(" ⚡") : QString()) + "<br>" + c.tip);
     b->setAutoRaise(true);
+    b->setProperty("cmdId", id);
     connect(b, &QToolButton::clicked, this, run);
+    if (!id.isEmpty()) {
+      b->installEventFilter(this);  // drag to move it
+      b->setContextMenuPolicy(Qt::CustomContextMenu);
+      connect(b, &QWidget::customContextMenuRequested, this, [this, b, id](QPoint pt) {
+        QMenu m;
+        m.addAction("Remove from this tab", this, [this, id] {
+          auto& ids = tabs_[size_t(currentTab())].second;
+          ids.removeAll(id);
+          emit tabsChanged(tabs_);
+        });
+        m.addAction("Reset Quick Commands", this, [this] { emit resetRequested(); });
+        m.addSeparator();
+        m.addAction("Add more: drag a command here from the ribbon")->setEnabled(false);
+        m.exec(b->mapToGlobal(pt));
+      });
+    }
     grid_->addWidget(b, i / cols, i % cols);
     i++;
   };
-  for (auto& c : extra) add(c, c.run);
+  for (auto& c : extra_) add(c, c.run, QString());
+  for (auto& id : tabs_[size_t(currentTab())].second)
+    for (auto& c : cmds_)
+      if (c.id == id) { add(c, [this, id] { emit run(id); }, id); break; }
+  if (tabs_[size_t(currentTab())].second.isEmpty()) {
+    auto* hint = new QLabel("Drag commands here from the ribbon");
+    hint->setObjectName("hint");
+    hint->setWordWrap(true);
+    grid_->addWidget(hint, i / cols + 1, 0, 1, cols);
+    i += cols;
+  }
+  grid_->setRowStretch(i / cols + 1, 1);
+  grid_->setColumnStretch(cols, 1);
+}
+
+bool QuickCommandsPanel::eventFilter(QObject* o, QEvent* e) {
+  auto* b = qobject_cast<QToolButton*>(o);
+  if (!b) return QWidget::eventFilter(o, e);
+  if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) {
+    pressAt_ = static_cast<QMouseEvent*>(e)->pos();
+    pressId_ = b->property("cmdId").toString();
+  } else if (e->type() == QEvent::MouseMove && (static_cast<QMouseEvent*>(e)->buttons() & Qt::LeftButton) && !pressId_.isEmpty() &&
+             (static_cast<QMouseEvent*>(e)->pos() - pressAt_).manhattanLength() > QApplication::startDragDistance()) {
+    auto* drag = new QDrag(b);
+    auto* md = new QMimeData;
+    md->setData(kCommandMime, pressId_.toUtf8());
+    md->setProperty("fromQuick", true);
+    drag->setMimeData(md);
+    drag->setPixmap(b->icon().pixmap(28, 28));
+    b->setDown(false);
+    pressId_.clear();
+    drag->exec(Qt::MoveAction | Qt::CopyAction);
+    return true;
+  }
+  return QWidget::eventFilter(o, e);
+}
+
+int QuickCommandsPanel::columns() const { return std::clamp((width() - 8 + 2) / 38, 3, 12); }
+
+void QuickCommandsPanel::resizeEvent(QResizeEvent* e) {
+  QWidget::resizeEvent(e);
+  if (columns() != cols_) fill();  // reflow instead of squeezing the buttons over each other
+}
+
+int QuickCommandsPanel::indexAt(QPoint p) const {
+  // the command under the drop point (or after the last); the fixed tools at the start don't count
+  const int fixed = int(extra_.size());
+  int idx = 0;
+  for (int k = 0; k < grid_->count(); k++) {
+    QWidget* w = grid_->itemAt(k)->widget();
+    if (!w || w->property("cmdId").toString().isEmpty()) continue;
+    const QRect r = w->geometry().translated(gridHost_->pos());
+    if (p.y() > r.bottom() || (p.y() >= r.top() && p.x() > r.center().x())) idx++;
+  }
+  (void)fixed;
+  return idx;
+}
+
+void QuickCommandsPanel::dragEnterEvent(QDragEnterEvent* e) { if (e->mimeData()->hasFormat(kCommandMime)) e->acceptProposedAction(); }
+void QuickCommandsPanel::dragMoveEvent(QDragMoveEvent* e) { if (e->mimeData()->hasFormat(kCommandMime)) e->acceptProposedAction(); }
+void QuickCommandsPanel::dropEvent(QDropEvent* e) {
+  const QString id = QString::fromUtf8(e->mimeData()->data(kCommandMime));
+  if (id.isEmpty() || tabs_.empty()) return;
+  auto& ids = tabs_[size_t(currentTab())].second;
+  int at = indexAt(e->position().toPoint());
+  const int was = int(ids.indexOf(id));
+  if (was >= 0) { ids.removeAt(was); if (was < at) at--; }  // a move within the tab
+  ids.insert(std::clamp(at, 0, int(ids.size())), id);
+  e->acceptProposedAction();
+  emit tabsChanged(tabs_);
+}
+
+RecentCommandsPanel::RecentCommandsPanel(QWidget* parent) : QWidget(parent) {
+  setObjectName("recentPanel");
+  auto* v = new QVBoxLayout(this);
+  v->setContentsMargins(4, 4, 4, 4);
+  list_ = new QListWidget;
+  list_->setObjectName("recentList");
+  list_->setIconSize(QSize(24, 24));
+  list_->setToolTip("Click to run again · Shift-click: with last time's values");
+  v->addWidget(list_);
+  connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) { if (!it->data(Qt::UserRole).toString().isEmpty()) emit run(it->data(Qt::UserRole).toString()); });
+}
+
+void RecentCommandsPanel::show(const std::vector<Command>& cmds, const QStringList& ids) {
+  list_->clear();
   for (auto& id : ids)
     for (auto& c : cmds)
       if (c.id == id) {
-        add(c, [this, id] { emit run(id); });
-        auto* b = static_cast<QToolButton*>(grid_->itemAt(grid_->count() - 1)->widget());
-        b->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(b, &QWidget::customContextMenuRequested, this, [this, b, id](QPoint pt) {
-          QMenu m;
-          m.addAction("Remove from Quick Commands", this, [this, id] { emit removeRequested(id); });
-          m.addAction("Reset Quick Commands", this, [this] { emit resetRequested(); });
-          m.addSeparator();
-          m.addAction("Add more: right-click any command on the ribbon")->setEnabled(false);
-          m.exec(b->mapToGlobal(pt));
-        });
+        auto* it = new QListWidgetItem(c.dynamic ? withBolt(c.icon) : c.icon, c.label);
+        it->setData(Qt::UserRole, id);
+        it->setToolTip(c.tip);
+        list_->addItem(it);
         break;
       }
-  grid_->setRowStretch(i / cols + 1, 1);
-  grid_->setColumnStretch(cols, 1);
+  if (!list_->count()) {
+    auto* it = new QListWidgetItem("Commands you run show up here");
+    it->setFlags(Qt::NoItemFlags);
+    list_->addItem(it);
+  }
+}
+
+int RecentCommandsPanel::count() const {
+  int n = 0;
+  for (int i = 0; i < list_->count(); i++) n += !list_->item(i)->data(Qt::UserRole).toString().isEmpty();
+  return n;
 }
 
 DisplayModesPanel::DisplayModesPanel(QWidget* parent) : QWidget(parent) {

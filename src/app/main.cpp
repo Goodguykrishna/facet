@@ -176,6 +176,7 @@ QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; 
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
 QToolButton#rowCmd { color: #d6d6da; font-size: 11px; padding: 3px 2px 2px 2px; border-radius: 5px; }
 QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QMainWindow > QTabBar::tab { padding: 5px 5px; font-size: 12px; min-width: 0; }
 QLabel#dimLabel { background: transparent; color: #f2e3a6; font-size: 12px; font-weight: 600; }
 QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
@@ -793,7 +794,25 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.escape();
       waitIdle(w);
       QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-      check(st.value("recentCommands").toStringList().value(0) == "sphere" && quickTexts().count("Sphere") >= 1, "Recent Commands shows the last command run");
+      auto* rp = w.findChild<RecentCommandsPanel*>();
+      check(st.value("recentCommands").toStringList().value(0) == "sphere" && rp && rp->count() >= 1, "Recent Commands panel lists the last command run");
+      // drag a ribbon command onto Quick Commands: it lands in the current tab
+      {
+        const QVariant savedTabs = st.value("quickTabs");
+        auto* qp = w.findChild<QuickCommandsPanel*>();
+        QMimeData md;
+        md.setData(kCommandMime, QByteArray("halo"));
+        const QPoint at(qp->width() / 2, qp->height() - 10);
+        QDragEnterEvent de(at, Qt::CopyAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(qp, &de);
+        QDropEvent dr(QPointF(at), Qt::CopyAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(qp, &dr);
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        check(de.isAccepted() && w.quickIds().contains("halo"), "dragging a ribbon command onto Quick Commands adds it to the tab");
+        check(w.quickTabs().size() >= 2, "Quick Commands has tabs (Modeling, Stones…)");
+        if (savedTabs.isValid()) st.setValue("quickTabs", savedTabs); else st.remove("quickTabs");
+        w.rebuildQuick();
+      }
       const QString bx = w.document()->addNodeWith("box", {{"sx", 7.25}}, false);
       w.document()->acceptEdit();
       waitIdle(w);

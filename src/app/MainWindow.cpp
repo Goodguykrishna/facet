@@ -26,6 +26,8 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QBuffer>
+#include <QDrag>
+#include <QMouseEvent>
 #include <optional>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -400,6 +402,9 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   projects_ = new ProjectsPanel;
   connect(projects_, &ProjectsPanel::open, this, [](const QString& f) { MainWindow::openPath(f); });
   auto* projDock = dock("Projects", "projects", projects_);
+  recentPanel_ = new RecentCommandsPanel;
+  connect(recentPanel_, &RecentCommandsPanel::run, this, &MainWindow::runCommand);
+  auto* recentDock = dock("Recent", "recent", recentPanel_);
   connect(quickPanel_, &QuickCommandsPanel::run, this, [this](const QString& id) { runCommand(id); });
   auto* layerDock = dock("Layers", "layers", layers_);
   auto* display = new DisplayModesPanel;
@@ -439,7 +444,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   gwRow->addWidget(gemWireBox_);
   dv->addLayout(gwRow);
   auto* displayDock = dock("Display Modes", "display", displayBox);
-  for (auto* d : {histDock, propDock, quickDock, projDock, layerDock, displayDock}) {
+  for (auto* d : {histDock, propDock, quickDock, projDock, recentDock, layerDock, displayDock}) {
     docks_[d->objectName()] = d;
     addDockWidget(d == histDock || d == propDock ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea, d);  // each workspace arranges them
   }
@@ -638,7 +643,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 7;  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 9;  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -667,13 +672,23 @@ void MainWindow::defaultDocks(const QString& ws) {
   addDockWidget(Qt::LeftDockWidgetArea, D("quick"));
   splitDockWidget(D("quick"), D("layers"), Qt::Vertical);
   splitDockWidget(D("layers"), D("display"), Qt::Vertical);
-  tabifyDockWidget(D("quick"), D("projects"));  // MatrixGold: Quick Commands | Projects tabs at the top left
-  for (const char* id : {"quick", "projects", "layers", "display"}) D(id)->show();
+  tabifyDockWidget(D("quick"), D("projects"));  // MatrixGold: Quick Commands | Projects | Recent tabs at the top left
+  tabifyDockWidget(D("projects"), D("recent"));
+  for (const char* id : {"quick", "projects", "recent", "layers", "display"}) D(id)->show();
   D("quick")->raise();
+  // the tabs Qt makes for tabbed panels: whole names, never "Quick …" (they fit; scroll arrows if a window is narrow)
+  QTimer::singleShot(0, this, [this] {
+    for (auto* tb : findChildren<QTabBar*>()) {
+      if (!qobject_cast<QMainWindow*>(tb->parentWidget())) continue;
+      tb->setElideMode(Qt::ElideNone);
+      tb->setExpanding(false);
+      tb->setUsesScrollButtons(true);
+    }
+  });
   resizeDocks({D("quick"), D("layers"), D("display")}, {170, 420, 110}, Qt::Vertical);
-  resizeDocks({D("quick")}, {200}, Qt::Horizontal);
+  resizeDocks({D("quick")}, {std::clamp(int(width() * 0.15), 220, 290)}, Qt::Horizontal);
   // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.18), 240, 300);
+  const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.17), 240, 300);
   resizeDocks({D("history"), D("properties")}, {ws == "Production" ? 180 : 230, 770}, Qt::Vertical);
   resizeDocks({D("history")}, {side}, Qt::Horizontal);
   propsEd_->setCurrent(ws == "Stones" ? "library" : ws == "Production" ? "production" : "object");
@@ -681,11 +696,14 @@ void MainWindow::defaultDocks(const QString& ws) {
 
 void MainWindow::resizeEvent(QResizeEvent* e) {
   QMainWindow::resizeEvent(e);
-  // a smaller window: the right column gives way first (about 18 %, never under 240 px), so the view keeps > 70 %
-  auto it = docks_.find("history");
-  if (it == docks_.end() || !it->second->isVisible() || it->second->isFloating()) return;
-  const int cap = std::max(240, int(width() * 0.18));
-  if (it->second->width() > cap + 4) resizeDocks({it->second}, {cap}, Qt::Horizontal);
+  // a smaller window: the right column gives way first (about 17 %, never under 240 px), so the view keeps > 70 %
+  // the left column does the same at 15 % (never under 220 px, where its three tabs still read whole)
+  for (auto [id, share, floor] : {std::tuple{"history", 0.17, 240}, std::tuple{"quick", 0.15, 220}}) {
+    auto it = docks_.find(id);
+    if (it == docks_.end() || !it->second->isVisible() || it->second->isFloating()) continue;
+    const int cap = std::max(floor, int(width() * share));
+    if (it->second->width() > cap + 4) resizeDocks({it->second}, {cap}, Qt::Horizontal);
+  }
 }
 
 void MainWindow::showPanel(const QString& id) {
@@ -1572,36 +1590,73 @@ void MainWindow::buildToolbar() {
       modal("Scale", "resize", 'S', "Scale (S) · type a factor · Enter")};
   quickExtra_ = extra;
   rebuildQuick();
-  // MatrixGold: Quick Commands are yours: right-click a ribbon command to add it, a Quick Command to remove it
+  // MatrixGold: Quick Commands are yours: drag a ribbon command onto them (or right-click it ▸ Add to a tab)
   for (auto* b : ribbon_->findChildren<QToolButton*>("rowCmd")) {
+    b->installEventFilter(this);  // drag source
     b->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(b, &QWidget::customContextMenuRequested, this, [this, b](QPoint pt) {
       const QString id = b->property("cmdId").toString();
-      QStringList q = quickIds();
+      QuickTabs tabs = quickTabs();
       QMenu m;
-      if (q.contains(id)) m.addAction(svgIcon("x"), "Remove from Quick Commands", this, [this, id] { setQuickIds([&] { auto l = quickIds(); l.removeAll(id); return l; }()); });
-      else m.addAction(svgIcon("star"), "Add to Quick Commands", this, [this, id] { setQuickIds(quickIds() << id); });
+      QMenu* add = m.addMenu(svgIcon("star"), "Add to Quick Commands");
+      for (size_t t = 0; t < tabs.size(); t++) {
+        auto* a = add->addAction(tabs[t].first, this, [this, id, t] {
+          QuickTabs q = quickTabs();
+          if (!q[t].second.contains(id)) q[t].second << id;
+          setQuickTabs(q);
+        });
+        a->setEnabled(!tabs[t].second.contains(id));
+      }
+      const int cur = quickPanel_ ? quickPanel_->currentTab() : 0;
+      if (cur < int(tabs.size()) && tabs[size_t(cur)].second.contains(id))
+        m.addAction(svgIcon("x"), "Remove from " + tabs[size_t(cur)].first, this, [this, id, cur] { QuickTabs q = quickTabs(); q[size_t(cur)].second.removeAll(id); setQuickTabs(q); });
       m.exec(b->mapToGlobal(pt));
     });
   }
-  connect(quickPanel_, &QuickCommandsPanel::removeRequested, this, [this](const QString& id) { auto l = quickIds(); l.removeAll(id); setQuickIds(l); });
-  connect(quickPanel_, &QuickCommandsPanel::resetRequested, this, [this] { QSettings().remove("quickCommands"); for (auto& w : windows()) if (w) w->rebuildQuick(); });
+  connect(quickPanel_, &QuickCommandsPanel::tabsChanged, this, [this](const QuickTabs& t) { setQuickTabs(t); });
+  connect(quickPanel_, &QuickCommandsPanel::resetRequested, this, [this] {
+    QSettings().remove("quickTabs");
+    QSettings().remove("quickCommands");
+    for (auto& w : windows()) if (w) w->rebuildQuick();
+  });
 }
 
-QStringList MainWindow::quickIds() const {
-  static const QStringList defaults{"undo", "redo", "duplicate", "library", "gem", "gemsOnSurface", "gemsOnCurve", "head", "prongPlacer", "ringRail",
-                                    "ringFromCurve", "profilePlacer", "sweep1", "drawnCurve", "circle", "offsetCurve", "union", "difference", "mirror",
-                                    "polarArray", "measure", "thickness", "v_frame"};
-  return QSettings().value("quickCommands", defaults).toStringList();
+QuickTabs MainWindow::quickTabs() const {
+  QSettings st;
+  QuickTabs tabs;
+  for (const QVariant& v : st.value("quickTabs").toList()) {
+    const QVariantMap m = v.toMap();
+    tabs.push_back({m.value("name").toString(), m.value("ids").toStringList()});
+  }
+  if (!tabs.empty()) return tabs;
+  // first run (or an older version's single list): two starter tabs
+  static const QStringList modeling{"undo", "redo", "duplicate", "ringRail", "shank", "profilePlacer", "sweep1", "ringFromCurve", "drawnCurve", "circle", "offsetCurve",
+                                    "union", "difference", "mirror", "polarArray", "measure", "thickness", "v_frame"};
+  static const QStringList stones{"library", "gem", "gemOnRail", "gemsOnCurve", "gemsOnSurface", "halo", "head", "prongPlacer", "bezel", "gemCutter", "gemOverride"};
+  tabs.push_back({"Modeling", st.contains("quickCommands") ? st.value("quickCommands").toStringList() : modeling});
+  tabs.push_back({"Stones", stones});
+  return tabs;
 }
-void MainWindow::setQuickIds(const QStringList& ids) {
-  QSettings().setValue("quickCommands", ids);
+void MainWindow::setQuickTabs(const QuickTabs& tabs) {
+  QVariantList list;
+  for (auto& [name, ids] : tabs) list << QVariantMap{{"name", name}, {"ids", ids}};
+  QSettings().setValue("quickTabs", list);
   for (auto& w : windows()) if (w) w->rebuildQuick();
 }
+QStringList MainWindow::quickIds() const {
+  const QuickTabs t = quickTabs();
+  const int cur = quickPanel_ ? quickPanel_->currentTab() : 0;
+  return cur < int(t.size()) ? t[size_t(cur)].second : QStringList();
+}
+void MainWindow::setQuickIds(const QStringList& ids) {
+  QuickTabs t = quickTabs();
+  const int cur = quickPanel_ ? quickPanel_->currentTab() : 0;
+  if (cur < int(t.size())) t[size_t(cur)].second = ids;
+  setQuickTabs(t);
+}
 void MainWindow::rebuildQuick() {
-  if (!quickPanel_) return;
-  quickPanel_->build(cmds_, quickIds(), quickExtra_);
-  quickPanel_->setRecent(cmds_, QSettings().value("recentCommands").toStringList());
+  if (quickPanel_) quickPanel_->build(cmds_, quickTabs(), quickExtra_);
+  if (recentPanel_) recentPanel_->show(cmds_, QSettings().value("recentCommands").toStringList());
 }
 
 void MainWindow::buildTopMenus() {
@@ -1735,7 +1790,7 @@ void MainWindow::buildTopMenus() {
   QMenu* ws = win->addMenu(svgIcon("layout-2"), "Layout");
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Workspaces") cmd(ws, c.id);
   win->addSeparator();
-  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"projects", "Projects"}, {"layers", "Layers"}, {"display", "Display Modes"},
+  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"projects", "Projects"}, {"recent", "Recent Commands"}, {"layers", "Layers"}, {"display", "Display Modes"},
                                                                    {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {
     auto* a = win->addAction(title);
     a->setCheckable(true);
@@ -3071,6 +3126,21 @@ void MainWindow::showWelcome() {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+  // a ribbon command dragged onto Quick Commands (MatrixGold's way of building your own panel)
+  if (auto* b = qobject_cast<QToolButton*>(o); b && b->objectName() == "rowCmd") {
+    if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) dragFrom_ = static_cast<QMouseEvent*>(e)->pos();
+    else if (e->type() == QEvent::MouseMove && (static_cast<QMouseEvent*>(e)->buttons() & Qt::LeftButton) &&
+             (static_cast<QMouseEvent*>(e)->pos() - dragFrom_).manhattanLength() > QApplication::startDragDistance() * 2) {
+      auto* drag = new QDrag(b);
+      auto* md = new QMimeData;
+      md->setData(kCommandMime, b->property("cmdId").toString().toUtf8());
+      drag->setMimeData(md);
+      drag->setPixmap(b->icon().pixmap(32, 32));
+      b->setDown(false);
+      drag->exec(Qt::CopyAction);
+      return true;
+    }
+  }
   return QMainWindow::eventFilter(o, e);
 }
 
@@ -3103,7 +3173,7 @@ void MainWindow::noteRecent(const QString& id) {
   QStringList r = QSettings().value("recentCommands").toStringList();
   r.removeAll(id);
   r.prepend(id);
-  while (r.size() > 6) r.removeLast();
+  while (r.size() > 15) r.removeLast();
   QSettings().setValue("recentCommands", r);
-  for (auto& w : windows()) if (w && w->quickPanel_) w->quickPanel_->setRecent(w->cmds_, r);
+  for (auto& w : windows()) if (w && w->recentPanel_) w->recentPanel_->show(w->cmds_, r);
 }
