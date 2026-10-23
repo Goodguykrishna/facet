@@ -194,7 +194,7 @@ static void buildBvh(Scene& sc) {
   sc.tris.swap(ordered);
 }
 
-std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools) {
+std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools, float metalRoughness) {
   auto sc = std::make_shared<Scene>();
   std::map<std::string, uint32_t> matOf;
   auto material = [&](const Part& p) {
@@ -215,7 +215,7 @@ std::shared_ptr<const Scene> buildScene(const Result& r, bool withTools) {
     } else {
       m.kind = Material::Metal;
       m.color = lin(metal(p.material).color);
-      m.roughness = p.material == "wax" ? 0.45f : 0.035f;
+      m.roughness = p.material == "wax" ? 0.45f : metalRoughness >= 0 ? metalRoughness : 0.035f;
     }
     sc->mats.push_back(m);
     return matOf[key] = uint32_t(sc->mats.size() - 1);

@@ -115,10 +115,24 @@ QuickCommandsPanel::QuickCommandsPanel(QWidget* parent) : QWidget(parent) {
   top->addWidget(plus);
   v->addLayout(top);
   gridHost_ = new QWidget;
+  gridHost_->setObjectName("quickGrid");
   grid_ = new QGridLayout(gridHost_);
   grid_->setContentsMargins(0, 0, 0, 0);
   grid_->setSpacing(2);
-  v->addWidget(gridHost_, 1);
+  scroll_ = new QScrollArea;  // with names on, a long tab scrolls instead of squeezing
+  scroll_->setWidget(gridHost_);
+  scroll_->setWidgetResizable(true);
+  scroll_->setFrameShape(QFrame::NoFrame);
+  scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  v->addWidget(scroll_, 1);
+  names_ = QSettings().value("quick/names", true).toBool();
+  gridHost_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(gridHost_, &QWidget::customContextMenuRequested, this, [this](QPoint pt) {
+    QMenu m;
+    m.addAction(names_ ? "Icons Only" : "Show Names", this, [this] { toggleNames(); });
+    m.addAction("Reset Quick Commands", this, [this] { emit resetRequested(); });
+    m.exec(gridHost_->mapToGlobal(pt));
+  });
   connect(bar_, &QTabBar::currentChanged, this, [this] { fill(); });
   connect(plus, &QToolButton::clicked, this, [this] {
     bool ok = false;
@@ -164,14 +178,22 @@ void QuickCommandsPanel::fill() {
   for (int r = 0; r < grid_->rowCount(); r++) grid_->setRowStretch(r, 0);
   if (tabs_.empty()) return;
   const int cols = cols_ = columns();
+  colW_ = colWidth();
   int i = 0;
   auto add = [&](const Command& c, std::function<void()> run, const QString& id) {
     auto* b = new QToolButton;
     b->setObjectName("quickCmd");
     b->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
-    b->setIconSize(QSize(28, 28));
+    b->setIconSize(names_ ? QSize(24, 24) : QSize(28, 28));
     b->setText(c.label);
-    b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    b->setToolButtonStyle(names_ ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    if (names_) {  // icon and its name: no hovering to find out what a ring icon is
+      const int w = colWidth();
+      b->setFixedWidth(w);
+      QFont f = b->font();
+      f.setPixelSize(11);
+      b->setText(QFontMetrics(f).elidedText(c.label, Qt::ElideRight, w - 24 - 18));
+    }
     b->setToolTip("<b>" + c.label + "</b>" + (c.dynamic ? QString(" ⚡") : QString()) + "<br>" + c.tip);
     b->setAutoRaise(true);
     b->setProperty("cmdId", id);
@@ -186,6 +208,7 @@ void QuickCommandsPanel::fill() {
           ids.removeAll(id);
           emit tabsChanged(tabs_);
         });
+        m.addAction(names_ ? "Icons Only" : "Show Names", this, [this] { toggleNames(); });
         m.addAction("Reset Quick Commands", this, [this] { emit resetRequested(); });
         m.addSeparator();
         m.addAction("Add more: drag a command here from the ribbon")->setEnabled(false);
@@ -232,11 +255,23 @@ bool QuickCommandsPanel::eventFilter(QObject* o, QEvent* e) {
   return QWidget::eventFilter(o, e);
 }
 
-int QuickCommandsPanel::columns() const { return std::clamp((width() - 8 + 2) / 38, 3, 12); }
+int QuickCommandsPanel::columns() const {
+  const int w = scroll_->viewport()->width() > 50 ? scroll_->viewport()->width() : width() - 8;
+  return names_ ? std::clamp(w / 104, 1, 4) : std::clamp((w + 2) / 38, 3, 12);
+}
+int QuickCommandsPanel::colWidth() const {
+  const int w = scroll_->viewport()->width() > 50 ? scroll_->viewport()->width() : width() - 8;
+  return std::max(80, (w - 2 * (columns() - 1)) / columns());
+}
+void QuickCommandsPanel::toggleNames() {
+  names_ = !names_;
+  QSettings().setValue("quick/names", names_);
+  fill();
+}
 
 void QuickCommandsPanel::resizeEvent(QResizeEvent* e) {
   QWidget::resizeEvent(e);
-  if (columns() != cols_) fill();  // reflow instead of squeezing the buttons over each other
+  if (columns() != cols_ || (names_ && colWidth() != colW_)) fill();  // reflow instead of squeezing the buttons over each other
 }
 
 int QuickCommandsPanel::indexAt(QPoint p) const {
@@ -246,7 +281,7 @@ int QuickCommandsPanel::indexAt(QPoint p) const {
   for (int k = 0; k < grid_->count(); k++) {
     QWidget* w = grid_->itemAt(k)->widget();
     if (!w || w->property("cmdId").toString().isEmpty()) continue;
-    const QRect r = w->geometry().translated(gridHost_->pos());
+    const QRect r(w->mapTo(this, QPoint(0, 0)), w->size());
     if (p.y() > r.bottom() || (p.y() >= r.top() && p.x() > r.center().x())) idx++;
   }
   (void)fixed;

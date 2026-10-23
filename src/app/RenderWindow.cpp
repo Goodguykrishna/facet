@@ -27,6 +27,7 @@ RenderWindow::RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double
   preview_->setObjectName("renderPreview");
   preview_->setAlignment(Qt::AlignCenter);
   preview_->setMinimumSize(320, 320);
+  preview_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);  // the picture never asks for room: the window decides its size
   h->addWidget(preview_, 1);
   auto* side = new QWidget;
   side->setObjectName("renderSide");
@@ -174,7 +175,11 @@ void RenderWindow::stop() {
 
 void RenderWindow::showImage() {
   if (image_.isNull()) return;
-  preview_->setPixmap(QPixmap::fromImage(image_).scaled(preview_->size() * devicePixelRatioF(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+  // drawn at the screen's pixel density and marked so: an unmarked Retina pixmap counts double and grew the window each pass
+  const qreal dpr = devicePixelRatioF();
+  QPixmap pm = QPixmap::fromImage(image_).scaled(preview_->size() * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  pm.setDevicePixelRatio(dpr);
+  preview_->setPixmap(pm);
 }
 
 void RenderWindow::resizeEvent(QResizeEvent* e) {

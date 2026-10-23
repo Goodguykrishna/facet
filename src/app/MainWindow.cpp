@@ -686,7 +686,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 10;  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 11;  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -728,7 +728,7 @@ void MainWindow::defaultDocks(const QString& ws) {
       tb->setUsesScrollButtons(true);
     }
   });
-  resizeDocks({D("quick"), D("layers"), D("display")}, {170, 380, 160}, Qt::Vertical);
+  resizeDocks({D("quick"), D("layers"), D("display")}, {360, 220, 160}, Qt::Vertical);  // Quick Commands with names: a dozen rows before it scrolls
   resizeDocks({D("quick")}, {std::clamp(int(width() * 0.15), 220, 290)}, Qt::Horizontal);
   // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
   const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.17), 240, 300);

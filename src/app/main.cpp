@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLayout>
 #include <QListWidget>
 #include <QTableWidget>
 #include <QInputDialog>
@@ -188,7 +189,7 @@ QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; 
 QToolButton#rowCmd:pressed, QToolButton#filteredCmd:pressed, QToolButton#rowGroup:pressed { background: #4772b3; }
 QFrame#ribbonDivider { background: #3a3a40; margin: 8px 0; }
 
-QToolButton#quickCmd { padding: 4px; border-radius: 5px; min-width: 0; }
+QToolButton#quickCmd { padding: 3px; border-radius: 5px; min-width: 0; color: #d6d6da; font-size: 11px; }
 QToolButton#quickCmd:hover { background: #3a3a42; }
 QToolButton#displayMode { color: #c9c9ce; font-size: 10px; padding: 4px; border-radius: 6px; min-width: 0; }
 QToolButton#displayMode:checked { background: #34405a; color: #fff; }
@@ -1183,11 +1184,19 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       w.viewport()->frameAll();  // the render takes the active view's camera
       waitIdle(w);
       RenderWindow* rw = w.openRender();
+      QApplication::processEvents();
+      const QSize sizeAtStart = rw->size();
       rw->start();
       QElapsedTimer rt;
       rt.start();
-      while (rw->passesDone() < 3 && rt.elapsed() < 90000) QApplication::processEvents(QEventLoop::AllEvents, 30);
+      QSize biggest = sizeAtStart;
+      while (rw->passesDone() < 3 && rt.elapsed() < 90000) { QApplication::processEvents(QEventLoop::AllEvents, 30); biggest = biggest.expandedTo(rw->size()); }
       const int passes = rw->passesDone();
+      const QSize needs = rw->layout()->minimumSize();
+      std::printf("    render window %dx%d at the start, at most %dx%d while rendering; its layout needs at least %dx%d\n", sizeAtStart.width(), sizeAtStart.height(),
+                  biggest.width(), biggest.height(), needs.width(), needs.height());
+      check(biggest == sizeAtStart && needs.width() <= sizeAtStart.width() && needs.height() <= sizeAtStart.height(),
+            "Render Studio: the window keeps its size while the picture comes in (the picture never demands more room)");
       rw->stop();
       QApplication::processEvents();
       const QImage img = rw->image();
@@ -1908,8 +1917,19 @@ int main(int argc, char** argv) {
   cli.addOption(smokeOpt);
   QCommandLineOption perfOpt("perf", "Measure open, save, rebuild, UI stalls, frame times and memory against PERFORMANCE.md; writes <dir>/perf.json.", "dir");
   cli.addOption(perfOpt);
+  QCommandLineOption quietOpt("quiet", "With the automated checks: every window almost fully transparent, so nothing jumps around on the screen while they run.");
+  cli.addOption(quietOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
+  // the checks still draw through the GPU (an off-screen platform has none), the windows just can't be seen
+  struct Invisible : QObject {
+    bool eventFilter(QObject* o, QEvent* e) override {
+      if (e->type() == QEvent::Show)
+        if (auto* wd = qobject_cast<QWidget*>(o); wd && wd->isWindow()) wd->setWindowOpacity(0.02);  // not 0: macOS lets clicks fall through a fully transparent window
+      return false;
+    }
+  };
+  if (cli.isSet(quietOpt)) app.installEventFilter(new Invisible);
   const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt) || cli.isSet(perfOpt) || cli.isSet(renderOpt);
   QTemporaryDir settingsDir;
   if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)

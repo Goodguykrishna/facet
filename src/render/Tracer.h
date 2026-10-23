@@ -31,7 +31,8 @@ struct Settings {
 
 class Scene;
 /** The design's metal and stones (curves and cutter tools are not rendered). */
-std::shared_ptr<const Scene> buildScene(const Result& result, bool withTools = false);  // withTools: cutters as red satin
+std::shared_ptr<const Scene> buildScene(const Result& result, bool withTools = false,  // withTools: cutters as red satin
+                                        float metalRoughness = -1);  // >= 0: every metal this rough (icons: satin reads at 28 px)
 size_t triangleCount(const Scene& s);
 
 /** One sample per pixel added into accum (w*h*3 floats, linear radiance). Uses every core; returns early (false)

@@ -71,8 +71,12 @@ class QuickCommandsPanel : public QWidget {
   void resizeEvent(class QResizeEvent* e) override;
  private:
   void fill();
-  int columns() const;  // as many 36 px buttons as the panel's width holds
-  int cols_ = 0;
+  int columns() const;  // as many 36 px buttons as the panel's width holds (names on: ~104 px cells)
+  int colWidth() const;
+  void toggleNames();
+  int cols_ = 0, colW_ = 0;
+  bool names_ = true;  // icon + name (default) or icons only; right-click switches
+  class QScrollArea* scroll_;
   int indexAt(QPoint p) const;  // where a drop lands in the current tab's list
   class QTabBar* bar_;
   class QGridLayout* grid_;

@@ -4,6 +4,7 @@
 // to regenerate them after a builder's look changes. Curves are shown as thin gold wire, cutters as red tools.
 #include <QDir>
 #include <QImage>
+#include <QPainter>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -30,7 +31,8 @@ struct Icon {
 QImage renderIcon(const Icon& ic, int size, int passes) {
   Graph g;
   const Result r = g.evaluate(ic.nodes);
-  auto scene = render::buildScene(r, ic.tools);
+  // satin, not mirror polish: a polished piece in a white studio breaks into bright specks at button size
+  auto scene = render::buildScene(r, ic.tools, 0.3f);
   if (render::triangleCount(*scene) == 0) return {};
   // frame everything that is drawn (metal, stones, tools)
   V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
@@ -48,7 +50,7 @@ QImage renderIcon(const Icon& ic, int size, int passes) {
   s.transparent = true;
   s.studio = render::Studio::White;
   s.fovY = 26;
-  s.exposure = 1.1;  // icons sit on a dark ribbon: brighter than a product shot
+  s.exposure = 0.9;  // icons sit on a dark ribbon: brighter than a product shot
   s.eye = c + norm(ic.view) * (radius / std::sin(s.fovY * PI / 360) * 1.04);
   s.target = c;
   std::vector<float> acc, cov;
@@ -167,6 +169,28 @@ std::vector<Icon> icons() {
 }
 }  // namespace
 
+// a dark rim around the piece (its silhouette grown by 3 px at 128): the shape stays readable on any panel colour
+static QImage withEdge(const QImage& src) {
+  const int pad = 4, n = 128;
+  QImage out(n, n, QImage::Format_ARGB32);
+  out.fill(Qt::transparent);
+  const int ox = (n - src.width()) / 2, oy = (n - src.height()) / 2;
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++) {
+      int a = 0;
+      for (int dy = -pad + 1; dy < pad; dy++)
+        for (int dx = -pad + 1; dx < pad; dx++) {
+          if (dx * dx + dy * dy > (pad - 1) * (pad - 1)) continue;
+          const int sx = x - ox + dx, sy = y - oy + dy;
+          if (sx >= 0 && sy >= 0 && sx < src.width() && sy < src.height()) a = std::max(a, qAlpha(src.pixel(sx, sy)));
+        }
+      out.setPixel(x, y, qRgba(14, 14, 18, a * 200 / 255));
+    }
+  QPainter p(&out);
+  p.drawImage(ox, oy, src);
+  return out;
+}
+
 int makeIcons(const QString& dir) {
   QDir().mkpath(dir);
   int made = 0, failed = 0;
@@ -186,7 +210,7 @@ int makeIcons(const QString& dir) {
             const int sx = cx - side / 2 + x, sy = cy - side / 2 + y;
             if (sx >= 0 && sy >= 0 && sx < img.width() && sy < img.height()) sq.setPixel(x, y, img.pixel(sx, sy));
           }
-        img = sq.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        img = withEdge(sq.scaled(120, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation));
       }
     }
     if (img.isNull() || !img.save(dir + "/" + QString::fromStdString(ic.key) + ".png")) {
