@@ -1377,6 +1377,44 @@ static int selftest(MainWindow& w, const QString& shotDir) {
         d->removeNodes({t, t2, circ, ln});
         waitIdle(w);
       }
+      {  // Eternity: every setting and coverage builds a clean ring
+        Document* d = w.document();
+        const QStringList before = [&] { QStringList l; for (auto& n : d->nodes()) l << QString::fromStdString(n.id); return l; }();
+        d->setVisible(before, false);  // judge the eternity ring on its own
+        waitIdle(w);
+        for (const char* setting : {"shared", "channel", "ucut"})
+          for (const char* cov : {"full", "threeQuarter", "half"}) {
+            MainWindow::EternitySpec e;
+            e.setting = setting;
+            e.coverage = cov;
+            e.size = 6.5;
+            e.stone = 2.2;
+            const QStringList ids = w.addEternity(e);
+            waitIdle(w, 60000);
+            const auto& r = d->result();
+            std::vector<V3> at;
+            double girdleR = 0;
+            for (auto& p : r.parts) if (p.role == facet::Part::Gem) for (auto& f : p.frames) { at.push_back(f.o); girdleR = std::hypot(f.o.x, f.o.z); }
+            double closest = 1e9, lowest = 1e9;
+            for (size_t i = 0; i < at.size(); i++) {
+              lowest = std::min(lowest, at[i].z);
+              for (size_t j = i + 1; j < at.size(); j++) closest = std::min(closest, len(at[i] - at[j]));
+            }
+            // stones that would fit the arc at their own size plus a small gap
+            const double arc = (std::string(cov) == "full" ? 1.0 : std::string(cov) == "half" ? 0.5 : 0.75) * 2 * 3.14159265 * girdleR;
+            const int most = int(arc / 2.2) + 1, fewest = int(arc / (2.2 + 0.5));
+            const bool topOnly = std::string(cov) != "half" || lowest > -0.5;  // half: nothing below the ring's middle
+            std::printf("    eternity %-7s %-12s %2zu stones (fit %d-%d), centres %.2f mm apart, metal %s, errors %zu\n", setting, cov, at.size(), fewest, most, closest,
+                        r.stats.watertight ? "one closed solid" : "NOT closed", r.stats.errors.size());
+            check(r.stats.errors.empty() && r.stats.watertight && int(at.size()) >= fewest && int(at.size()) <= most && closest >= 2.2 - 1e-3 && topOnly,
+                  QString("Eternity %1, %2: stones fill the arc without touching, metal is one closed solid").arg(setting, cov).toUtf8().constData());
+            if (std::string(cov) == "full") { w.viewport()->frameAll(); waitIdle(w); w.viewport()->grabFramebuffer().save(shotDir + "/eternity-" + setting + ".png"); }
+            d->removeNodes(ids);
+            waitIdle(w);
+          }
+        d->setVisible(before, true);
+        waitIdle(w);
+      }
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();
         QString metal;

@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDateTime>
 #include <QDockWidget>
 #include <QFile>
@@ -1202,6 +1203,66 @@ void MainWindow::buildCommands() {
     doc_->setParamOn(rails, "size", size);
     setPrompt(QString("Resized to %1 %2: the ring rebuilt around the new size").arg(qs(sys.label)).arg(size));
   });
+  add("eternity", "Eternity", "eternity", "Tools", "Ring Rails", true, "A whole eternity ring in one go: finger size, stone, full / ¾ / half coverage, shared prong, channel or U-cut", [this] {
+    QDialog dlg(this);
+    dlg.setWindowTitle("Eternity");
+    dlg.setObjectName("eternityDialog");
+    auto* form = new QFormLayout(&dlg);
+    QSettings st;
+    auto* region = new QComboBox;
+    for (auto& [k, sys] : sizeSystems()) region->addItem(qs(sys.label), qs(k));
+    region->setCurrentIndex(std::max(0, region->findData(st.value("eternity/region", "us"))));
+    auto* size = new QDoubleSpinBox;
+    size->setDecimals(2);
+    size->setSingleStep(0.25);
+    auto syncRange = [region, size] { const SizeSystem& sys = sizeSystem(region->currentData().toString().toStdString()); size->setRange(sys.min, sys.max); size->setSingleStep(sys.step); };
+    syncRange();
+    size->setValue(st.value("eternity/size", 6.5).toDouble());
+    connect(region, &QComboBox::currentIndexChanged, &dlg, syncRange);
+    auto* shape = new QComboBox;
+    for (auto& [k, gs] : gemShapes()) shape->addItem(qs(gs.label), qs(k));
+    shape->setCurrentIndex(std::max(0, shape->findData(st.value("eternity/shape", "round"))));
+    auto* stone = new QDoubleSpinBox;
+    stone->setRange(1.0, 8.0);
+    stone->setDecimals(2);
+    stone->setSingleStep(0.1);
+    stone->setSuffix(" mm");
+    stone->setValue(st.value("eternity/stone", 2.2).toDouble());
+    auto* coverage = new QComboBox;
+    coverage->addItem("Full (all the way round)", "full");
+    coverage->addItem("Three-quarter", "threeQuarter");
+    coverage->addItem("Half (the top)", "half");
+    auto* setting = new QComboBox;
+    setting->addItem("Shared prong", "shared");
+    setting->addItem("Channel", "channel");
+    setting->addItem("U-cut (scallop + shared prongs)", "ucut");
+    auto* metalBox = new QComboBox;
+    for (auto& [k, mt] : metals()) if (k != "wax") metalBox->addItem(qs(mt.label), qs(k));
+    metalBox->setCurrentIndex(std::max(0, metalBox->findData(st.value("eternity/metal", "au18w"))));
+    form->addRow("Size system", region);
+    form->addRow("Finger size", size);
+    form->addRow("Stone shape", shape);
+    form->addRow("Stone size", stone);
+    form->addRow("Coverage", coverage);
+    form->addRow("Setting", setting);
+    form->addRow("Metal", metalBox);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(bb);
+    if (dlg.exec() != QDialog::Accepted) return;
+    EternitySpec e;
+    e.region = region->currentData().toString();
+    e.size = size->value();
+    e.shape = shape->currentData().toString();
+    e.stone = stone->value();
+    e.coverage = coverage->currentData().toString();
+    e.setting = setting->currentData().toString();
+    e.metal = metalBox->currentData().toString();
+    for (auto [k, v] : std::vector<std::pair<const char*, QVariant>>{{"region", e.region}, {"size", e.size}, {"shape", e.shape}, {"stone", e.stone}, {"metal", e.metal}}) st.setValue(QString("eternity/") + k, v);
+    const QStringList ids = addEternity(e);
+    setPrompt(QString("Eternity: %1 steps, all live (select one and F5 to change it)").arg(ids.size()));
+  }, true);
   // MatrixGold's Mesh category and the Manufacturing tools
   add("meshRepair", "Mesh Repair", "meshRepair", "Mesh", "Repair", true, "Pick an imported mesh or scan: welded, broken faces removed, winding fixed, holes closed", b("meshRepair"));
   add("meshReduce", "Reduce Mesh", "meshReduce", "Mesh", "Repair", true, "Pick a solid: fewer triangles within a tolerance (smaller files)", b("meshReduce"));
@@ -2180,6 +2241,44 @@ void MainWindow::techReport() {
   pdf.setResolution(150);
   pdf.setTitle(base + " tech report");
   if (paintTechReport(pdf, base)) statusBar()->showMessage("Tech report saved: " + f, 6000);
+}
+
+QStringList MainWindow::addEternity(const EternitySpec& e) {
+  auto mk = [](std::string id, std::string type, std::string name, std::map<std::string, Value> over) {
+    Node n{std::move(id), type, std::move(name), true, builder(type)->defaults};
+    for (auto& [k, v] : over) n.p[k] = v;
+    n.p["_group"] = std::string("eternity");  // one group: clicking any part selects the ring
+    return n;
+  };
+  using S = std::string;
+  const GemShape& gs = gemShape(e.shape.toStdString());
+  const double L = e.stone, W = e.stone / std::max(1.0, gs.ratio);  // the shape's usual proportions (round 1:1, oval 1.4:1…)
+  const bool channel = e.setting == "channel";
+  // band: just wider than the stones for prongs, with walls for a channel; deep enough to seat the pavilion
+  const double bandW = W + (channel ? 1.1 : 0.3), bandH = std::max(1.5, W * (channel ? 0.95 : 0.75));
+  const double u0 = e.coverage == "half" ? 0.75 : e.coverage == "threeQuarter" ? 0.625 : 0.0;
+  const double u1 = e.coverage == "half" ? 1.25 : e.coverage == "threeQuarter" ? 1.375 : 1.0;
+  // the girdle just above the band (prongs hold it), or just under the walls' top in a channel
+  const double girdle = channel ? bandH - 0.3 : bandH + 0.15;
+  const S metal = e.metal.toStdString();
+  std::vector<Node> nodes{
+      mk("e1", "ringRail", "Eternity rail", {{"region", e.region.toStdString()}, {"size", e.size}}),
+      mk("e2", "profilePlacer", "Eternity profile", {{"rail", S("e1")}, {"profile", S("flat")}, {"width", bandW}, {"height", bandH}}),
+      mk("e3", "sweep1", "Eternity band", {{"rail", S("e1")}, {"profiles", S("e2")}, {"metal", metal}}),
+      mk("e4", "gemsOnCurve", "Eternity stones", {{"curve", S("e1")}, {"shape", e.shape.toStdString()}, {"L", L}, {"W", W}, {"orient", S("out")}, {"place", S("girdle")},
+                                                 {"offset", girdle}, {"gap", channel ? 0.08 : std::clamp(0.12 * W, 0.15, 0.4)}, {"start", u0}, {"end", u1}}),
+  };
+  if (channel) {
+    nodes.push_back(mk("e5", "channelCutter", "Channel", {{"gems", S("e4")}, {"width", 100.0}, {"up", 2.0}, {"depth", 100.0}}));
+    nodes.push_back(mk("e6", "boolean", "Eternity band (channel cut)", {{"a", S("e3")}, {"b", S("e5")}, {"op", S("difference")}}));
+  } else {
+    if (e.setting == "ucut") {
+      nodes.push_back(mk("e5", "paveCutter", "U-cut", {{"gems", S("e4")}, {"style", S("scallop")}, {"size", 70.0}, {"depth", bandH * 0.9}}));
+      nodes.push_back(mk("e6", "boolean", "Eternity band (U-cut)", {{"a", S("e3")}, {"b", S("e5")}, {"op", S("difference")}}));
+    }
+    nodes.push_back(mk("e7", "prongPlacer", "Shared prongs", {{"gems", S("e4")}, {"layout", S("shared")}, {"dia", std::clamp(0.36 * W, 0.6, 1.2)}, {"above", 0.35}, {"below", bandH * 0.8}}));
+  }
+  return doc_->pasteNodes(nodes);
 }
 
 bool MainWindow::editJobDetails() {

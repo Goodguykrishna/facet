@@ -119,6 +119,10 @@ std::vector<Icon> icons() {
   v.push_back({"ringFromCurve", {mk("c", "ellipse", {{"w", 18.0}, {"h", 16.0}, {"plane", S("front")}}), mk("s", "ringFromCurve", {{"curve", S("c")}})}, false, {0.6, -1.5, 0.6}});
   v.push_back({"signet", {mk("r", "ringRail"), mk("s", "signet", {{"rail", S("r")}})}, false, {0.6, -1.5, 0.9}});
   v.push_back({"scoop", {mk("r", "ringRail"), mk("s", "signet", {{"rail", S("r")}}), mk("h", "scoop", {{"input", S("s")}})}, false, {0.4, 1.4, -0.8}});
+  v.push_back({"eternity", {mk("r", "ringRail", {{"size", 6.5}}), mk("p", "profilePlacer", {{"rail", S("r")}, {"profile", S("flat")}, {"width", 2.5}, {"height", 1.7}}),
+                            mk("b", "sweep1", {{"rail", S("r")}, {"profiles", S("p")}, {"metal", S("au18y")}}),
+                            mk("g", "gemsOnCurve", {{"curve", S("r")}, {"L", 2.2}, {"W", 2.2}, {"orient", S("out")}, {"offset", 1.85}, {"gap", 0.26}}),
+                            mk("k", "prongPlacer", {{"gems", S("g")}, {"dia", 0.8}, {"above", 0.35}, {"below", 1.3}})}, false, {0.35, -1.5, 0.7}});
   v.push_back({"matchingBand", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}}), mk("m", "matchingBand", {{"rail", S("r")}, {"target", S("s")}, {"metal", S("au18w")}})}, false, {0.6, -1.5, 0.6}});
   // ---- stones
   v.push_back({"gem", {mk("g", "gem", {{"L", 6.5}, {"W", 6.5}})}, false, {0.5, -1.2, 0.8}});

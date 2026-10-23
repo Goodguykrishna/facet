@@ -33,7 +33,7 @@ BuilderDef gemsOnCurve() {
            num("endSize", "End size (taper)", 0, 40, 0.05, "mm", "0 = no taper; otherwise the size at the end of the line"),
            num("midSize", "Middle size (taper)", 0, 40, 0.05, "mm", "0 = straight taper; otherwise the size in the middle (graduated line)"),
            num("start", "Start position", 0, 1, 0.005, "", "Fraction of the curve where the line starts"),
-           num("end", "End position", 0, 1, 0.005, "", "Fraction of the curve where it ends"),
+           num("end", "End position", 0, 2, 0.005, "", "Fraction of the curve where it ends; past 1 carries on round a closed curve (a half eternity centred on top: 0.75 → 1.25)"),
            num("gap", "Spacing", 0, 10, 0.01, "mm", "Gap between girdles"),
            pick("method", "Spacing method", {{"fit", "Fit (justify to fill)"}, {"fixed", "Fixed spacing"}, {"count", "Fixed count"}}),
            when(num("count", "Count", 1, 2000, 1), "method=count"),
@@ -74,7 +74,7 @@ BuilderDef gemsOnCurve() {
       return std::pair{g.spin(n.num("rotation")), std::fabs(shift + n.num("offset"))};
     };
     // arc length of the path traced by gem centres (so outward-facing gems on a ring don't overlap)
-    double u0 = n.num("start"), u1 = std::max(u0 + 1e-3, n.num("end"));
+    double u0 = n.num("start"), u1 = std::max(u0 + 1e-3, cv.closed ? std::min(n.num("end"), u0 + 1) : std::min(n.num("end"), 1.0));
     bool full = cv.closed && u0 <= 1e-6 && u1 >= 1 - 1e-6;
     const int M = 3000;
     std::vector<double> us(M + 1), S(M + 1, 0);

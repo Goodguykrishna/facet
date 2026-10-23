@@ -44,6 +44,12 @@ class MainWindow : public QMainWindow {
   MainWindow();
   Viewport* viewport() const { return view_; }  // the active viewport
   bool editJobDetails();  // File ▸ Job Details (⌘I); false = cancelled
+  /** MatrixGold's Eternity builder: band, stones filling the coverage, and the setting, as one group of live steps. */
+  struct EternitySpec {
+    QString region = "us", shape = "round", coverage = "full", setting = "shared", metal = "au18w";
+    double size = 6.5, stone = 2.2;
+  };
+  QStringList addEternity(const EternitySpec& e);  // the new nodes' ids (one undo step)
   Document* document() const { return doc_; }
   static QList<QPointer<MainWindow>>& windows();
   static MainWindow* newWindow();
