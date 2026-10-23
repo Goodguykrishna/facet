@@ -33,9 +33,9 @@ Categories, in order: **Curve · Surface · Solid · Tools · Gems · Settings �
 | Analyze | Distance, Angle, Length, Area, Volume, Bounding Box (live), Thickness Analysis (colour map), Metal Weights, Gem Report | ✅ Distance, Thickness (click), Bounding box, Production Check, Clash · ❌ Angle, Length, Area, Volume, thickness colour map |
 | Manufacturing / Misc | Sprue, Sprue Dynamic, Ring Rail Support (dyn), Mesh Repair, Break History, CAM submission | ❌ all |
 
-Ribbon behaviour: ❌ ▾ command groups · ❌ ⚡ dynamic marker · 🟡 search (filters, no "Filtered Commands" row) ·
-❌ help mode · ❌ ribbon settings (icon size / text) · ❌ **rendered 3D icons** (Matrix: purple-metal + blue-gem renders;
-Facet: flat line icons).
+Ribbon behaviour: ✅ ▾ command groups (fold automatically when the window is narrow) · ✅ ⚡ dynamic marker · ✅ search →
+"Filtered Commands" row · ✅ ribbon settings (labels on/off, small icons; right-click) · ✅ **rendered 3D icons** (67, made by
+Facet's own renderer from real builder scenes) · ❌ help mode (tooltips carry each command's description instead).
 
 ## 2. Main menu (the M)
 
@@ -43,31 +43,32 @@ MatrixGold File: New · Browse · Open · Save · **Save Small** · Save As · *
 CAM submission · Exit. Edit: undo/redo/copy/paste. View: every panel on/off · **Reset Window Layout** · Save Window Layout ·
 Restore Viewports. Help. Preferences (status bar contents, layers, display modes, materials, dynamic defaults…).
 
-Facet: ✅ New/Open/Save/Save As/Import/Export/Recent/Print/Settings, panel toggles, workspaces · ❌ Save Small (geometry
-only, no history), Collections, Reset Window Layout under View, status-bar preferences.
+Facet: ✅ New/Open/Save/Save As/Import/Export/Recent/Print/Settings, panel toggles, workspaces, Job Details (⌘I), Reset
+Window Layout · ➖ Save Small: a .facet stores parameters, not baked geometry, so it is already the small file · ❌ Collections,
+status-bar preferences.
 
 ## 3. Left side
 
 | MatrixGold | Facet |
 |---|---|
-| **Quick Commands**: drag commands in/out, multiple tabs (custom, templates import/export/share), tab colours, ⚡ marker, locked items | 🟡 grid, add/remove by right-click, Recent strip · ❌ drag & drop, tabs, ⚡ |
-| **Recent Commands** panel | 🟡 strip inside Quick Commands |
-| **Projects** (Job Bags): Master / Standard / Blank job bags with thumbnails, rename/delete, Content Manager, customer, designer, status colour, job number, CAD labour time, tags, search, images filter, open folder | 🟡 folder of .facet thumbnails · ❌ job bags, customer/designer/status/job no./labour/tags, search |
+| **Quick Commands**: drag commands in/out, multiple tabs (custom, templates import/export/share), tab colours, ⚡ marker, locked items | ✅ tabs (+, rename, delete), drag from the ribbon, drag to reorder, ⚡, reflows to the panel width |
+| **Recent Commands** panel | ✅ Recent tab beside Projects |
+| **Projects** (Job Bags): Master / Standard / Blank job bags with thumbnails, rename/delete, Content Manager, customer, designer, status colour, job number, CAD labour time, tags, search, images filter, open folder | ✅ thumbnails, customer under the picture, status dot, search (name/customer/job/designer/tags/status); job details + CAD time saved inside each .facet · ❌ Master/Standard job-bag templates |
 | **Project Actions** (Full Save / Job Bag) | ❌ |
 | **Collections** (reusable heads, elements) | ❌ |
-| **Layers**: colour, eye, padlock, assign ▸, right-click colour = select layer, Show Additional Layers, per-layer material | 🟡 colour/eye/lock/current · ❌ right-click select layer, layer materials |
-| **Display Modes**: left-click = active view, right-click = all views, drag to reorder, custom modes, many modes (Ghosted, Backface Highlight, GVRender…) | 🟡 3 modes · ❌ right-click all, reorder, more modes (ghosted, x-ray, wireframe, technical) |
+| **Layers**: colour, eye, padlock, assign ▸, right-click colour = select layer, Show Additional Layers, per-layer material | ✅ colour/eye/lock/current, right-click ▸ Select Objects on Layer / Make Current / Move Selection Here / Colour / Rename · ❌ layer materials |
+| **Display Modes**: left-click = active view, right-click = all views, drag to reorder, custom modes, many modes (Ghosted, Backface Highlight, GVRender…) | ✅ Material, Studio, Clay, Ghosted, Wire; click = active view, right-click = all views · ❌ reorder, custom modes |
 
 ## 4. Right side
 
 | MatrixGold | Facet |
 |---|---|
-| **Dynamic Commands**: ⚡ list newest first, hover = cyan highlight in the view, ⋮ Style/Hide/Show/Rename/Delete/Duplicate, search, collapsible groups, Tab key | ✅ list, ⋮ menu, search, groups · ❌ hover highlight |
+| **Dynamic Commands**: ⚡ list newest first, hover = cyan highlight in the view, ⋮ Style/Hide/Show/Rename/Delete/Duplicate, search, collapsible groups, Tab key | ✅ list, ⋮ menu, search, groups, hover = cyan highlight in every view |
 | **Properties**: object type, count, layer, material, weight | 🟡 shows the selected command's parameters (Info tab partly) |
-| **Gem Report** panel: by size / material, totals, SELECT button, only visible, export TXT | 🟡 table + CSV · ❌ select-from-report, only-visible |
+| **Gem Report** panel: by size / material, totals, SELECT button, only visible, export TXT | ✅ table, CSV, Select / double-click picks the stones; hidden objects never count |
 | **Metal Weights** panel: g / dwt toggle, per alloy | ✅ |
 | **Render Studio** panel: materials grid, styles, backdrops | ❌ (render window only) |
-| **Tech Report** (4.0): summary with render grid, edit mode, customer, finger size, notes, Gem Map page, logo, PDF/CSV | 🟡 basic PDF |
+| **Tech Report** (4.0): summary with render grid, edit mode, customer, finger size, notes, Gem Map page, logo, PDF/CSV | 🟡 PDF with views, weights, stones, check, and the job line (customer, job, designer, status, finger size, CAD time, notes) · ❌ render grid, Gem Map page, logo |
 
 ## 5. Bottom
 
