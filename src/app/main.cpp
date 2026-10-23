@@ -176,13 +176,15 @@ QMenu#flyout::item { padding: 5px 24px 5px 8px; }
 QToolButton#mainMenu { padding: 3px 6px; border-radius: 5px; min-width: 0; }
 QToolButton#mainMenu:hover, QToolButton#mainMenu:pressed { background: #3a3a42; }
 QToolButton#mainMenu::menu-indicator { image: none; width: 0; }
-QToolButton#rowCmd { color: #d6d6da; font-size: 11px; padding: 3px 2px 2px 2px; border-radius: 5px; }
-QToolButton#rowCmd:hover { background: #3a3a42; color: #fff; }
+QToolButton#rowCmd, QToolButton#filteredCmd, QToolButton#rowGroup { color: #d6d6da; font-size: 11px; padding: 3px 2px 2px 2px; border-radius: 5px; }
+QToolButton#rowCmd:hover, QToolButton#filteredCmd:hover, QToolButton#rowGroup:hover { background: #3a3a42; color: #fff; }
+QToolButton#rowGroup::menu-indicator { image: none; width: 0; }
+QLabel#filteredTitle { color: #8f8f97; font-size: 11px; padding: 0 6px; }
 QMainWindow > QTabBar::tab { padding: 5px 5px; font-size: 12px; min-width: 0; }
 QLabel#dimLabel { background: transparent; color: #f2e3a6; font-size: 12px; font-weight: 600; }
 QLabel#gemLabel { background: #141416; border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600; }
 QLabel#boxDim { background: #1b1b1e; color: #f0d690; border: 1px solid #5b5236; border-radius: 3px; padding: 1px 5px; font-size: 11px; }
-QToolButton#rowCmd:pressed { background: #4772b3; }
+QToolButton#rowCmd:pressed, QToolButton#filteredCmd:pressed, QToolButton#rowGroup:pressed { background: #4772b3; }
 QFrame#ribbonDivider { background: #3a3a40; margin: 8px 0; }
 
 QToolButton#quickCmd { padding: 4px; border-radius: 5px; min-width: 0; }
@@ -1213,6 +1215,47 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       int rows = 0;
       for (auto* b : rb->findChildren<QToolButton*>("rowCmd")) rows += !b->text().isEmpty();
       check(rows > 80, "ribbon: every category has its command row");
+      {  // a narrow window folds command groups into ▾ buttons instead of cutting commands off or widening the window
+        const QSize was = w.size();
+        auto* pages = rb->findChild<QStackedWidget*>("ribbonPages");
+        for (int width : {1200, 1440}) {
+          w.resize(width, 800);
+          QApplication::processEvents();
+          int cut = 0, foldedGroups = 0;
+          QString where;
+          for (int i = 0; tabs && i < tabs->count(); i++) {
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            QWidget* page = pages->currentWidget();
+            for (auto* b : page->findChildren<QToolButton*>())
+              if (b->isVisible() && b->geometry().right() > page->width()) { cut++; where = tabs->tabText(i) + ": " + b->text(); }
+            for (auto* b : page->findChildren<QToolButton*>("rowGroup")) foldedGroups += b->isVisible();
+            if (width == 1200 && tabs->tabText(i) == "Tools") pages->grab().save(shotDir + "/ribbon-tools-1200.png");
+          }
+          std::printf("    ribbon at %d px: %d groups folded into ▾ buttons%s\n", w.width(), foldedGroups, cut ? qPrintable(", cut off: " + where) : "");
+          check(cut == 0 && w.width() <= width + 2, QString("ribbon at %1 px: every command reachable, nothing cut off").arg(width).toUtf8().constData());
+        }
+        w.resize(was);
+        tabs->setCurrentIndex(0);
+        QApplication::processEvents();
+        // search shows a Filtered Commands row; Enter runs the first
+        rb->search()->setText("gem");
+        QApplication::processEvents();
+        const int hits = int(pages->currentWidget()->findChildren<QToolButton*>("filteredCmd").size());
+        rb->search()->clear();
+        QApplication::processEvents();
+        check(hits >= 8 && pages->currentIndex() == 0, "ribbon search: a Filtered Commands row while typing, the tab's row again when cleared");
+        // ribbon settings: labels off makes the row icon-only
+        QSettings st;
+        st.setValue("ribbon/labels", false);
+        QMetaObject::invokeMethod(rb, "applyLookNow");
+        QApplication::processEvents();
+        bool iconOnly = true;
+        for (auto* b : rb->findChildren<QToolButton*>("rowCmd")) iconOnly &= b->toolButtonStyle() == Qt::ToolButtonIconOnly;
+        st.remove("ribbon/labels");
+        QMetaObject::invokeMethod(rb, "applyLookNow");
+        check(iconOnly, "ribbon settings: labels off shows icons only");
+      }
       QStringList menuNames, fileItems;
 #ifdef Q_OS_MACOS
       if (auto* mb = w.findChild<QMenuBar*>())  // the Mac's own menu bar (works in full screen)

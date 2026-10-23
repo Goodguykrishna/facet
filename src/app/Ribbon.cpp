@@ -20,7 +20,6 @@ QIcon withBolt(const QIcon& icon) {
   return QIcon(pm);
 }
 
-#include <QCompleter>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
@@ -29,8 +28,10 @@ QIcon withBolt(const QIcon& icon) {
 #include <QPainter>
 #include <map>
 #include <QLineEdit>
+#include <QMenu>
+#include <QResizeEvent>
+#include <QSettings>
 #include <QStackedWidget>
-#include <QStringListModel>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -92,15 +93,31 @@ Ribbon::Ribbon(QWidget* parent) : QWidget(parent) {
   v->addWidget(top);
   pages_ = new QStackedWidget;
   pages_->setObjectName("ribbonPages");
-  pages_->setFixedHeight(80);
   v->addWidget(pages_);
-  connect(tabs_, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
+  connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { if (!search_->text().isEmpty()) search_->clear(); pages_->setCurrentIndex(i); });
   connect(tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
     if (!folded_ || i < 0) return;
     pages_->setCurrentIndex(i);
     peek();
   });
   connect(tabs_, &QTabBar::tabBarDoubleClicked, this, [this] { setFolded(!folded_); });
+  pages_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(pages_, &QWidget::customContextMenuRequested, this, [this](QPoint pt) {
+    QSettings st;
+    QMenu m;
+    auto* labels = m.addAction("Show Labels");
+    labels->setCheckable(true);
+    labels->setChecked(st.value("ribbon/labels", true).toBool());
+    auto* small = m.addAction("Small Icons");
+    small->setCheckable(true);
+    small->setChecked(st.value("ribbon/smallIcons", false).toBool());
+    m.addSeparator();
+    m.addAction(folded_ ? "Keep the Ribbon Open" : "Fold the Ribbon   ⇧Ctrl+F1", this, [this] { setFolded(!folded_); });
+    QAction* got = m.exec(pages_->mapToGlobal(pt));
+    if (got == labels) st.setValue("ribbon/labels", labels->isChecked());
+    if (got == small) st.setValue("ribbon/smallIcons", small->isChecked());
+    if (got == labels || got == small) applyLook();
+  });
   // a command chosen from the drop-down closes it
   connect(this, &Ribbon::run, this, [this] { if (folded_) pages_->hide(); });
   setFolded(false);
@@ -205,62 +222,161 @@ void Ribbon::build(const std::vector<Command>& cmds, const std::vector<Command>&
       p.drawRoundedRect(QRectF(1, 1, 8, 8), 2, 2);
     }
     tabs_->addTab(QIcon(pm), t);
-    auto* page = new QWidget;
+    auto* page = new RibbonPage;
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(6, 2, 6, 2);
     row->setSpacing(0);
-    bool first = true;
     for (auto& key : groupOrder) {
       if (!key.startsWith(t + "/")) continue;
       const QString groupName = key.mid(t.size() + 1);
-      if (!first) {
-        auto* div = new QFrame;
-        div->setObjectName("ribbonDivider");
-        div->setFixedWidth(1);
+      Group g;
+      if (!page->groups.empty()) {
+        g.divider = new QFrame;
+        g.divider->setObjectName("ribbonDivider");
+        g.divider->setFixedWidth(1);
         row->addSpacing(4);
-        row->addWidget(div);
+        row->addWidget(g.divider);
         row->addSpacing(4);
       }
-      first = false;
+      // MatrixGold's ▾ group: the same commands folded into one button, shown only when the row runs out of room
+      g.folded = new QToolButton;
+      g.folded->setObjectName("rowGroup");
+      g.folded->setPopupMode(QToolButton::InstantPopup);
+      g.folded->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      g.folded->setAutoRaise(true);
+      g.folded->setToolTip(QString("<b>%1</b><br>%2 commands").arg(groupName).arg(0));
+      auto* menu = new QMenu(g.folded);
+      int n = 0;
       for (auto& c : cmds) {
         if (c.tab != t || c.group != groupName) continue;
-        auto* b = new QToolButton;
-        b->setObjectName("rowCmd");
-        b->setProperty("cmdId", c.id);
-        b->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
-        b->setIconSize(QSize(40, 40));
-        QFont small = b->font();
-        small.setPixelSize(11);  // the stylesheet's size: measure with it, not the default font
-        b->setText(QFontMetrics(small).elidedText(c.label, Qt::ElideRight, 84));  // "Gems on Cu…", like MatrixGold
+        auto* b = makeRowButton(c);
         b->setToolTip(QString("<b>%1</b><br>%2<br><span style='color:#8f8f97'>%3</span>").arg(c.label, c.tip, groupName));
-        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        b->setAutoRaise(true);
-        b->setFixedWidth(90);  // equal buttons; long labels end in "…" like MatrixGold's (full name in the tooltip)
-        connect(b, &QToolButton::clicked, this, [this, id = c.id] { emit run(id); });
         row->addWidget(b);
+        g.buttons.push_back(b);
+        menu->addAction(c.dynamic ? withBolt(c.icon) : c.icon, c.label, this, [this, id = c.id] { emit run(id); })->setToolTip(c.tip);
+        if (!n++) g.folded->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
       }
+      g.folded->setMenu(menu);
+      g.folded->setText(groupName + " ▾");
+      g.folded->setToolTip(QString("<b>%1</b><br>%2 commands").arg(groupName).arg(n));
+      g.folded->hide();
+      row->addWidget(g.folded);
+      page->groups.push_back(std::move(g));
     }
     row->addStretch();
+    page->ribbon = this;
     pages_->addWidget(page);
   }
-  // command search: type a few letters, Enter runs it
-  QStringList names;
-  for (auto& c : cmds) names << c.label;
-  names.removeDuplicates();
-  auto* comp = new QCompleter(names, search_);
-  comp->setCaseSensitivity(Qt::CaseInsensitive);
-  comp->setFilterMode(Qt::MatchContains);
-  search_->setCompleter(comp);
-  auto launch = [this, cmds](const QString& text) {
-    for (auto& c : cmds)
-      if (c.label.compare(text, Qt::CaseInsensitive) == 0) {
-        emit run(c.id);
-        search_->clear();
-        return;
-      }
-  };
-  connect(comp, QOverload<const QString&>::of(&QCompleter::activated), this, launch);
-  connect(search_, &QLineEdit::returnPressed, this, [this, launch] { launch(search_->text()); });
+  // MatrixGold's search: typing shows every matching command as a "Filtered Commands" row; Enter runs the first
+  filtered_ = new QWidget;
+  filtered_->setObjectName("filteredRow");
+  auto* frow = new QHBoxLayout(filtered_);
+  frow->setContentsMargins(6, 2, 6, 2);
+  frow->setSpacing(0);
+  pages_->addWidget(filtered_);
+  all_ = cmds;
+  connect(search_, &QLineEdit::textChanged, this, [this](const QString& text) { filter(text); });
+  connect(search_, &QLineEdit::returnPressed, this, [this] {
+    for (auto* b : filtered_->findChildren<QToolButton*>("filteredCmd")) { const QString id = b->property("cmdId").toString(); search_->clear(); emit run(id); return; }
+  });
+  applyLook();
+}
+
+QToolButton* Ribbon::makeRowButton(const Command& c) {
+  auto* b = new QToolButton;
+  b->setObjectName("rowCmd");
+  b->setProperty("cmdId", c.id);
+  b->setProperty("label", c.label);
+  b->setIcon(c.dynamic ? withBolt(c.icon) : c.icon);
+  b->setText(c.label);
+  b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+  b->setAutoRaise(true);
+  connect(b, &QToolButton::clicked, this, [this, id = c.id] { emit run(id); });
+  return b;
+}
+
+void Ribbon::filter(const QString& text) {
+  auto* row = static_cast<QHBoxLayout*>(filtered_->layout());
+  while (QLayoutItem* it = row->takeAt(0)) { if (it->widget()) { it->widget()->hide(); it->widget()->deleteLater(); } delete it; }
+  const QString q = text.trimmed();
+  if (q.isEmpty()) {
+    pages_->setCurrentIndex(tabs_->currentIndex());
+    if (folded_) pages_->hide();
+    return;
+  }
+  auto* title = new QLabel("Filtered\nCommands");
+  title->setObjectName("filteredTitle");
+  row->addWidget(title);
+  row->addSpacing(8);
+  int n = 0;
+  QStringList seen;
+  for (auto& c : all_) {
+    if (seen.contains(c.id) || c.tab == "File" && c.group == "Exchange") continue;
+    if (!c.label.contains(q, Qt::CaseInsensitive) && !c.tip.contains(q, Qt::CaseInsensitive) && !c.group.contains(q, Qt::CaseInsensitive)) continue;
+    seen << c.id;
+    auto* b = makeRowButton(c);
+    b->setObjectName("filteredCmd");
+    b->setToolTip(QString("<b>%1</b><br>%2<br><span style='color:#8f8f97'>%3 ▸ %4</span>").arg(c.label, c.tip, c.tab, c.group));
+    connect(b, &QToolButton::clicked, search_, &QLineEdit::clear);
+    row->addWidget(b);
+    if (++n == 40) break;
+  }
+  if (!n) {
+    auto* none = new QLabel("No command matches “" + q.toHtmlEscaped() + "”");
+    none->setObjectName("hint");
+    row->addWidget(none);
+  }
+  row->addStretch();
+  applyLook();
+  pages_->setCurrentWidget(filtered_);
+  if (folded_) peek();
+}
+
+void Ribbon::applyLook() {
+  // ribbon settings (right-click the ribbon): labels on/off, large or small icons
+  const QSettings st;
+  const bool labels = st.value("ribbon/labels", true).toBool();
+  const int icon = st.value("ribbon/smallIcons", false).toBool() ? 28 : 40;
+  buttonW_ = labels ? 90 : icon + 18;
+  pages_->setFixedHeight(icon + (labels ? 40 : 22));
+  QFont small = font();
+  small.setPixelSize(11);  // the stylesheet's size: measure with it, not the default font
+  for (const char* name : {"rowCmd", "filteredCmd", "rowGroup"})
+    for (auto* b : pages_->findChildren<QToolButton*>(name)) {
+      const QString label = b->property("label").toString().isEmpty() ? b->text() : b->property("label").toString();
+      if (b->property("label").toString().isEmpty()) b->setProperty("label", label);
+      b->setIconSize(QSize(icon, icon));
+      b->setToolButtonStyle(labels ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonIconOnly);
+      b->setText(QFontMetrics(small).elidedText(label, Qt::ElideRight, buttonW_ - 6));  // "Gems on Cu…", like MatrixGold
+      b->setFixedWidth(buttonW_);  // equal buttons; the full name is in the tooltip
+    }
+  for (int i = 0; i < pages_->count(); i++) if (auto* p = dynamic_cast<RibbonPage*>(pages_->widget(i))) p->fit();
+}
+
+void RibbonPage::fit() {
+  // fold groups, the biggest first, until the row fits; unfold them again when there is room
+  const int bw = ribbon ? ribbon->buttonW_ : 90, avail = width() - 12;
+  auto full = [&](const Group& g) { return int(g.buttons.size()) * bw; };
+  std::vector<bool> fold(groups.size(), false);
+  int total = 0;
+  for (auto& g : groups) total += full(g) + (g.divider ? 9 : 0);
+  while (total > avail) {
+    int pick = -1;
+    for (size_t i = 0; i < groups.size(); i++)
+      if (!fold[i] && groups[i].buttons.size() > 1 && (pick < 0 || groups[i].buttons.size() > groups[size_t(pick)].buttons.size())) pick = int(i);
+    if (pick < 0) break;
+    fold[size_t(pick)] = true;
+    total -= full(groups[size_t(pick)]) - bw;
+  }
+  for (size_t i = 0; i < groups.size(); i++) {
+    for (auto* b : groups[i].buttons) b->setVisible(!fold[i]);
+    groups[i].folded->setVisible(fold[i]);
+  }
+}
+
+void RibbonPage::resizeEvent(QResizeEvent* e) {
+  QWidget::resizeEvent(e);
+  fit();
 }
 
 void Ribbon::setCurrentTab(const QString& tab) {

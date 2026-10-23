@@ -23,6 +23,23 @@ struct Command {
   bool dynamic = false;      // parametric: reopen and change it later (F5) — MatrixGold's ⚡
 };
 
+class Ribbon;
+/** One category's command row. Its groups fold into ▾ buttons when the window is too narrow for every command. */
+struct Group {
+  std::vector<QToolButton*> buttons;
+  QToolButton* folded = nullptr;
+  class QFrame* divider = nullptr;
+};
+class RibbonPage : public QWidget {
+ public:
+  std::vector<Group> groups;
+  Ribbon* ribbon = nullptr;
+  void fit();
+  QSize minimumSizeHint() const override { return {0, 0}; }  // never makes the window wider: it folds instead
+ protected:
+  void resizeEvent(class QResizeEvent* e) override;
+};
+
 class Ribbon : public QWidget {
   Q_OBJECT
  public:
@@ -45,10 +62,19 @@ class Ribbon : public QWidget {
   /** A widget after the quick buttons (menus, workspace tabs), in call order. */
   void addBarWidget(QWidget* w);
 
+ public slots:
+  void applyLookNow() { applyLook(); }  // after the ribbon settings changed elsewhere (tests)
  signals:
   void run(const QString& commandId);
 
  private:
+  friend class RibbonPage;
+  QToolButton* makeRowButton(const Command& c);
+  void filter(const QString& text);  // the search's "Filtered Commands" row
+  void applyLook();                  // labels / icon size from the ribbon settings, then refit every row
+  std::vector<Command> all_;
+  QWidget* filtered_ = nullptr;
+  int buttonW_ = 90;
   QTabBar* tabs_;
   QStackedWidget* pages_;
   QLineEdit* search_;
