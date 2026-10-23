@@ -1047,6 +1047,40 @@ int main(int argc, char** argv) {
     }
   std::printf("all %zu cut styles × 5 shapes build\n", cutStyles().size());
 
+  {  // Cluster prongs: 7 stones packed in a hexagon; every stone held by 3+, none on a stone, junctions shared
+    Graph g;
+    auto mk2 = [](std::string id, std::string type, std::map<std::string, Value> over) { Node n{id, type, id, true, builder(type)->defaults}; for (auto& [k, v] : over) n.p[k] = v; return n; };
+    Result r = g.evaluate({mk2("c", "gem", {{"L", 2.0}, {"W", 2.0}}), mk2("p", "gem", {{"L", 2.0}, {"W", 2.0}, {"y", 2.25}}), mk2("a", "polarArray", {{"input", std::string("p")}, {"count", 6.0}}),
+                           mk2("k", "prongPlacer", {{"gems", std::string("c,a")}, {"layout", std::string("cluster")}, {"dia", 0.6}, {"tip", std::string("claw")}})});
+    const Mesh* pm = nullptr;
+    std::vector<V3> centres;
+    for (auto& part : r.parts) {
+      if (part.nodeId == "k") pm = &part.mesh;
+      if (part.role == Part::Gem) for (auto& f : part.frames) centres.push_back(f.o);
+    }
+    CHECK(r.stats.errors.empty() && pm && centres.size() == 7, "cluster: 7 stones and their prongs build");
+    std::vector<V3> prongs;
+    for (auto& comp : toManifold(*pm).Decompose()) {
+      const Mesh cm = fromManifold(comp);
+      V3 sum{};
+      for (size_t i = 0; i + 2 < cm.pos.size(); i += 3) sum = sum + V3{cm.pos[i], cm.pos[i + 1], 0};
+      prongs.push_back(sum * (3.0 / cm.pos.size()));
+    }
+    int fewest = 99, onStone = 0, shared = 0;
+    for (auto& c : centres) {
+      int held = 0;
+      for (auto& q : prongs) { const double d = std::hypot(q.x - c.x, q.y - c.y); held += d < 1.0 + 0.6; onStone += d < 0.9; }
+      fewest = std::min(fewest, held);
+    }
+    for (auto& q : prongs) { int near = 0; for (auto& c : centres) near += std::hypot(q.x - c.x, q.y - c.y) < 1.6; shared += near >= 2; }
+    std::printf("cluster prongs: %zu prongs for 7 stones, each stone held by >= %d, %d shared, %d on a stone\n", prongs.size(), fewest, shared, onStone);
+    CHECK(fewest >= 3 && onStone == 0 && shared >= 6, "cluster: every stone held by 3+ prongs, prongs shared where stones meet, none on a stone");
+    // Prong Guides: five prongs at the angles typed in
+    Result r2 = g.evaluate({mk2("c", "gem", {{"L", 6.0}, {"W", 6.0}}), mk2("k", "prongPlacer", {{"gems", std::string("c")}, {"layout", std::string("custom")}, {"angles", std::string("0, 72, 144, 216, 288")}, {"dia", 0.9}})});
+    size_t five = 0;
+    for (auto& part : r2.parts) if (part.nodeId == "k") five = toManifold(part.mesh).Decompose().size();
+    CHECK(five == 5, "Prong Guides: one prong per angle typed in");
+  }
   {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
     const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
     double lo = 1e9, hi = 0;

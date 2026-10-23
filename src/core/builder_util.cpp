@@ -189,7 +189,22 @@ Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec&
     const GemTemplate& t = gemTemplate(g.spec);
     double gz = t.girdle / 2;
     V3 top = c + z * (gz + p.above), bot = c - z * (gz + p.below);
-    parts.push_back(Manifold::Hull({Manifold::Sphere(pr, 20).Translate(mv(bot)), Manifold::Sphere(pr * 1.05, 20).Translate(mv(top))}));
+    // which way the stone is from the prong, flat across the girdle: claws and tabs lean that way, over the stone
+    V3 in = (g.frame.o - c) - z * dot(g.frame.o - c, z);
+    in = len(in) > 1e-9 ? norm(in) : V3{};
+    if (p.tip == "claw")  // tapers from the full prong at the girdle to a point hooked over the stone
+      parts.push_back(Manifold::Hull({Manifold::Sphere(pr, 20).Translate(mv(bot)), Manifold::Sphere(pr, 20).Translate(mv(c + z * gz)),
+                                      Manifold::Sphere(pr * 0.3, 12).Translate(mv(top + in * (pr * 0.9)))}));
+    else if (p.tip == "flat") {  // a tab: the prong flattened across, folded a little over the girdle
+      const V3 side = norm(cross(z, in.x == 0 && in.y == 0 && in.z == 0 ? g.frame.x : in));
+      std::vector<Manifold> h;
+      for (double s2 : {-1.0, 1.0}) {
+        h.push_back(Manifold::Sphere(pr * 0.55, 12).Translate(mv(bot + side * (pr * 0.6 * s2))));
+        h.push_back(Manifold::Sphere(pr * 0.45, 12).Translate(mv(top + in * (pr * 0.4) + side * (pr * 0.75 * s2))));
+      }
+      parts.push_back(Manifold::Hull(h));
+    } else
+      parts.push_back(Manifold::Hull({Manifold::Sphere(pr, 20).Translate(mv(bot)), Manifold::Sphere(pr * 1.05, 20).Translate(mv(top))}));
     return bot;
   };
   auto radiusToward = [&](const GemInst& g, V3 dirWorld) {
@@ -203,7 +218,77 @@ Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec&
     return p.reach && g.rest - 0.6 > t.girdle / 2 + p.below + 0.2;
   };
   auto baseHalf = [&](const GemInst&) { return std::max(pr * 0.6, p.baseWidth / 2 - pr * 1.1); };
-  if (p.layout == "shared" && n >= 2) {
+  if (p.layout == "cluster" && n >= 1) {
+    // MatrixGold's Cluster Prong Placer: a prong in every gap where neighbouring stones meet (shared by 2 or 3 of
+    // them), then more on the free side of any stone still held by fewer than three
+    struct Spot { V3 at, z; const GemInst* g; };
+    std::vector<Spot> spots;
+    const double reach = pr * (1 - p.nudge);
+    auto inside = [&](V3 q, const GemInst& g) {  // q (seen from above the stone) within its girdle plus the prong
+      const V3 d = q - g.frame.o, flat = d - g.frame.z * dot(d, g.frame.z);
+      return len(flat) < radiusToward(g, len(flat) > 1e-9 ? norm(flat) : g.frame.x) + reach - 1e-3;
+    };
+    for (size_t i = 0; i < n; i++)
+      for (size_t j = i + 1; j < n; j++) {
+        const GemInst &a = gems[i], &b = gems[j];
+        const V3 along = b.frame.o - a.frame.o;
+        const double dist = len(along);
+        if (dist < 1e-6) continue;
+        const V3 u = along * (1 / dist), z = norm(a.frame.z + b.frame.z), across = norm(cross(z, u));
+        const double Ra = radiusToward(a, u), Rb = radiusToward(b, -u);
+        if (dist - Ra - Rb > 2 * pr + 0.6) continue;  // not neighbours: too far apart to share a prong
+        // the two points just outside both girdles, either side of the line between the stones
+        const double ra = Ra + reach, rb = Rb + reach, x = (dist * dist + ra * ra - rb * rb) / (2 * dist);
+        const double y = std::sqrt(std::max(ra * ra - x * x, (ra * 0.35) * (ra * 0.35)));
+        for (double sgn : {-1.0, 1.0}) {
+          const V3 q = a.frame.o + u * x + across * (y * sgn);
+          bool blocked = false;  // a third stone sitting on that spot: the triple junction handles it
+          for (size_t k = 0; k < n && !blocked; k++) if (k != i && k != j) blocked = inside(q, gems[k]);
+          if (!blocked) spots.push_back({q, z, &a});
+        }
+      }
+    // spots close together (three stones round one gap) become one prong between them
+    std::vector<Spot> merged;
+    std::vector<int> weight;
+    for (auto& s2 : spots) {
+      size_t k = 0;
+      while (k < merged.size() && len(merged[k].at - s2.at) > p.dia * 1.15) k++;
+      if (k == merged.size()) { merged.push_back(s2); weight.push_back(1); }
+      else { merged[k].at = (merged[k].at * double(weight[k]) + s2.at) * (1.0 / (weight[k] + 1)); weight[k]++; }
+    }
+    // every stone held by at least three: add prongs where its girdle is free, as far from the others as possible
+    for (auto& g : gems) {
+      std::vector<double> held;
+      for (auto& m : merged) {
+        const V3 d = m.at - g.frame.o, flat = d - g.frame.z * dot(d, g.frame.z);
+        if (len(flat) < radiusToward(g, len(flat) > 1e-9 ? norm(flat) : g.frame.x) + pr * 1.6) held.push_back(std::atan2(dot(flat, g.frame.y), dot(flat, g.frame.x)));
+      }
+      for (int tries = 0; held.size() < 3 && tries < 6; tries++) {
+        double best = 0, bestGap = -1;
+        for (int k = 0; k < 72; k++) {  // the free direction farthest from every prong it already has
+          const double a = 2 * PI * k / 72;
+          double gap = 2 * PI;
+          for (double h : held) gap = std::min(gap, std::fabs(std::remainder(a - h, 2 * PI)));
+          const V3 d = norm(g.frame.x * std::cos(a) + g.frame.y * std::sin(a));
+          const V3 q = g.frame.o + d * (radiusToward(g, d) + reach);
+          bool blocked = false;
+          for (auto& o : gems) if (&o != &g) blocked |= inside(q, o);
+          if (!blocked && gap > bestGap) bestGap = gap, best = a;
+        }
+        if (bestGap < 0) break;
+        const V3 d = norm(g.frame.x * std::cos(best) + g.frame.y * std::sin(best));
+        merged.push_back({g.frame.o + d * (radiusToward(g, d) + reach), g.frame.z, &g});
+        held.push_back(best);
+      }
+    }
+    for (auto& m : merged) prong(*m.g, m.at, m.z);
+  } else if (p.layout == "custom" && !p.angles.empty()) {  // Prong Guides: the designer's own angles round every stone
+    for (auto& g : gems)
+      for (double deg : p.angles) {
+        const V3 d = norm(g.frame.x * std::cos(deg * DEG) + g.frame.y * std::sin(deg * DEG));
+        prong(g, g.frame.o + d * (radiusToward(g, d) + pr * (1 - p.nudge)), g.frame.z);
+      }
+  } else if (p.layout == "shared" && n >= 2) {
     size_t pairs = loop ? n : n - 1;
     for (size_t i = 0; i < pairs; i++) {
       const GemInst &a = gems[i], &b = gems[(i + 1) % n];

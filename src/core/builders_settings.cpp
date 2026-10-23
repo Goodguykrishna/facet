@@ -1,5 +1,7 @@
 // Settings (Matrix "Settings"): Head, Prong Placer, Bezel. All work on any gem node, anywhere.
 #include "builder_util.h"
+#include <algorithm>
+#include <sstream>
 
 namespace facet {
 using namespace bu;
@@ -94,9 +96,12 @@ BuilderDef head() {
 }
 
 BuilderDef prongPlacer() {
-  BuilderDef b{"prongPlacer", "Prong Placer", "Settings", "Pick a line or group of gems: shared prongs between stones, or 2/4/6 per stone"};
-  b.params = {ref("gems", "Gems", Kind::Gems),
-              pick("layout", "Prong layout", {{"shared", "Shared between stones"}, {"two", "2 per stone"}, {"four", "4 per stone"}, {"six", "6 per stone"}}),
+  BuilderDef b{"prongPlacer", "Prong Placer", "Settings", "Pick a line or group of gems (several sets for a cluster): shared prongs, a cluster, or 2/4/6 per stone"};
+  b.params = {ref("gems", "Gems", Kind::Gems, true),
+              pick("layout", "Prong layout", {{"shared", "Shared between stones"}, {"cluster", "Cluster (shared wherever stones meet)"}, {"two", "2 per stone"},
+                                               {"four", "4 per stone"}, {"six", "6 per stone"}, {"custom", "Prong Guides (your own angles)"}}),
+              when([] { ParamDef d{"angles", "Prong angles", PKind::Text}; d.tip = "Directions round each stone in degrees, e.g. 0, 72, 144, 216, 288"; return d; }(), "layout=custom"),
+              pick("tip", "Prong tip", {{"round", "Round"}, {"claw", "Claw (pointed, over the girdle)"}, {"flat", "Flat tab"}}),
               num("dia", "Prong Ø", 0.3, 2, 0.05, "mm"),
               num("above", "Height above girdle", 0, 3, 0.05, "mm"),
               num("below", "Depth below girdle", 0.2, 10, 0.05, "mm"),
@@ -106,23 +111,40 @@ BuilderDef prongPlacer() {
               flag("reach", "Reach the shank", "A stone standing on a ring rail: the prongs carry on down into the band"),
               when(num("baseWidth", "Base width", 0.8, 12, 0.05, "mm", "Keep it under the shank's top width"), "reach=1"),
               metalParam()};
-  b.defaults = {{"gems", std::string()}, {"layout", std::string("shared")}, {"dia", 0.7}, {"above", 0.45}, {"below", 1.6}, {"nudge", 0.35}, {"rails", false},
+  b.defaults = {{"gems", std::string()}, {"layout", std::string("shared")}, {"angles", std::string("0, 90, 180, 270")}, {"tip", std::string("round")}, {"dia", 0.7}, {"above", 0.45}, {"below", 1.6}, {"nudge", 0.35}, {"rails", false},
                 {"railDia", 0.7}, {"reach", true}, {"baseWidth", 2.0}, {"metal", std::string("au18w")}};
   b.out = Kind::Solid;
   b.build = [](const Node& n, Ctx& c) {
     std::string err;
-    auto gems = c.input(n.str("gems"), Kind::Gems, err);
-    if (!gems) return fail("pick gems (" + err + ")");
+    // one set, or several (a cluster's centre and its petals): their stones are held together
+    std::vector<GemInst> all;
+    bool loop = false;
+    const auto ids = n.list("gems");
+    for (auto& id : ids) {
+      auto g = c.input(id, Kind::Gems, err);
+      if (!g) return fail("pick gems (" + err + ")");
+      all.insert(all.end(), g->gems.begin(), g->gems.end());
+      loop = ids.size() == 1 && g->loop;
+    }
+    if (all.empty()) return fail("pick gems");
     ProngSpec ps{n.str("layout"), n.num("dia"), n.num("above"), n.num("below"), n.num("nudge"), n.flag("rails"), n.num("railDia")};
     ps.reach = n.flag("reach");
     ps.baseWidth = n.num("baseWidth");
-    Manifold m = prongsFor(gems->gems, gems->loop, ps);
-    m = m - cuttersFor(gems->gems, CutStyle::Hug, 6, 0, 1.0);
+    ps.tip = n.str("tip");
+    {  // "0, 72, 144" or "0 72 144": every number is a direction
+      std::string a = n.str("angles");
+      std::replace(a.begin(), a.end(), ',', ' ');
+      std::istringstream in(a);
+      for (double d; in >> d;) if (ps.angles.size() < 24) ps.angles.push_back(d);
+    }
+    if (ps.layout == "custom" && ps.angles.empty()) return fail("type the prong angles, e.g. 0, 90, 180, 270");
+    Manifold m = prongsFor(all, loop, ps);
+    m = m - cuttersFor(all, CutStyle::Hug, 6, 0, 1.0);
     Output o;
     o.kind = Kind::Solid;
     o.metal = n.str("metal");
     o.solid = fromManifold(m);
-    o.owns.insert(n.str("gems"));
+    for (auto& id : ids) o.owns.insert(id);
     return o;
   };
   return b;

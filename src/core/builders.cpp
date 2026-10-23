@@ -117,8 +117,7 @@ const std::vector<Template>& templates() {
              make("n1", "gem", "Centre", {{"L", 3.0}, {"W", 3.0}}),
              make("n2", "gem", "Petal", {{"shape", S("marquise")}, {"L", 5.0}, {"W", 2.5}, {"depth", 59.0}, {"y", 4.6}}),
              make("n3", "polarArray", "Petals", {{"input", S("n2")}, {"count", 6.0}}),
-             make("n4", "prongPlacer", "Centre prongs", {{"gems", S("n1")}, {"layout", S("six")}, {"dia", 0.8}}),
-             make("n5", "prongPlacer", "Petal prongs", {{"gems", S("n3")}, {"layout", S("two")}, {"dia", 0.8}}),
+             make("n4", "prongPlacer", "Cluster prongs", {{"gems", S("n1,n3")}, {"layout", S("cluster")}, {"dia", 0.8}}),
              make("n6", "cylinder", "Back plate", {{"d1", 15.5}, {"d2", 15.5}, {"h", 1.0}, {"z", -2.6}, {"metal", S("au18w")}}),
          };
        }},

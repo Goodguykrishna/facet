@@ -89,6 +89,8 @@ struct ProngSpec {
   std::string layout; double dia, above, below, nudge; bool rails; double railDia;
   /** A stone that sits on a support (ring rail): its prongs carry on down into the shank, converging to baseWidth. */
   bool reach = false; double baseWidth = 2.0;
+  std::string tip = "round";   // round ball, claw (tapers to a point leaning over the girdle), flat (a tab)
+  std::vector<double> angles;  // layout "custom": prong directions round each stone, degrees (MatrixGold's Prong Guides)
 };
 Manifold prongsFor(const std::vector<GemInst>& gems, bool loop, const ProngSpec& p);
 /** Union of a gem cutter style for every gem in the list. */
