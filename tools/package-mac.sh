@@ -10,7 +10,7 @@ cmake -S . -B build.noindex/rel -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew -DQT_
 cmake --build build.noindex/rel
 ./build.noindex/rel/core_test >/dev/null || { echo "core tests failed — not packaging"; exit 1; }
 
-rm -rf release && mkdir -p release && cp -R build.noindex/rel/Facet.app release/
+mkdir -p release && rm -rf release/Facet.app release/Facet-*-arm64.dmg && cp -R build.noindex/rel/Facet.app release/  # leaves the universal DMG alone
 A=release/Facet.app/Contents
 # the development build is "Facet Dev"; the installed app is Facet
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Facet" -c "Set :CFBundleDisplayName Facet" -c "Set :CFBundleIdentifier in.facet.cad" $A/Info.plist
