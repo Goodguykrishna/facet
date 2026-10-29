@@ -222,8 +222,11 @@ QString Document::addNodeWith(const std::string& type, const std::map<std::strin
       if (matches.size() == 1) n.p[pd.key] = matches.front();  // only when there is no doubt
     }
   if (!currentLayer_.isEmpty()) n.p["_layer"] = currentLayer_.toStdString();
+  // a Boolean is named by what it does (Union / Difference / Intersection), as its command is
+  if (type == "boolean")
+    if (auto* op = std::get_if<std::string>(&n.p["op"]); op && !op->empty()) n.name = std::string(1, char(std::toupper((*op)[0]))) + op->substr(1);
   int same = 0;
-  for (auto& x : nodes_) same += x.type == type;
+  for (auto& x : nodes_) same += x.type == type && x.name.rfind(n.name, 0) == 0;
   if (same) n.name += " " + std::to_string(same + 1);
   if (!editing_.isEmpty()) acceptEdit();
   nodes_.push_back(n);

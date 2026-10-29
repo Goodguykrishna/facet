@@ -110,6 +110,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/MainWindowBlender.cpp
   src/app/LiveRender.cpp
   src/app/RenderStudio.cpp
+  src/app/MainWindowKeys.cpp
   $<$<PLATFORM_ID:Darwin>:src/app/QuietMac.mm>
   src/app/Perf.cpp
   src/app/Ribbon.cpp

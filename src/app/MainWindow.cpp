@@ -299,6 +299,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     if (!t.isEmpty()) cmdHistory_->appendPlainText("Command: " + t);
     runCommandLine(t);
   });
+  cmdLine_->installEventFilter(this);  // its Enter ends there (eventFilter): the window must not also read it as Accept
   pb->addWidget(cmdLine_, 1);
   promptButtons_ = new QHBoxLayout;
   pb->addLayout(promptButtons_);
@@ -570,6 +571,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   buildToolbar();
   buildStatusBar();
   buildKeymap();
+  applyKeyboard();
   setPrompt({});
 
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
@@ -821,6 +823,7 @@ void MainWindow::applySettings() {
   if (metalTable_) refreshProduction();
   if (status_) refreshStatus();
   prefs::applyKeys(this);  // the user's shortcuts (Settings ▸ Keys)
+  applyKeyboard();
 }
 
 void MainWindow::storeWorkspace() {
@@ -1499,7 +1502,12 @@ void MainWindow::buildCommands() {
 }
 
 void MainWindow::runCommand(const QString& id) {
-  for (auto& c : cmds_) if (c.id == id) { c.run(); return; }
+  for (auto& c : cmds_)
+    if (c.id == id) {
+      if (c.tab != "File" && c.tab != "View" && id != "undo" && id != "redo") lastCmd_ = id;  // Matrix 9: Enter / Space repeats it
+      c.run();
+      return;
+    }
 }
 
 void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QString, QString>>& suggestions) {
@@ -1745,7 +1753,12 @@ void MainWindow::editSelected() {
 }
 
 void MainWindow::runCommandLine(const QString& text) {
-  if (text.isEmpty()) { finishCommand(); return; }  // Enter on an empty command line = accept, like Rhino/Matrix
+  if (text.isEmpty()) {  // Enter on an empty command line = accept, like Rhino/Matrix; with nothing open, Matrix 9 repeats
+    const bool idle = doc_->editing().isEmpty() && !pending_ && drawType_.empty() && placingNode_.isEmpty();
+    if (idle && matrix9Keys() && !lastCmd_.isEmpty()) { cmdHistory_->appendPlainText("Repeat"); runCommand(lastCmd_); return; }
+    finishCommand();
+    return;
+  }
   // a value for the object being edited, or else the selected one: "9" (the value the prompt asks for), "size 9",
   // "L=6.5", "Finger size 9". Typed numbers use a dot or a comma for decimals.
   QString typed = text;
@@ -1785,6 +1798,7 @@ void MainWindow::runCommandLine(const QString& text) {
         return;
       }
     }
+  if (runMatrix9(text)) return;  // Matrix 9 / Rhino names (circle, booleanunion, arraypolar, ze…)
   for (auto& c : cmds_)
     if (c.label.compare(text, Qt::CaseInsensitive) == 0 || c.id.compare(text, Qt::CaseInsensitive) == 0) { runCommand(c.id); return; }
   for (auto& c : cmds_)
@@ -1872,7 +1886,12 @@ void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const 
   drawType_.clear();
   setToolAll(Viewport::Tool::Select);
   setPrompt({});
-  doc_->addNodeWith(type, p, false);
+  {
+    const QString made = doc_->addNodeWith(type, p, false);
+    // a drawn line or polyline keeps the name of the tool that made it (Matrix: Line, Polyline)
+    if (!made.isEmpty() && (tool == Viewport::Tool::Line || tool == Viewport::Tool::Polyline))
+      doc_->renameNode(made, tool == Viewport::Tool::Line ? "Line" : "Polyline");
+  }
 }
 
 void MainWindow::onSurfacePoint(const V3& h, const V3& n) {
@@ -2205,6 +2224,8 @@ void MainWindow::buildTopMenus() {
   QMenu* help = menuButton("Help");
   help->addAction(svgIcon("help"), "Facet Guide", QKeySequence::HelpContents, this, [this] { showGuide(); });
   help->addAction("Welcome Screen", this, [this] { showWelcome(); });
+  help->addAction(svgIcon("keyboard", QColor()), "Coming from Matrix 9…", this, [this] { showMatrix9Guide(); })
+      ->setToolTip("Every Matrix 9 / Rhino command name, the Facet tool it runs and where it is");
   help->addAction("Keyboard Shortcuts…", this, [this] { PreferencesDialog dlg(this, "Keys"); connect(&dlg, &PreferencesDialog::applied, this, [] { for (auto& w : MainWindow::windows()) if (w) w->applySettings(); }); dlg.exec(); });
   auto* about = help->addAction("About Facet", this, [this] {
     QMessageBox::about(this, "Facet", "<b>Facet</b><br>Parametric jewellery CAD for Mac and Windows.<br><br>Geometry: Manifold (Apache-2.0) · Rhino files: openNURBS (MIT) · UI: Qt (LGPL-3.0) · Icons: Tabler (MIT)");
@@ -3872,6 +3893,31 @@ void MainWindow::showWelcome() {
   cols->addLayout(left, 1);
   cols->addLayout(right, 1);
   v->addLayout(cols);
+  // the way of working, chosen once: what this person's hands already know
+  auto* habit = new QHBoxLayout;
+  habit->setContentsMargins(16, 2, 16, 0);
+  auto* hl = new QLabel("I'm used to");
+  hl->setObjectName("hint");
+  habit->addWidget(hl);
+  auto* used = new QComboBox;
+  used->setObjectName("splashHabit");
+  used->addItem("Blender (single keys)", "blender");
+  used->addItem("Matrix 9 / Rhino (type commands, Windows keyboard)", "matrix9");
+  used->addItem("MatrixGold (ribbon, Dynamic Commands)", "blender");
+  used->setCurrentIndex(QSettings().value("prefs/keyboard", "blender").toString() == "matrix9" ? 1 : 0);
+  habit->addWidget(used, 1);
+  auto* m9guide = item({}, "Coming from Matrix 9", "Every Matrix 9 command and where it is in Facet");
+  m9guide->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  m9guide->setVisible(used->currentData() == "matrix9");
+  habit->addWidget(m9guide);
+  connect(used, &QComboBox::activated, &d, [this, used, m9guide] {
+    QSettings().setValue("prefs/keyboard", used->currentData());
+    if (used->currentData() == "matrix9") QSettings().setValue("prefs/windowsKeys", true);
+    m9guide->setVisible(used->currentData() == "matrix9");
+    for (auto& w : windows()) if (w) w->applySettings();
+  });
+  connect(m9guide, &QToolButton::clicked, &d, [this, &d] { d.accept(); showMatrix9Guide(); });
+  v->addLayout(habit);
   auto* foot = new QHBoxLayout;
   foot->setContentsMargins(16, 4, 16, 0);
   auto* again = new QCheckBox("Show at startup");
@@ -3890,7 +3936,14 @@ void MainWindow::showWelcome() {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
-  if (o == history_->viewport() && e->type() == QEvent::Leave) for (auto* v : views_) v->setHover({});
+  if (o == cmdLine_ && e->type() == QEvent::KeyPress) {
+    const int k = static_cast<QKeyEvent*>(e)->key();
+    if (k == Qt::Key_Return || k == Qt::Key_Enter) {  // run what was typed; the key goes no further (it would finish the command it started)
+      emit cmdLine_->returnPressed();
+      return true;
+    }
+  }
+  if (history_ && o == history_->viewport() && e->type() == QEvent::Leave) for (auto* v : views_) v->setHover({});
   // a ribbon command dragged onto Quick Commands (MatrixGold's way of building your own panel)
   if (auto* b = qobject_cast<QToolButton*>(o); b && b->objectName() == "rowCmd") {
     if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) dragFrom_ = static_cast<QMouseEvent*>(e)->pos();
@@ -3916,6 +3969,7 @@ void MainWindow::openCommandLine() {
 
 void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape) { escape(); return; }
+  if (matrix9Key(e)) return;
   if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { finishCommand(); return; }
   if (e->key() == Qt::Key_F5) { editSelected(); return; }
   if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selection().isEmpty()) { doc_->removeNodes(doc_->selection()); return; }

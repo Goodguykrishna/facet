@@ -112,6 +112,14 @@ class MainWindow : public QMainWindow {
   void buildTopMenus();
   // Blender's shell (MainWindowBlender.cpp)
   void openCommandLine();  // / : show the command line and type into it
+  // keyboards and habits (MainWindowKeys.cpp)
+  bool matrix9Keys() const;               // Settings ▸ Keys ▸ Keyboard style = Matrix 9 / Rhino
+  void applyKeyboard();                   // Windows Ctrl = ⌘ on a Mac; Matrix 9 mode turns Blender's single keys off
+  bool matrix9Key(QKeyEvent* e);          // type-anywhere and repeat-last; true = handled
+  bool runMatrix9(const QString& typed);  // a Matrix 9 / Rhino command name; also says where it is in Facet
+  QString whereIs(const QString& id) const;
+  void showMatrix9Guide();                // Help ▸ Coming from Matrix 9
+  QString lastCmd_;                       // Enter / Space repeats it (Matrix 9)
   void buildTopBar();                      // logo, File Edit Render Window Help, workspace tabs, search, design name
   QWidget* areaHeader(const QString& kind);  // Outliner / Properties area header: editor icon and its choices
   void decorateArea(ViewArea* a);          // 3D-view header, toolbar, view name, navigation gizmo, sidebar
@@ -218,7 +226,7 @@ class MainWindow : public QMainWindow {
   class QTabBar* wsTabs_ = nullptr;         // workspace tabs in the top bar
   ProductionPanel* production_ = nullptr;
   std::shared_ptr<const facet::Result> checkedFor_;  // the result the panel's check was made on
-  QTreeWidget* history_;
+  QTreeWidget* history_ = nullptr;
   QScrollArea* props_;
   QTextBrowser* info_;
   QTableWidget *metalTable_, *gemTable_;

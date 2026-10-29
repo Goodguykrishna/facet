@@ -266,6 +266,17 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
                           "(G, R, S, Tab, H, Shift+A, Z…) work in the views and are fixed.");
     kn->setWordWrap(true);
     kn->setObjectName("hint");
+    // the way of working: Blender's single keys, or Matrix 9 / Rhino (type a command anywhere, Enter repeats)
+    auto* style = new QComboBox;
+    style->addItem("Blender (single keys: G move, R rotate, S scale, N sidebar…)", "blender");
+    style->addItem("Matrix 9 / Rhino (type a command anywhere, Enter or Space repeats it)", "matrix9");
+    style->setCurrentIndex(std::max(0, style->findData(s.value("prefs/keyboard", "blender"))));
+    k->addRow("Keyboard style", style);
+    auto* win = new QCheckBox("Windows keyboard: Ctrl works like ⌘ (Ctrl+Z, Ctrl+S, Ctrl+C, Ctrl+Y redo)");
+    win->setChecked(s.value("prefs/windowsKeys", true).toBool());
+    k->addRow("Keyboard", win);
+    connect(style, &QComboBox::activated, this, [style] { QSettings().setValue("prefs/keyboard", style->currentData()); });
+    connect(win, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("prefs/windowsKeys", on); });
     k->addRow(kn);
     for (QAction* act : prefs::editableActions(parent->window())) {
       const QString n = prefs::actionName(act);

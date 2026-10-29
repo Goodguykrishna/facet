@@ -1903,15 +1903,41 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       typeIn("0,0");
       typeIn("@12,0");
       waitIdle(w);
-      bool lineOk = false;
-      for (auto& part : d->result().parts)
-        if (part.nodeId == d->nodes().back().id && part.lines.size() >= 6) {
-          const auto& L = part.lines;
-          lineOk = std::fabs(std::hypot(L[L.size() - 3] - L[0], L[L.size() - 2] - L[1]) - 12) < 1e-3;
-        }
-      check(d->nodes().back().type == "line" && lineOk, "keyboard: Line, 0,0 Enter, @12,0 Enter draws a 12 mm line");
+      const bool lineOk = d->nodes().back().str("points") == "0 0 0; 12 0 0";  // the two typed points, 12 mm apart along X
+      std::printf("    typed line: %s named '%s', points '%s'\n", lineOk ? "12 mm" : "WRONG length", d->nodes().back().name.c_str(), d->nodes().back().str("points").c_str());
+      check(d->nodes().back().type == "drawnCurve" && lineOk && d->nodes().back().name == "Line", "keyboard: Line, 0,0 Enter, @12,0 Enter draws a 12 mm line named Line");
       w.escape();
       d->acceptEdit();
+    }
+    {  // Matrix 9 / Rhino way of working: letters type a command anywhere, Enter runs it, and it says where it is
+      QSettings().setValue("prefs/keyboard", "matrix9");
+      w.applySettings();
+      d->select({});
+      v->setFocus();
+      for (QChar ch : QString("circle")) {
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_A + (ch.toUpper().unicode() - 'A'), Qt::NoModifier, QString(ch));
+        QApplication::sendEvent(&w, &press);
+      }
+      const QString inLine = cmd ? cmd->text() : QString();
+      QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      if (cmd) QApplication::sendEvent(cmd, &ret);
+      waitIdle(w);
+      auto* info = w.findChild<QPlainTextEdit*>("cmdHistory");
+      const bool taught = info && info->toPlainText().contains("Matrix 9 'circle' = Facet Circle") && info->toPlainText().contains("sidebar ▸ Curve");
+      std::printf("    Matrix 9 mode: typed '%s', drawing a circle: %d, taught where it is: %d\n", qPrintable(inLine), int(v->tool() == Viewport::Tool::Circle), int(taught));
+      check(inLine == "circle" && v->tool() == Viewport::Tool::Circle && taught, "Matrix 9 mode: typing 'circle' anywhere starts Circle and says where it lives in Facet");
+      w.escape();
+      QSettings().setValue("prefs/keyboard", "blender");
+      w.applySettings();
+#ifdef Q_OS_MACOS
+      // a Windows keyboard's Ctrl (macOS Control) undoes, saves and redoes like ⌘ does
+      bool undoCtrl = false, redoY = false;
+      for (auto* a : w.findChildren<QAction*>()) {
+        if (a->shortcuts().contains(QKeySequence::Undo)) undoCtrl |= a->shortcuts().contains(QKeySequence(Qt::META | Qt::Key_Z));
+        if (a->shortcuts().contains(QKeySequence::Redo)) redoY |= a->shortcuts().contains(QKeySequence(Qt::META | Qt::Key_Y));
+      }
+      check(undoCtrl && redoY, "Windows keyboard: Ctrl+Z undoes and Ctrl+Y redoes, as well as ⌘");
+#endif
     }
     // trackpad: a two-finger swipe in the Right view orbits into perspective (Blender), the slide after lifting is ignored
     v->setViewKind(Viewport::ViewKind::Right);
