@@ -183,14 +183,12 @@ void MainWindow::decorateArea(ViewArea* a) {
   snapMore->setObjectName("headerPillDrop");  // joined to the magnet, like Blender's snap target menu
   snapMore->setToolTip("Snapping: which points (centre, origin, ends, gems…), the grid, ortho, SmartTrack, project");
   bar->addWidget(snapMore);
-  bar->addSpacing(10);
+  bar->addSpacing(6);
   auto* gizmo = headerButton("headerToggle", svgIcon("arrows-move", QColor(220, 220, 220)), {}, "Gumball: move / rotate / scale handles on the selection");
   gizmo->setCheckable(true);
   gizmo->setChecked(gumballBtn_->isChecked());
   connect(gizmo, &QToolButton::toggled, gumballBtn_, &QAbstractButton::setChecked);
   connect(gumballBtn_, &QAbstractButton::toggled, gizmo, &QToolButton::setChecked);
-  gizmo->setText("Gumball");
-  gizmo->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   bar->addWidget(gizmo);
   bar->addStretch(1);
   // overlays, X-ray and Blender's four shading buttons (this view only, like Blender)

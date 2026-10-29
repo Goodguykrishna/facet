@@ -1907,6 +1907,16 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     st->setLensMM(135);
     check(std::fabs(st->lensMM() - 135) < 1, "the lens changes to 135 mm");
     check(st->recallCamera("Selftest hero") && std::fabs(st->lensMM() - 85) < 1, "a saved camera comes back with its lens");
+    st->saveStudio("Selftest look");  // Black · Sparkle, 85 mm
+    st->apply("env:0");
+    st->setLensMM(50);
+    check(st->applyStudio("Selftest look") && QSettings().value("render/studio").toInt() == 1 && std::fabs(st->lensMM() - 85) < 1,
+          "a saved Studio brings back its environment and camera");
+    {
+      QJsonObject all = QJsonDocument::fromJson(QSettings().value("render/studios").toByteArray()).object();
+      all.remove("Selftest look");
+      QSettings().setValue("render/studios", QJsonDocument(all).toJson(QJsonDocument::Compact));
+    }
     t.restart();
     while (sv->livePasses() < 12 && t.elapsed() < 30000) QApplication::processEvents(QEventLoop::AllEvents, 50);
     auto* sst = st->findChild<QLabel*>("studioStatus");

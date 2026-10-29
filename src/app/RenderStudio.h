@@ -33,6 +33,10 @@ class RenderStudio : public QWidget {
   bool recallCamera(const QString& name);
   QStringList cameraNames() const;
   void setLensMM(double mm);
+  /** KeyShot's Studios: the whole look (materials, environment, lighting, output) and the camera under one name. */
+  void saveStudio(const QString& name);
+  bool applyStudio(const QString& name);
+  QStringList studioNames() const;
   double lensMM() const;
 
  signals:
@@ -70,6 +74,8 @@ class RenderStudio : public QWidget {
   QLabel *roughVal_, *exposureVal_, *bouncesVal_, *lensVal_, *stoneInfo_, *status_, *resLabel_;
   QSpinBox *width_, *height_;
   QListWidget* cams_;
+  QListWidget* studios_;
+  void refreshStudios();
   QHBoxLayout* camStrip_;
   QCheckBox *thirds_, *frame_;
 };

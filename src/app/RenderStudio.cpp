@@ -199,6 +199,7 @@ class FrameGuides : public QWidget {
 
 RenderStudio::RenderStudio(Document* doc, QWidget* parent) : QWidget(parent), doc_(doc) {
   setObjectName("renderStudio");
+  setMinimumSize(400, 300);  // set explicitly: the hidden studio never widens the modelling window
   view_ = new Viewport(doc_);
   view_->setObjectName("studioView");
   view_->setGrid(false);
@@ -242,6 +243,7 @@ RenderStudio::RenderStudio(Document* doc, QWidget* parent) : QWidget(parent), do
   fillLibrary();
   refreshScene();
   refreshCameras();
+  refreshStudios();
   syncControls();
 }
 
@@ -272,6 +274,11 @@ QWidget* RenderStudio::buildToolbar() {
     live->setIcon(svgIcon(on ? "player-pause" : "player-play", QColor(210, 210, 214)));
     view_->setShading(on ? Viewport::Shading::Studio : Viewport::Shading::Material);
   });
+  auto* perf = tool("bounce-right", "Performance", "Performance mode: a fast, rougher live view while you set up (KeyShot)");
+  perf->setObjectName("studioPerf");
+  perf->setCheckable(true);
+  perf->setChecked(QSettings().value("render/performance", false).toBool());
+  connect(perf, &QToolButton::toggled, this, [this](bool on) { QSettings().setValue("render/performance", on); changed(); });
   auto* fit = tool("focus-centered", "Fit", "Frame the whole piece");
   connect(fit, &QToolButton::clicked, this, [this] { view_->frameAll(); });
   for (auto [label, dir] : std::vector<std::pair<const char*, QVector3D>>{{"Front", {0, -1, 0}}, {"Top", {0, -0.002f, 1}}, {"Right", {1, 0, 0}}, {"3/4", {0.5f, -0.866f, 0.4f}}}) {
@@ -432,6 +439,33 @@ QWidget* RenderStudio::buildProject() {
   scene_->setMinimumHeight(260);
   sl->addWidget(scene_);
   addPanel(page, "Parts", sl);
+  auto* stl = new QVBoxLayout;
+  studios_ = new QListWidget;
+  studios_->setObjectName("studioStudios");
+  studios_->setMaximumHeight(130);
+  stl->addWidget(studios_);
+  auto* sb = new QHBoxLayout;
+  auto* saveSt = new QPushButton(svgIcon("device-floppy"), "Save Studio");
+  saveSt->setToolTip("Keep this look and camera under a name (Hero shot, Catalogue white, Instagram dark…)");
+  auto* delSt = new QPushButton(svgIcon("trash"), "");
+  delSt->setToolTip("Delete the selected studio");
+  sb->addWidget(saveSt, 1);
+  sb->addWidget(delSt);
+  stl->addLayout(sb);
+  addPanel(page, "Studios", stl);
+  connect(saveSt, &QPushButton::clicked, this, [this] {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, "Save Studio", "Name for this look and camera:", QLineEdit::Normal, QString("Studio %1").arg(studioNames().size() + 1), &ok).trimmed();
+    if (ok && !name.isEmpty()) saveStudio(name);
+  });
+  connect(delSt, &QPushButton::clicked, this, [this] {
+    if (!studios_->currentItem()) return;
+    QJsonObject all = QJsonDocument::fromJson(QSettings().value("render/studios").toByteArray()).object();
+    all.remove(studios_->currentItem()->text());
+    QSettings().setValue("render/studios", QJsonDocument(all).toJson(QJsonDocument::Compact));
+    refreshStudios();
+  });
+  connect(studios_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) { applyStudio(it->text()); });
   connect(scene_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* it) {
     const QString id = it->data(0, Qt::UserRole).toString();
     if (!id.isEmpty()) doc_->select(id);
@@ -830,6 +864,49 @@ void RenderStudio::refreshCameras() {
     connect(b, &QToolButton::clicked, this, [this, n] { recallCamera(n); });
     camStrip_->addWidget(b);
   }
+}
+
+namespace {
+const QStringList kLookKeys{"render/metal", "render/stone", "render/roughness", "render/finish", "render/env", "render/studio", "render/exposure",
+                            "render/bounces", "render/width", "render/height", "render/samples", "render/envRotation", "render/background"};
+}
+
+QStringList RenderStudio::studioNames() const { return QJsonDocument::fromJson(QSettings().value("render/studios").toByteArray()).object().keys(); }
+
+void RenderStudio::saveStudio(const QString& name) {
+  QSettings st;
+  QJsonObject all = QJsonDocument::fromJson(st.value("render/studios").toByteArray()).object(), look;
+  for (const QString& k : kLookKeys) if (st.contains(k)) look[k] = QJsonValue::fromVariant(st.value(k));
+  const QVector3D e = view_->cameraEye(), t = view_->cameraTarget();
+  look["camera"] = QJsonObject{{"eye", QJsonArray{e.x(), e.y(), e.z()}}, {"target", QJsonArray{t.x(), t.y(), t.z()}}, {"fov", view_->fovY()}};
+  all[name] = look;
+  st.setValue("render/studios", QJsonDocument(all).toJson(QJsonDocument::Compact));
+  refreshStudios();
+}
+
+bool RenderStudio::applyStudio(const QString& name) {
+  QSettings st;
+  const QJsonObject all = QJsonDocument::fromJson(st.value("render/studios").toByteArray()).object();
+  if (!all.contains(name)) return false;
+  const QJsonObject look = all[name].toObject();
+  for (const QString& k : kLookKeys) {
+    if (look.contains(k)) st.setValue(k, look[k].toVariant());
+    else st.remove(k);
+  }
+  const QJsonObject cam = look["camera"].toObject();
+  if (!cam.isEmpty()) {
+    const QJsonArray e = cam["eye"].toArray(), t = cam["target"].toArray();
+    view_->setCamera({float(e[0].toDouble()), float(e[1].toDouble()), float(e[2].toDouble())}, {float(t[0].toDouble()), float(t[1].toDouble()), float(t[2].toDouble())});
+    view_->setFovY(float(cam["fov"].toDouble(30)));
+  }
+  syncControls();
+  changed();
+  return true;
+}
+
+void RenderStudio::refreshStudios() {
+  studios_->clear();
+  for (const QString& n : studioNames()) studios_->addItem(new QListWidgetItem(svgIcon("photo"), n));
 }
 
 // 35 mm film is 24 mm tall: a focal length gives the vertical field of view

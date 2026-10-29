@@ -81,3 +81,30 @@ The same walkthrough for a bracelet (wrist sizes) and earrings (a pair: one buil
   click onto a part
 - **Cameras**: several saved cameras, lens (mm), depth of field (focus by clicking, aperture), framing guides
 - **Output**: size presets, quality, PNG / transparent background, batch views, turntable
+
+## 2026-10-29 (3): designer's second pass: done, and what is still missing
+
+Done (local build, selftest 0 failures, audit 0 problems):
+- Navigation like Blender: orbiting a Top / Front / Right view turns it to perspective; no trackpad slide after the
+  fingers lift; Preferences ▸ Navigation (orbit speed, invert, auto perspective, momentum, zoom to mouse)
+- Command line hidden: **/** opens it, Esc closes; a number typed with something selected still sets its value
+- Snap to the world centre (Origin) and snap names beside the cursor (Centre, Origin, End, Gem centre…)
+- Drag handles: a round grip + arrow facing the camera (was a tilted square with an X)
+- Sidebar: drag its edge to resize / close (Blender); a small ‹ tab only while it is closed
+- Smoothness: Object ▸ Shade Smooth / Auto Smooth / Flat; Mesh ▸ Smooth / Subdivide (keep shape, or round off
+  at the same weight)
+- Render workspace (KeyShot's Project window: Scene, Material, Environment, Lighting, Camera, Image + Library),
+  Studios (saved look + camera), Performance mode, denoiser
+- Header: labelled Snap pill; quieter toggles; rail icons re-rendered
+
+Still missing, in order:
+1. **Freeform necklace / bracelet / earrings** (section C above): neckline rail with shapes and sizes, symmetry
+   while drawing, live Mirror for curves + gems + metal, graduated stones / links / beads along a curve
+2. Renderer: environment rotation, background colour / transparent PNG, ground shadows, each light's strength and
+   position, depth of field (the Render workspace shows and saves these already), sharper stone facets
+3. MatrixGold 3.9–3.11: Dynamic Power Toggle (recalculate on demand), Quick Command tags, Proxy Gem (edit many
+   gems through one), Azure cutters (mini head for custom stones)
+4. Earlier P2 list: Radial Cage Edit, Hinge, Award Ring, Jali / Texture3D, Clayoo sub-D, Collections, job-bag
+   templates, Planar / Point / Vertex snaps, Gem Cutter Library, Offset on Surface / Isocurve, Pull to Rail,
+   Dynamic Profile
+5. Ring Resizer icon still reads like Ring Rail

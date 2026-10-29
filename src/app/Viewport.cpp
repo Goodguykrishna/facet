@@ -127,11 +127,12 @@ void Viewport::updateLive() {
   }
   facet::render::Settings s;
   // half the view's pixels: the first passes arrive at once, and the view's own scaling smooths the rest
-  const double scale = st.value("render/livePreview", 1.0).toDouble();
+  const bool perf = st.value("render/performance", false).toBool();  // KeyShot's Performance Mode: fast and rough
+  const double scale = perf ? 0.35 : st.value("render/livePreview", 1.0).toDouble();
   s.width = std::max(32, int(width() * scale));
   s.height = std::max(24, int(height() * scale));
   s.exposure = st.value("render/exposure", 0).toInt() / 10.0;
-  s.maxDepth = st.value("render/bounces", 24).toInt();
+  s.maxDepth = perf ? std::min(8, st.value("render/bounces", 24).toInt()) : st.value("render/bounces", 24).toInt();
   s.samples = 1024;
   const int studio = st.value("render/studio", 0).toInt();
   s.studio = studio == 1 ? facet::render::Studio::Black : studio == 2 ? facet::render::Studio::Warm : facet::render::Studio::White;
