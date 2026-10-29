@@ -1,6 +1,7 @@
 // Blender's interface around MatrixGold's functions: the top bar, the 3D view's header / toolbar / gizmo / sidebar,
 // the area headers of the Outliner and Properties editors, Quick Favorites and the status bar's mouse hints.
 #include <QAbstractButton>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -112,6 +113,25 @@ QWidget* MainWindow::areaHeader(const QString& kind) {
     m->addAction(svgIcon("stack-2"), "Layers", this, [this, mode] { outlinerStack_->setCurrentIndex(1); mode->setText("Layers"); });
     mode->setMenu(m);
     h->addWidget(mode);
+    h->addStretch();
+    histFilter_->setParent(head);
+    histFilter_->setFixedWidth(120);
+    h->addWidget(histFilter_);
+    // Blender's filter funnel: show all steps, only the selected, or only the visible
+    auto* filter = headerButton("headerDrop", svgIcon("filter", QColor(210, 210, 210)), {}, "Show all, the selected or the visible steps");
+    filter->setPopupMode(QToolButton::InstantPopup);
+    auto* fm = new QMenu(filter);
+    auto* ag = new QActionGroup(fm);
+    const char* names[3] = {"All", "Selected", "Visible"};
+    for (int i = 0; i < 3; i++) {
+      auto* a = fm->addAction(names[i], this, [this, i] { histShow_->button(i)->setChecked(true); refreshHistory(); });
+      a->setCheckable(true);
+      a->setChecked(i == 0);
+      ag->addAction(a);
+    }
+    filter->setMenu(fm);
+    h->addWidget(filter);
+    return head;
   } else {
     auto* icon = new QLabel;
     icon->setPixmap(svgIcon("adjustments", QColor(210, 210, 210)).pixmap(16, 16));

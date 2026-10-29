@@ -77,7 +77,7 @@
 static const char* kStyle = R"(
 /* Blender's look (its default theme's values): areas on a #161616 window, dark headers, #545454 widgets,
    #4772b3 for what is active or selected, #e6e6e6 text */
-QWidget { font-size: 12px; color: #e6e6e6; }
+QWidget { font-size: 11px; color: #e6e6e6; }
 QMainWindow { background: #161616; }
 QMainWindow::separator { background: #161616; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: #4772b3; }
@@ -150,7 +150,7 @@ QPushButton#promptBtn { background: #545454; color: #e6e6e6; border: 1px solid #
 QPushButton#promptBtn:hover { background: #656565; }
 
 /* toolbar, view name, navigation gizmo: floating over the view */
-QWidget#toolStrip { background: #1d1d1d; border-radius: 6px; }
+QWidget#toolStrip { background: transparent; }
 QToolButton#toolBtn { background: #282828; border: 0; border-radius: 4px; padding: 5px; }
 QToolButton#toolBtn:hover { background: #3a3a3a; }
 QToolButton#toolBtn:checked { background: #4772b3; }

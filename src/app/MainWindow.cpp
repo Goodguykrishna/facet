@@ -351,14 +351,14 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   // Matrix's Dynamic Commands: search + All / Selected / Visible over the list of commands, newest on top
   auto* histBox = new QWidget;
   auto* hv = new QVBoxLayout(histBox);
-  hv->setContentsMargins(6, 6, 6, 0);
+  hv->setContentsMargins(0, 2, 0, 0);
   hv->setSpacing(4);
   histFilter_ = new QLineEdit;
   histFilter_->setObjectName("panelFilter");
   histFilter_->setPlaceholderText("Search");
   histFilter_->setClearButtonEnabled(true);
   histFilter_->addAction(svgIcon("search", QColor(140, 140, 146)), QLineEdit::LeadingPosition);
-  hv->addWidget(histFilter_);
+  // Blender's Outliner header holds the search and the filter (see areaHeader); the list fills the area
   auto* modes = new QHBoxLayout;
   modes->setSpacing(10);
   histShow_ = new QButtonGroup(this);
@@ -371,7 +371,11 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     modes->addWidget(r);
   }
   modes->addStretch();
-  hv->addLayout(modes);
+  {  // the All / Selected / Visible choice lives in the header's filter menu (Blender's funnel)
+    auto* holder = new QWidget(histBox);
+    holder->setLayout(modes);
+    holder->hide();
+  }
   hv->addWidget(history_, 1);
   connect(histFilter_, &QLineEdit::textChanged, this, [this] { refreshHistory(); });
   connect(histShow_, &QButtonGroup::idClicked, this, [this] { refreshHistory(); });
