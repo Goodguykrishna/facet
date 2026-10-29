@@ -404,7 +404,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     auto* cmd = w.findChild<QLineEdit*>("cmdLine");
     bool locked = false;
     for (auto* f : w.findChildren<ScrubField*>()) if (f->isVisible() && !f->isEnabled()) locked = true;
-    check(locked, "values are locked until Edit / F5");
+    check(!locked, "values can be changed straight away, without Edit / F5 (Blender)");
     key(Qt::Key_F5);
     check(d->editing() == rr, "F5 reopens the selected object's command");
     cmd->setText("size 9");
@@ -1500,6 +1500,42 @@ static int selftest(MainWindow& w, const QString& shotDir) {
           waitIdle(w);
           check(!w.viewport()->thicknessMap() && !legend->isVisible(), "Thickness Map turns off again");
         } else check(false, "Thickness Map colours the metal by wall thickness, with its legend");
+      }
+      {  // typing values like a jeweller: select the ring, type 9 Enter (no Edit / F5 first); "id 18"; the panel takes values at once
+        Document* d = w.document();
+        const QString rail = d->addNodeWith("ringRail", {{"size", 7.0}}, false);
+        d->acceptEdit();
+        waitIdle(w);
+        auto* cmd = w.findChild<QLineEdit*>("cmdLine");
+        if (!rail.isEmpty() && cmd) {
+          d->setSelection({rail});
+          QApplication::processEvents();
+          w.viewport()->setFocus();
+          for (QChar ch : QString("9")) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_9, Qt::NoModifier, QString(ch));
+            QApplication::sendEvent(QApplication::focusWidget() ? QApplication::focusWidget() : w.viewport(), &press);
+          }
+          const QString inLine = cmd->text();
+          QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+          QApplication::sendEvent(cmd, &ret);
+          waitIdle(w);
+          const double s9 = d->node(rail)->num("size");
+          std::printf("    typed '9' from the 3D view: the command line got '%s', ring size now %.2f\n", qPrintable(inLine), s9);
+          check(inLine == "9" && std::fabs(s9 - 9) < 1e-9, "Typing a number with the ring selected sets its finger size (no Edit / F5 needed)");
+          cmd->setText("id 18");
+          QApplication::sendEvent(cmd, &ret);
+          waitIdle(w);
+          const SizeSystem& sys = facet::sizeSystem(d->node(rail)->str("region"));
+          const double idNow = sys.toCirc(d->node(rail)->num("size")) / 3.14159265358979;
+          std::printf("    'id 18' -> inner diameter %.3f mm\n", idNow);
+          check(std::fabs(idNow - 18) < 0.01, "Typing 'id 18' sets the ring's inner diameter to 18 mm");
+          auto* idField = w.findChild<QWidget*>("ringID");
+          bool allEnabled = idField && idField->isEnabled();
+          for (auto* f : w.findChildren<ScrubField*>()) if (f->isVisible()) allEnabled &= f->isEnabled();
+          check(allEnabled, "Properties: the ring's values (and its ID) can be changed straight away, not greyed out");
+          d->removeNodes({rail});
+          waitIdle(w);
+        } else check(false, "Typing a number with the ring selected sets its finger size (no Edit / F5 needed)");
       }
       if (auto* lp = w.findChild<LayersPanel*>()) {  // right-click a layer ▸ Select Objects on Layer
         Document* d = w.document();

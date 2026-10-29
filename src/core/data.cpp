@@ -26,6 +26,7 @@ const std::vector<std::pair<std::string, SizeSystem>>& sizeSystems() {
     };
     std::vector<std::pair<std::string, SizeSystem>> s = {
         {"us", {"US / Canada", [=](double x) { return dia(0.8128 * x + 11.63); }, [](double c) { return (c / PI - 11.63) / 0.8128; }, 0, 16, 0.25, {}}},
+        {"dmm", {"Inner diameter / ID (mm)", dia, [](double c) { return c / PI; }, 10, 30, 0.05, {}}},
         {"uk", {"UK / Australia", [](double x) { return 37.5 + 1.25 * x; }, [](double c) { return (c - 37.5) / 1.25; }, 0, 33, 0.5, ukFmt}},
         {"eu", {"EU / ISO / France", [](double x) { return x; }, [](double c) { return c; }, 38, 80, 0.5, {}}},
         {"de", {"Germany (Ø mm)", dia, [](double c) { return c / PI; }, 12, 25.5, 0.25, {}}},
@@ -33,7 +34,6 @@ const std::vector<std::pair<std::string, SizeSystem>>& sizeSystems() {
         {"in", {"India (approx.)", [](double x) { return x + 40; }, [](double c) { return c - 40; }, 1, 36, 0.5, {}}},
         {"jp", {"Japan (approx.)", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
         {"cn", {"China / Hong Kong (approx.)", [=](double x) { return dia(12.67 + 0.333 * x); }, [](double c) { return (c / PI - 12.67) / 0.333; }, 1, 36, 0.5, {}}},
-        {"dmm", {"Diameter (mm)", dia, [](double c) { return c / PI; }, 10, 30, 0.05, {}}},
         {"cmm", {"Circumference (mm)", [](double x) { return x; }, [](double c) { return c; }, 32, 95, 0.1, {}}},
         {"din", {"Diameter (inch)", [=](double x) { return dia(x * 25.4); }, [](double c) { return c / PI / 25.4; }, 0.4, 1.2, 0.005, {}}},
         {"cin", {"Circumference (inch)", [](double x) { return x * 25.4; }, [](double c) { return c / 25.4; }, 1.3, 3.7, 0.01, {}}},

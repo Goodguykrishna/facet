@@ -206,6 +206,8 @@ class MainWindow : public QMainWindow {
   QWidget* promptBar_;
   QHBoxLayout* promptButtons_;
   QLineEdit* cmdLine_;
+  QString lastParam_;  // the value last changed: where a bare typed number goes
+  const facet::ParamDef* primaryParam(const facet::Node& n) const;
   class QPlainTextEdit* cmdHistory_ = nullptr;
   int osnapMask_ = 0;
   class QCheckBox* gemWireBox_ = nullptr;

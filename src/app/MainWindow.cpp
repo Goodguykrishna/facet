@@ -1600,26 +1600,59 @@ void MainWindow::editSelected() {
 
 void MainWindow::runCommandLine(const QString& text) {
   if (text.isEmpty()) { finishCommand(); return; }  // Enter on an empty command line = accept, like Rhino/Matrix
-  // while editing: "size 9", "L=6.5", "Finger size 9"
-  if (Node* n = doc_->node(doc_->editing())) {
-    static const QRegularExpression kv("^(.*?)[\\s=:]+(-?[0-9]*\\.?[0-9]+)\\s*$");
-    auto m = kv.match(text);
-    if (m.hasMatch())
-      if (const BuilderDef* def = builder(n->type)) {
+  // a value for the object being edited, or else the selected one: "9" (the value the prompt asks for), "size 9",
+  // "L=6.5", "Finger size 9". Typed numbers use a dot or a comma for decimals.
+  QString typed = text;
+  typed.replace(',', '.');
+  if (Node* n = doc_->node(doc_->editing().isEmpty() ? doc_->selected() : doc_->editing()))
+    if (const BuilderDef* def = builder(n->type)) {
+      static const QRegularExpression bare("^\\s*(-?[0-9]*\\.?[0-9]+)\\s*(mm)?\\s*$");
+      static const QRegularExpression kv("^(.*?)[\\s=:]+(-?[0-9]*\\.?[0-9]+)\\s*(mm)?\\s*$");
+      const ParamDef* target = nullptr;
+      double v = 0;
+      if (auto b = bare.match(typed); b.hasMatch()) {
+        target = primaryParam(*n);
+        v = b.captured(1).toDouble();
+      } else if (auto m = kv.match(typed); m.hasMatch()) {
         const QString key = m.captured(1).trimmed();
+        if (n->type == "ringRail" && (key.compare("id", Qt::CaseInsensitive) == 0 || key.startsWith("inner", Qt::CaseInsensitive) || key.compare("dia", Qt::CaseInsensitive) == 0)) {
+          const SizeSystem& sys = sizeSystem(n->str("region"));  // "id 18": the inner diameter in mm, whatever size system is chosen
+          const double d = std::clamp(m.captured(2).toDouble(), 10.0, 30.0), size = std::clamp(sys.fromCirc(d * PI), sys.min, sys.max);
+          doc_->setParam(qs(n->id), "size", size);
+          lastParam_ = "size";
+          refreshProperties();
+          setPrompt(QString("Inner diameter <b>%1 mm</b> = %2 %3").arg(d).arg(qs(sys.label)).arg(sys.fmt ? qs(sys.fmt(size)) : QString::number(size, 'g', 4)));
+          return;
+        }
         for (auto& pd : def->params)
-          if (pd.kind == PKind::Number && (qs(pd.key).compare(key, Qt::CaseInsensitive) == 0 || qs(pd.label).startsWith(key, Qt::CaseInsensitive))) {
-            doc_->setParam(qs(n->id), pd.key, std::clamp(m.captured(2).toDouble(), pd.min, pd.max));
-            refreshProperties();
-            return;
-          }
+          if (pd.kind == PKind::Number && (qs(pd.key).compare(key, Qt::CaseInsensitive) == 0 || qs(pd.label).startsWith(key, Qt::CaseInsensitive))) { target = &pd; break; }
+        v = m.captured(2).toDouble();
       }
-  }
+      if (target) {
+        double lo = target->min, hi = target->max;
+        if (n->type == "ringRail" && target->key == "size") { const SizeSystem& sys = sizeSystem(n->str("region")); lo = sys.min; hi = sys.max; }
+        const double clamped = std::clamp(v, lo, hi);
+        doc_->setParam(qs(n->id), target->key, clamped);
+        lastParam_ = qs(target->key);
+        refreshProperties();
+        setPrompt(QString("%1 set to <b>%2</b>%3").arg(qs(target->label)).arg(clamped).arg(clamped != v ? QString(" (the allowed range is %1 to %2)").arg(lo).arg(hi) : QString()));
+        return;
+      }
+    }
   for (auto& c : cmds_)
     if (c.label.compare(text, Qt::CaseInsensitive) == 0 || c.id.compare(text, Qt::CaseInsensitive) == 0) { runCommand(c.id); return; }
   for (auto& c : cmds_)
     if (c.label.startsWith(text, Qt::CaseInsensitive)) { runCommand(c.id); return; }
   setPrompt(QString("Unknown command or value: <b>%1</b>").arg(text.toHtmlEscaped()));
+}
+
+const ParamDef* MainWindow::primaryParam(const Node& n) const {
+  // the value a bare number goes to: the one last changed on this object, else its first number (a ring rail's size)
+  const BuilderDef* def = builder(n.type);
+  if (!def) return nullptr;
+  for (auto& pd : def->params) if (pd.kind == PKind::Number && qs(pd.key) == lastParam_) return &pd;
+  for (auto& pd : def->params) if (pd.kind == PKind::Number) return &pd;
+  return nullptr;
 }
 
 void MainWindow::onDrawn(Viewport::Tool tool, const std::vector<V3>& pts, const QString& plane) {
@@ -2046,10 +2079,11 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::Key_T), [this] { const bool on = !docks_.at("quick")->isVisible(); for (const char* id : {"quick", "layers", "display"}) docks_.at(id)->setVisible(on); });
   // views: Blender numbers (emulated numpad on Mac keyboards) and the ` pie
   auto setKind = [this](Viewport::ViewKind k) { if (view_) { view_->setViewKind(k); view_->frameAll(); } };
-  key(QKeySequence(Qt::Key_1), [=] { setKind(Viewport::ViewKind::Front); });
-  key(QKeySequence(Qt::Key_3), [=] { setKind(Viewport::ViewKind::Right); });
-  key(QKeySequence(Qt::Key_7), [=] { setKind(Viewport::ViewKind::Top); });
-  key(QKeySequence(Qt::Key_5), [=] { setKind(Viewport::ViewKind::Perspective); });
+  // views on the numpad (Blender); the number row types values into the command line (MatrixGold), see keyPressEvent
+  key(QKeySequence(Qt::KeypadModifier | Qt::Key_1), [=] { setKind(Viewport::ViewKind::Front); });
+  key(QKeySequence(Qt::KeypadModifier | Qt::Key_3), [=] { setKind(Viewport::ViewKind::Right); });
+  key(QKeySequence(Qt::KeypadModifier | Qt::Key_7), [=] { setKind(Viewport::ViewKind::Top); });
+  key(QKeySequence(Qt::KeypadModifier | Qt::Key_5), [=] { setKind(Viewport::ViewKind::Perspective); });
   key(QKeySequence(Qt::Key_QuoteLeft), [=] {
     pie("View", {{"Front  1", [=] { setKind(Viewport::ViewKind::Front); }}, {"Right  3", [=] { setKind(Viewport::ViewKind::Right); }},
                  {"Perspective  5", [=] { setKind(Viewport::ViewKind::Perspective); }}, {"Top  7", [=] { setKind(Viewport::ViewKind::Top); }},
@@ -2737,6 +2771,11 @@ void MainWindow::refreshProperties() {
   form->setVerticalSpacing(6);
   Node* n = doc_->node(doc_->selected());
   const BuilderDef* def = n ? builder(n->type) : nullptr;
+  // the command line says what a typed number will change
+  if (const ParamDef* pp = n ? primaryParam(*n) : nullptr)
+    cmdLine_->setPlaceholderText(QString("type a number for %1 (now %2), or a name and a number (e.g. %3 2.5), or a command")
+                                     .arg(qs(pp->label)).arg(n->num(pp->key)).arg(qs(pp->label).split(' ').first().toLower()));
+  else cmdLine_->setPlaceholderText("type a command (e.g. ring rail, gem, pipe)");
   if (!n || !def) {
     auto* hint = new QLabel("Nothing selected.\n\nClick an object, or press Shift+A to add one.");
     hint->setWordWrap(true);
@@ -2908,8 +2947,9 @@ void MainWindow::refreshProperties() {
           };
         }
         connect(f, &ScrubField::changed, this, [this, id, key = pd.key, later](double v, bool live) {
+          lastParam_ = qs(key);
           doc_->setParam(id, key, v, live);
-          if (!live && key == "lineRows") later();  // shows / hides Row spacing
+          if (!live && (key == "lineRows" || key == "size")) later();  // shows / hides Row spacing; the ring's ID follows its size
         });
         field = f;
         break;
@@ -3031,10 +3071,24 @@ void MainWindow::refreshProperties() {
     if (!field) continue;
     if (!pd.tip.empty()) field->setToolTip(qs(pd.tip));
     form->addRow(qs(pd.label), field);
+    if (n->type == "ringRail" && pd.key == "size") {  // the ring's inside diameter, typed straight in whatever size system is chosen
+      const std::string region = n->str("region");
+      const SizeSystem& sys = sizeSystem(region);
+      auto* idf = new ScrubField(10, 30, 0.01, "mm");
+      idf->setObjectName("ringID");
+      idf->setValue(sys.toCirc(n->num("size")) / PI);
+      idf->setToolTip("Inner diameter (ID): the finger size follows");
+      connect(idf, &ScrubField::changed, this, [this, id = qs(n->id), region](double d, bool live) {
+        const SizeSystem& sy = sizeSystem(region);
+        lastParam_ = "size";
+        doc_->setParam(id, "size", std::clamp(sy.fromCirc(d * PI), sy.min, sy.max), live);
+        if (!live) QTimer::singleShot(0, this, &MainWindow::refreshProperties);
+      });
+      form->addRow("ID (inner Ø)", idf);
+    }
   }
-  if (!editing)  // Matrix: parameters are changed inside the open Dynamic Command (Edit / F5), not by accident
-    for (int r = 0; r < form->rowCount(); r++)
-      if (auto* it = form->itemAt(r, QFormLayout::FieldRole); it && it->widget() && it->widget() != bar) it->widget()->setEnabled(false);
+  // every value can be changed straight away (Blender): each change is one undo step; F5 / Edit still opens the
+  // whole command with its handles in the view
   pv->addWidget(foldSection("Settings", form, true));
   // ---- placement: the gumball's values, editable exactly + layer (every object, Rhino-style); folded by default
   auto* xf = new QFormLayout;
@@ -3542,6 +3596,13 @@ void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { finishCommand(); return; }
   if (e->key() == Qt::Key_F5) { editSelected(); return; }
   if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selection().isEmpty()) { doc_->removeNodes(doc_->selection()); return; }
+  // MatrixGold / Rhino: whatever you type that isn't a shortcut goes into the command line ("9", "size 9", "pipe")
+  const QString t = e->text();
+  if (!(e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && t.size() == 1 && t[0].isPrint() && !t[0].isSpace()) {
+    cmdLine_->setFocus();
+    cmdLine_->insert(t);
+    return;
+  }
   QMainWindow::keyPressEvent(e);
 }
 
