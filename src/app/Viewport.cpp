@@ -74,6 +74,7 @@ Viewport::Viewport(Document* doc, QWidget* parent) : QRhiWidget(parent), doc_(do
 
 void Viewport::setTool(Tool t) {
   tool_ = t;
+  if (snapTag_) snapTag_->hide();
   pts_.clear();
   drag_ = Handle::None;
   setCursor(t == Tool::Select ? Qt::ArrowCursor : t == Tool::Pick ? Qt::PointingHandCursor : Qt::CrossCursor);
@@ -337,7 +338,9 @@ void Viewport::rebuildDraws(QRhiResourceUpdateBatch* u) {
     if (gem) { const Stone& s = stone(part.material); d.color = rgb(s.color); d.ior = float(s.ior); d.disp = float(s.disp); }
     else if (part.role == Part::Metal) d.color = rgb(metal(part.material).color);
     else d.color = {0.8f, 0.2f, 0.2f, 0};
-    std::vector<float> v = withNormals(part.mesh, 34, gem);
+    // Blender's Shade Flat / Smooth / Auto Smooth for the metal; stones always show their facets
+    const float angle = float(QSettings().value("display/shadeAngle", 34.0).toDouble());
+    std::vector<float> v = withNormals(part.mesh, angle, gem || angle <= 0);
     d.vertices = int(v.size() / 6);
     d.vbuf.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(std::max<size_t>(24, v.size() * 4))));
     d.vbuf->create();
@@ -596,6 +599,7 @@ void Viewport::rebuildSnaps() {
   int curveNo = 0;
   const Result& r = doc_->result();
   snapFor_ = doc_->resultPtr();
+  snaps_.push_back({{0, 0, 0}, Origin});  // the world centre: where rings, pendants and mirror lines start
   for (auto& p : r.parts) {
     if (p.role == Part::Gem) { for (auto& f : p.frames) snaps_.push_back({f.o, GemPt}); continue; }
     if (p.role != Part::Line || p.lines.size() < 6) continue;
@@ -702,7 +706,8 @@ bool Viewport::snapCore(QPointF m, V3& out, QString& label) {
   }
   if (hit) {
     out = hit->p;
-    label = hit->kind == End ? "End" : hit->kind == Mid ? "Mid" : hit->kind == Cen ? "Cen" : hit->kind == Quad ? "Quad" : hit->kind == Int ? "Int" : "Gem";
+    label = hit->kind == End ? "End" : hit->kind == Mid ? "Mid" : hit->kind == Cen ? "Centre" : hit->kind == Quad ? "Quad" : hit->kind == Int ? "Intersection"
+          : hit->kind == Origin ? "Origin (0, 0, 0)" : "Gem centre";
     return true;
   }
   // Perp / Tan: relative to the last point placed (drawing a line or curve)
@@ -1001,7 +1006,7 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       }
     }
   }
-  // Viewport Control Handles (open Dynamic Command): cyan diamonds with a direction arrow, gold when hot
+  // Viewport Control Handles (open Dynamic Command): cyan grips with a direction arrow, gold when hot
   if (auto it = doc_->result().handles.find(doc_->editing().toStdString()); tool_ == Tool::Select && !doc_->editing().isEmpty() && it != doc_->result().handles.end()) {
     const double L = dist_ * 0.03;
     for (int i = 0; i < int(it->second.size()); i++) {
@@ -1010,12 +1015,18 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       V3 p1 = norm(facet::cross(d, std::fabs(d.z) < 0.9 ? V3{0, 0, 1} : V3{1, 0, 0})), p2 = facet::cross(d, p1);
       QVector4D c = (i == vpHot_ || i == vpDrag_) ? accent : QVector4D(0.3f, 0.9f, 1.0f, 1);
       if (i == vpDrag_) at = it->second[i].at;  // follow the rebuilt geometry while dragging
-      seg(at + p1 * L, at + p2 * L, c); seg(at + p2 * L, at - p1 * L, c); seg(at - p1 * L, at - p2 * L, c); seg(at - p2 * L, at + p1 * L, c);
-      seg(at + p1 * (L * 0.5), at - p1 * (L * 0.5), c); seg(at + p2 * (L * 0.5), at - p2 * (L * 0.5), c);
-      V3 tip = at + d * (L * 2.6);
-      seg(at + d * L, tip, c);
-      seg(tip, tip - d * (L * 0.7) + p1 * (L * 0.4), c);
-      seg(tip, tip - d * (L * 0.7) - p1 * (L * 0.4), c);
+      // a round grip that always faces you, and an arrow along the drag direction with a filled-looking head
+      const QVector3D e3 = eye();
+      V3 toEye = parallel_ ? V3{(e3 - target_).x(), (e3 - target_).y(), (e3 - target_).z()} : V3{e3.x() - at.x, e3.y() - at.y, e3.z() - at.z};
+      toEye = norm(toEye);
+      const V3 fx = norm(facet::cross(std::fabs(toEye.z) < 0.95 ? V3{0, 0, 1} : V3{0, 1, 0}, toEye)), fy = facet::cross(toEye, fx);
+      for (double r : {L * 0.55, L * 0.4, L * 0.25, L * 0.1}) loop(at, fx, fy, r, r, c, 20);
+      V3 side = facet::cross(d, toEye);
+      side = len(side) < 1e-6 ? p1 : norm(side);
+      (void)p2;
+      const V3 tip = at + d * (L * 2.8), base = at + d * (L * 2.0);
+      seg(at + d * (L * 0.6), base, c);
+      for (double w = 0; w <= L * 0.42; w += L * 0.07) { seg(base + side * w, tip, c); seg(base - side * w, tip, c); }
     }
   }
   // production check findings: a ring facing the camera and a cross, so they read from any side
@@ -1369,6 +1380,21 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       hover_ = std::fabs(dot(d, pf.x)) >= std::fabs(dot(d, pf.y)) ? pts_.back() + pf.x * dot(d, pf.x) : pts_.back() + pf.y * dot(d, pf.y);
     }
     if (hoverOk_) emit cursorMoved(hover_, cplane(), snapped_ ? snapLabel_ : QString());
+    // the snap's name beside the cursor (Rhino / MatrixGold): you see that the click lands on the centre
+    if (!snapTag_) {
+      snapTag_ = new QLabel(this);
+      snapTag_->setObjectName("snapTag");
+      snapTag_->setAttribute(Qt::WA_TransparentForMouseEvents);
+      snapTag_->setStyleSheet("QLabel { background: rgba(20,20,22,220); color: #ffd84a; border: 1px solid #c9a24a; border-radius: 3px; padding: 1px 5px; font-size: 11px; }");
+    }
+    if (snapped_ && hoverOk_ && tool_ != Tool::Select) {
+      snapTag_->setText(snapLabel_);
+      snapTag_->adjustSize();
+      const QPointF q = project(hover_);
+      snapTag_->move(int(q.x()) + 14, int(q.y()) + 12);
+      snapTag_->show();
+      snapTag_->raise();
+    } else snapTag_->hide();
     update();
   } else if (button_ == Qt::NoButton) {
     if (int vi = ctrlHandleAt(mouse_); vi != vpHot_) { vpHot_ = vi; setCursor(vi >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor); update(); }
@@ -1435,17 +1461,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     return;
   }
   // right-drag (MatrixGold), middle-drag or ⌥-left-drag (Blender) orbit; with Shift they pan; planar views pan
-  bool pan = e->modifiers() & Qt::ShiftModifier || parallel_;
-  if (pan) {
-    float k = dist_ * 0.0018f;
-    float y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
-    QVector3D right(-std::sin(y), std::cos(y), 0);
-    QVector3D up = QVector3D::crossProduct(QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)), right);
-    target_ += (-right * float(d.x()) + up * float(d.y())) * k;
-  } else {
-    yaw_ -= float(d.x()) * 0.4f;
-    pitch_ = std::clamp(pitch_ + float(d.y()) * 0.4f, -89.9f, 89.9f);
-  }
+  if (e->modifiers() & Qt::ShiftModifier || (parallel_ && !QSettings().value("nav/autoPerspective", true).toBool())) panBy(d);
+  else orbitDrag(d);
+}
+
+void Viewport::orbitDrag(QPointF d) {
+  // Blender: orbiting a Top / Front / Right view leaves it for a perspective one (Auto Perspective), smoothly from
+  // where it was; speed and direction are the user's (Preferences ▸ Navigation)
+  QSettings st;
+  if (parallel_) { parallel_ = false; kind_ = ViewKind::Perspective; }
+  const float k = 0.4f * float(st.value("nav/orbitSpeed", 0.75).toDouble());
+  yaw_ -= float(d.x()) * k * (st.value("nav/invertX", false).toBool() ? -1.f : 1.f);
+  pitch_ = std::clamp(pitch_ + float(d.y()) * k * (st.value("nav/invertY", false).toBool() ? -1.f : 1.f), -89.9f, 89.9f);
   update();
 }
 
@@ -1618,21 +1645,34 @@ void Viewport::wheelEvent(QWheelEvent* e) {
   // a trackpad (or Magic Mouse) scroll comes with a phase and pixel deltas; a wheel mouse has neither
   const bool trackpad = !e->pixelDelta().isNull() && (e->phase() != Qt::NoScrollPhase || e->source() == Qt::MouseEventSynthesizedBySystem);
   if (trackpad && (e->modifiers() & Qt::ControlModifier)) {  // ⌘-scroll on a trackpad zooms, like pinch
-    dist_ = std::clamp(dist_ * std::pow(0.995f, float(e->pixelDelta().y())), 1.f, 3000.f);
+    zoomAt(e->position(), std::pow(0.995f, float(e->pixelDelta().y())));
   } else if (trackpad) {
-    QPoint d = e->pixelDelta();  // MacBook trackpad: two-finger swipe orbits, Shift pans
-    if (e->modifiers() & Qt::ShiftModifier || parallel_) {
-      float k = dist_ * 0.0018f, y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
-      QVector3D right(-std::sin(y), std::cos(y), 0);
-      QVector3D up = QVector3D::crossProduct(QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)), right);
-      target_ += (-right * float(-d.x()) + up * float(-d.y())) * k;
-    } else {
-      yaw_ -= d.x() * 0.3f;
-      pitch_ = std::clamp(pitch_ + d.y() * 0.3f, -89.9f, 89.9f);
-    }
+    // MacBook trackpad: two-finger swipe orbits, Shift pans. The slide macOS adds after the fingers lift is ignored
+    // unless asked for, so the view stops exactly where it was put.
+    if (e->phase() == Qt::ScrollMomentum && !QSettings().value("nav/momentum", false).toBool()) { e->accept(); return; }
+    const QPointF d = QPointF(e->pixelDelta()) * 0.75;
+    if (e->modifiers() & Qt::ShiftModifier || (parallel_ && !QSettings().value("nav/autoPerspective", true).toBool())) panBy(-d);
+    else orbitDrag(d);
+    return;
   } else {
-    dist_ = std::clamp(dist_ * std::pow(0.999f, float(e->angleDelta().y())), 1.f, 3000.f);
+    zoomAt(e->position(), std::pow(0.999f, float(e->angleDelta().y())));
   }
+  update();
+}
+
+void Viewport::zoomAt(QPointF at, float factor) {
+  const float before = dist_;
+  dist_ = std::clamp(dist_ * factor, 1.f, 3000.f);
+  if (!QSettings().value("nav/zoomToMouse", true).toBool() || before <= 0) { update(); return; }
+  // the point under the mouse, on the plane through the target facing the camera, stays under the mouse
+  V3 o, d;
+  rayAt(at, o, d);
+  const QVector3D n = (eye() - target_).normalized();
+  const QVector3D O(float(o.x), float(o.y), float(o.z)), D(float(d.x), float(d.y), float(d.z));
+  const float den = QVector3D::dotProduct(D, n);
+  if (std::fabs(den) < 1e-6f) { update(); return; }
+  const QVector3D hit = O + D * (QVector3D::dotProduct(target_ - O, n) / den);
+  target_ += (hit - target_) * (1.f - dist_ / before);
   update();
 }
 bool Viewport::event(QEvent* e) {
@@ -1642,7 +1682,7 @@ bool Viewport::event(QEvent* e) {
   }
   if (e->type() == QEvent::NativeGesture) {
     auto* g = static_cast<QNativeGestureEvent*>(e);
-    if (g->gestureType() == Qt::ZoomNativeGesture) { dist_ = std::clamp(dist_ / (1.f + float(g->value())), 1.f, 3000.f); update(); return true; }
+    if (g->gestureType() == Qt::ZoomNativeGesture) { zoomAt(g->position(), 1.f / (1.f + float(g->value()))); return true; }
     if (g->gestureType() == Qt::RotateNativeGesture && !parallel_) { yaw_ += float(g->value()); update(); return true; }  // two-finger twist spins the view
     if (g->gestureType() == Qt::SmartZoomNativeGesture) { frameAll(); return true; }                                   // two-finger double-tap
   }

@@ -121,7 +121,7 @@ BuilderDef sphereSolid(); BuilderDef boxSolid(); BuilderDef cylinderSolid(); Bui
 // transform
 BuilderDef transformOp(); BuilderDef mirrorOp(); BuilderDef polarArray(); BuilderDef linearArray(); BuilderDef twistOp(); BuilderDef taperOp();
 // free modelling
-BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem(); BuilderDef gemFromScan(); BuilderDef shank(); BuilderDef galleryRail(); BuilderDef underBezel(); BuilderDef bangleRail(); BuilderDef matchingBand(); BuilderDef paveCutter(); BuilderDef dimension(); BuilderDef meshRepair(); BuilderDef meshReduce(); BuilderDef sprue(); BuilderDef ringSupport();
+BuilderDef drawnCurve(); BuilderDef extrude(); BuilderDef revolve(); BuilderDef loftOp(); BuilderDef ringFromCurve(); BuilderDef customGem(); BuilderDef gemFromScan(); BuilderDef shank(); BuilderDef galleryRail(); BuilderDef underBezel(); BuilderDef bangleRail(); BuilderDef matchingBand(); BuilderDef paveCutter(); BuilderDef dimension(); BuilderDef meshRepair(); BuilderDef meshReduce(); BuilderDef meshSmooth(); BuilderDef sprue(); BuilderDef ringSupport();
 BuilderDef filletCorners(); BuilderDef blendCurves(); BuilderDef curveFrom2Views(); BuilderDef projectCurve(); BuilderDef changeSeam(); BuilderDef rebuildCurve(); BuilderDef flipCurve(); BuilderDef shearOp(); BuilderDef mirrorCutter(); BuilderDef cutToRail(); BuilderDef objectsOnSurface(); BuilderDef pushPull(); BuilderDef smartFlow();
 Mesh repairMesh(const Mesh& in, std::string& report);
 BuilderDef gemsOnSurface(); BuilderDef autoPave(); BuilderDef paveBeads(); BuilderDef gemCutterOp(); BuilderDef channelCutter();

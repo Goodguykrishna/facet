@@ -111,6 +111,7 @@ class MainWindow : public QMainWindow {
   void showPanel(const QString& id);  // a Properties editor tab (object, layers, library, info, metalweights, gemreport, production)
   void buildTopMenus();
   // Blender's shell (MainWindowBlender.cpp)
+  void openCommandLine();  // / : show the command line and type into it
   void buildTopBar();                      // logo, File Edit Render Window Help, workspace tabs, search, design name
   QWidget* areaHeader(const QString& kind);  // Outliner / Properties area header: editor icon and its choices
   void decorateArea(ViewArea* a);          // 3D-view header, toolbar, view name, navigation gizmo, sidebar

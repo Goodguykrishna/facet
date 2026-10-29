@@ -130,9 +130,13 @@ QToolButton#viewTitle:hover { background: #2e2e33; }
 QComboBox#modeBox { background: #3b3b42; border: 1px solid #2e2e33; border-radius: 4px; padding: 1px 6px; min-width: 104px; }
 QToolButton#headerMenu { color: #e9e6df; padding: 2px 7px; border-radius: 4px; min-width: 0; background: transparent; }
 QToolButton#headerMenu:hover, QToolButton#headerMenu:pressed { background: #2e2e33; }
-QToolButton#headerToggle { padding: 2px 4px; border-radius: 4px; background: transparent; }
+QToolButton#headerToggle { padding: 2px 5px; border-radius: 4px; background: transparent; border: 1px solid transparent; color: #d8d8d8; }
 QToolButton#headerToggle:hover { background: #2e2e33; }
-QToolButton#headerToggle:checked { background: #c9a24a; }
+QToolButton#headerToggle:checked { background: #3d3320; color: #f0d48a; border: 1px solid #8a6f33; }
+QToolButton#headerToggle[pill="left"] { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 6px; }
+QToolButton#headerPillDrop { background: #2a2a2e; border: 1px solid #3a3a40; border-left: 0; border-top-right-radius: 4px; border-bottom-right-radius: 4px; padding: 2px 2px; }
+QToolButton#headerPillDrop::menu-indicator { subcontrol-position: center; }
+QToolButton#headerPillDrop:hover { background: #34343a; }
 QToolButton#headerDrop { padding: 2px 3px; border-radius: 4px; background: transparent; min-width: 0; }
 QToolButton#headerDrop:hover { background: #2e2e33; }
 QToolButton#shadeBtn { background: #3b3b42; border: 1px solid #2e2e33; padding: 2px 4px; border-radius: 0; }
@@ -168,8 +172,10 @@ QPushButton#bannerCancel { background: #3a3a3e; color: #e9e6df; border: 0; paddi
 QPushButton#bannerBtn { background: #4a4a50; color: #fff; border: 0; padding: 4px 10px; }
 QPushButton#bannerBtn:hover { background: #5a5a62; }
 
-QToolButton#sideHandle { background: #2a2a2e; color: #d8d8d8; border: 1px solid #3a3a40; border-right: 0; border-top-left-radius: 6px; border-bottom-left-radius: 6px; padding: 8px 3px; font-size: 14px; font-weight: 700; min-width: 0; }
-QToolButton#sideHandle:hover { background: #c9a24a; color: #141414; }
+QToolButton#sideHandle { background: #2a2a2e; color: #9a9aa0; border: 1px solid #3a3a40; border-right: 0; border-top-left-radius: 4px; border-bottom-left-radius: 4px; padding: 6px 1px; font-size: 12px; min-width: 0; }
+QToolButton#sideHandle:hover { background: #3a3a42; color: #fff; }
+QWidget#sideGrip { background: #18181b; }
+QWidget#sideGrip:hover { background: #c9a24a; }
 
 /* the N sidebar: pages of panels, tabs down its right edge */
 QWidget#sideBar { background: #232327; border-left: 1px solid #1c1c1f; }
@@ -939,7 +945,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
       V3 at; QString lab;
       const bool gotInt = sv->snapPoint(sv->screenOf({3.2, 40.1, 0}), at, lab);
       std::printf("    near the crossing: %s at %.3f, %.3f\n", qPrintable(lab), at.x, at.y);
-      check(gotInt && lab == "Int" && len(at - V3{3, 40, 0}) < 1e-3, "Int snaps where two curves cross");
+      check(gotInt && lab == "Intersection" && len(at - V3{3, 40, 0}) < 1e-3, "Int snaps where two curves cross");
       sv->setDrawnPoints({{0, 48, 0}});
       const bool gotPerp = sv->snapPoint(sv->screenOf({-0.2, 40.15, 0}), at, lab);
       check(gotPerp && lab == "Perp" && len(at - V3{0, 40, 0}) < 1e-3, "Perp snaps square off the last point");
@@ -1847,6 +1853,38 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     v->setShading(Viewport::Shading::Material);
     waitIdle(w);
     check(live && !live->isVisible(), "leaving Rendered shading removes the picture");
+  }
+  {  // the command line stays hidden: letters typed in the view never open it, / does, Esc closes it
+    auto* cmd = w.findChild<QLineEdit*>("cmdLine");
+    d->select({});
+    v->setFocus();
+    QKeyEvent a(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+    QApplication::sendEvent(&w, &a);
+    const bool stayedHidden = cmd && !cmd->isVisible();
+    QKeyEvent slash(QEvent::KeyPress, Qt::Key_Slash, Qt::NoModifier, "/");
+    QApplication::sendEvent(&w, &slash);
+    const bool opened = cmd && cmd->isVisible();
+    QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&w, &esc);
+    check(stayedHidden && opened && cmd && !cmd->isVisible(), "command line: hidden, / opens it, Esc closes it, other keys leave it alone");
+    // trackpad: a two-finger swipe in the Right view orbits into perspective (Blender), the slide after lifting is ignored
+    v->setViewKind(Viewport::ViewKind::Right);
+    const QPointF mid(v->width() / 2.0, v->height() / 2.0);
+    QWheelEvent swipe(mid, v->mapToGlobal(mid), QPoint(40, 0), QPoint(40, 0), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false, Qt::MouseEventSynthesizedBySystem);
+    QApplication::sendEvent(v, &swipe);
+    const bool persp = !v->parallel();
+    const float yawAfter = v->yaw();
+    QWheelEvent slide(mid, v->mapToGlobal(mid), QPoint(40, 0), QPoint(40, 0), Qt::NoButton, Qt::NoModifier, Qt::ScrollMomentum, false, Qt::MouseEventSynthesizedBySystem);
+    QApplication::sendEvent(v, &slide);
+    check(persp && std::fabs(yawAfter) > 0.5f && v->yaw() == yawAfter, "trackpad: orbiting the Right view turns it to perspective; no slide after the fingers lift");
+    // the world centre is a snap point, named beside the cursor
+    v->viewFrom({0.3f, -1, 0.35f});
+    v->setOsnap(Viewport::Origin);
+    V3 at;
+    QString lab;
+    const bool got = v->snapPoint(v->screenOf({0.05, 0.05, 0}), at, lab);
+    check(got && lab.startsWith("Origin") && len(at) < 1e-9, "snapping: the world centre (origin) snaps and says so");
+    v->setOsnap(Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Origin);
   }
   {  // the Render workspace: the top bar stays, the studio replaces everything under it
     w.resize(1440, 900);

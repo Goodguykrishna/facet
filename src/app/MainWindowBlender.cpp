@@ -175,17 +175,22 @@ void MainWindow::decorateArea(ViewArea* a) {
   magnet->setChecked(osnapBtn_->isChecked());
   connect(magnet, &QToolButton::toggled, osnapBtn_, &QAbstractButton::setChecked);
   connect(osnapBtn_, &QAbstractButton::toggled, magnet, &QToolButton::setChecked);
+  magnet->setText("Snap");
+  magnet->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  magnet->setProperty("pill", "left");
   bar->addWidget(magnet);
   auto* snapMore = menuButtonFor(snapMenu_, {});
-  snapMore->setObjectName("headerDrop");
-  snapMore->setToolTip("Snapping: which points, the grid, ortho, SmartTrack, project");
+  snapMore->setObjectName("headerPillDrop");  // joined to the magnet, like Blender's snap target menu
+  snapMore->setToolTip("Snapping: which points (centre, origin, ends, gems…), the grid, ortho, SmartTrack, project");
   bar->addWidget(snapMore);
-  bar->addSpacing(6);
+  bar->addSpacing(10);
   auto* gizmo = headerButton("headerToggle", svgIcon("arrows-move", QColor(220, 220, 220)), {}, "Gumball: move / rotate / scale handles on the selection");
   gizmo->setCheckable(true);
   gizmo->setChecked(gumballBtn_->isChecked());
   connect(gizmo, &QToolButton::toggled, gumballBtn_, &QAbstractButton::setChecked);
   connect(gumballBtn_, &QAbstractButton::toggled, gizmo, &QToolButton::setChecked);
+  gizmo->setText("Gumball");
+  gizmo->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   bar->addWidget(gizmo);
   bar->addStretch(1);
   // overlays, X-ray and Blender's four shading buttons (this view only, like Blender)
@@ -264,13 +269,15 @@ void MainWindow::decorateArea(ViewArea* a) {
   fillSidebar(side);
   side->setVisible(areas_->areas().empty() || areas_->areas().front() == a ? QSettings().value("ui/sidebar", true).toBool() : false);
   a->setSidebar(side);
-  // a handle on the view's edge: › hides the sidebar, ‹ brings it back (N does the same)
+  // a small tab on the view's edge brings a closed sidebar back (N and dragging the edge do the same)
   auto* handle = new QToolButton;
   handle->setObjectName("sideHandle");
   handle->setCursor(Qt::PointingHandCursor);
   auto syncHandle = [handle, side] {
-    handle->setText(!side->isHidden() ? "›" : "‹");  // isHidden: right before the window is first shown too
-    handle->setToolTip(!side->isHidden() ? "Hide the sidebar (N)" : "Show the sidebar: every jewellery command (N)");
+    // Blender: an open sidebar is closed by dragging its edge (or N); only a closed one shows a small ‹ tab
+    handle->setText("‹");
+    handle->setToolTip("Show the sidebar: every jewellery command (N, or drag the edge)");
+    handle->setVisible(side->isHidden());  // isHidden: right before the window is first shown too
   };
   syncHandle();
   connect(handle, &QToolButton::clicked, this, [this, a, side, syncHandle] {
@@ -281,6 +288,7 @@ void MainWindow::decorateArea(ViewArea* a) {
   });
   side->setProperty("handle", QVariant::fromValue<QObject*>(handle));
   a->addOverlay(handle, Qt::AlignTop | Qt::AlignRight, QPoint(0, 230));
+  syncHandle();  // addOverlay shows it: only a closed sidebar keeps the tab
   refreshViewInfo();
 }
 

@@ -110,9 +110,9 @@ std::vector<Icon> icons() {
   booleanIcon("difference", "difference");
   booleanIcon("intersection", "intersection");
   // ---- rings
-  v.push_back({"ringRail", {mk("r", "ringRail"), wire("r", 1.0)}, false, {0.3, -1.6, 0.6}});
-  v.push_back({"outsideRail", {mk("r", "ringRail"), mk("o", "outsideRingRail", {{"rail", S("r")}}), wire("r", 1.4), mk("w2", "pipe", {{"curve", S("o")}, {"d0", 1.4}, {"d1", 1.4}})}, false, {0.3, -1.6, 0.6}});
-  v.push_back({"bangleRail", {mk("r", "bangleRail"), wire("r", 2.5)}, false, {0.3, -1.6, 0.6}});
+  v.push_back({"ringRail", {mk("r", "ringRail"), wire("r", 2.6)}, false, {0.6, -1.5, 0.9}});
+  v.push_back({"outsideRail", {mk("r", "ringRail"), mk("o", "outsideRingRail", {{"rail", S("r")}}), wire("r", 2.0), mk("w2", "pipe", {{"curve", S("o")}, {"d0", 2.0}, {"d1", 2.0}, {"metal", S("au18w")}})}, false, {0.6, -1.5, 0.9}});
+  v.push_back({"bangleRail", {mk("r", "bangleRail"), wire("r", 5.0)}, false, {0.6, -1.5, 0.9}});
   v.push_back({"pushPull", {mk("b", "box", {{"sx", 12.0}, {"sy", 12.0}, {"sz", 4.0}, {"r", 0.6}}), mk("p", "pushPull", {{"input", S("b")}, {"points", S("0 0 2 0 0 1")}, {"amount", 3.0}, {"radius", 5.0}})}, false, {0.6, -1.2, 0.9}});
   v.push_back({"sweep2", {mk("a", "drawnCurve", {{"points", S("-4 -9 0; -1.2 0 0; -3 9 0")}, {"style", S("curve")}}), mk("b", "drawnCurve", {{"points", S("4 -9 0; 1.2 0 0; 3 9 0")}, {"style", S("curve")}}),
                           mk("s", "sweep2", {{"rail", S("a")}, {"rail2", S("b")}, {"profile", S("comfort")}, {"height", 2.0}})}, false, {0.5, -1.0, 1.3}});
@@ -216,14 +216,15 @@ std::vector<Icon> icons() {
   v.push_back({"mirrorCutter", {mk("g", "gem", {{"shape", S("pear")}, {"L", 8.0}, {"W", 5.5}, {"x", 4.0}, {"rz", 90.0}}), mk("c", "gemCutter", {{"gems", S("g")}}), mk("m", "mirrorCutter", {{"input", S("c")}})}, true, {0.3, -1.0, 1.2}});
   v.push_back({"cutToRail", {mk("r", "ringRail"), mk("b", "box", {{"sx", 12.0}, {"sy", 6.0}, {"sz", 12.0}, {"z", 8.0}}), mk("c", "cutToRail", {{"input", S("b")}, {"rail", S("r")}})}, false, {0.6, -1.4, 0.5}});
   // ---- ring tools and manufacturing
-  v.push_back({"ringResizer", {mk("r", "ringRail", {{"size", 4.0}}), mk("w1", "pipe", {{"curve", S("r")}, {"d0", 1.8}, {"d1", 1.8}, {"metal", S("au18w")}}),
-                               mk("r2", "ringRail", {{"size", 14.0}}), mk("w2", "pipe", {{"curve", S("r2")}, {"d0", 1.8}, {"d1", 1.8}})}, false, {0.2, -1.6, 0.3}});
+  v.push_back({"ringResizer", {mk("r", "ringRail", {{"size", 4.0}}), mk("w1", "pipe", {{"curve", S("r")}, {"d0", 2.4}, {"d1", 2.4}, {"metal", S("au18w")}}),
+                               mk("r2", "ringRail", {{"size", 12.0}}), mk("w2", "pipe", {{"curve", S("r2")}, {"d0", 2.4}, {"d1", 2.4}})}, false, {0.5, -1.5, 1.1}});
   v.push_back({"sprue", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}, {"metal", S("au18w")}}), mk("p", "sprue", {{"points", S("0 0 -9.3 0 0 -1")}, {"length", 9.0}})}, false, {0.6, -1.5, 0.2}});
   v.push_back({"ringSupport", {mk("r", "ringRail"), mk("w1", "pipe", {{"curve", S("r")}, {"d0", 2.2}, {"d1", 2.2}, {"metal", S("au18w")}}),
                                line("a", "-8.6 0 0; 8.6 0 0"), line("b", "0 0 -8.6; 0 0 8.6"), pipeOf("pa", "a", 1.1), pipeOf("pb", "b", 1.1)}, false, {0.05, -1.0, 0.1}});
   // ---- mesh tools
   v.push_back({"meshRepair", {mk("s", "sphere", {{"d", 14.0}, {"metal", S("au18w")}}), mk("m", "meshRepair", {{"input", S("s")}}), ball("p", 5, -4, 3, 4.0)}, false, {0.5, -1.0, 0.8}});
   v.push_back({"meshReduce", {mk("s", "sphere", {{"d", 14.0}}), mk("m", "meshReduce", {{"input", S("s")}, {"tolerance", 0.9}})}, false, {0.5, -1.0, 0.8}});
+  v.push_back({"meshSmooth", {mk("s", "box", {{"sx", 12.0}, {"sy", 12.0}, {"sz", 12.0}, {"r", 0.0}}), mk("m", "meshSmooth", {{"input", S("s")}, {"mode", S("round")}, {"strength", 40.0}})}, false, {0.5, -1.0, 0.8}});
   v.push_back({"meshCheck", {mk("s", "sphere", {{"d", 14.0}, {"metal", S("au18w")}}), line("c", "-4 -8 -1; -1 -8 -4; 6 -8 4"), pipeOf("w", "c", 1.6)}, false, {0.15, -1.6, 0.3}});
   // ---- dimensions: the thing measured and its dimension line, in wire
   v.push_back({"dimLinear", {mk("b", "box", {{"sx", 14.0}, {"sy", 4.0}, {"sz", 4.0}, {"r", 0.4}, {"metal", S("au18w")}}), line("l", "-7 0 5; 7 0 5"), pipeOf("w", "l", 0.8),

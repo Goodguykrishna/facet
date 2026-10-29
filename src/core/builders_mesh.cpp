@@ -161,6 +161,82 @@ BuilderDef meshReduce() {
   return b;
 }
 
+// Laplacian smoothing (Blender's Smooth modifier): every point moves towards its neighbours' average, so corners
+// and edges round off; the volume is put back afterwards so the piece keeps its size and weight.
+static void relax(Mesh& m, int iterations, double lambda) {
+  const double v0 = volume(m);
+  const size_t nv = m.pos.size() / 3;
+  std::vector<std::vector<uint32_t>> nb(nv);
+  for (size_t t = 0; t + 2 < m.tri.size(); t += 3)
+    for (int k = 0; k < 3; k++) {
+      const uint32_t a = m.tri[t + k], b = m.tri[t + (k + 1) % 3];
+      nb[a].push_back(b);
+      nb[b].push_back(a);
+    }
+  for (auto& v : nb) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); }
+  std::vector<float> next(m.pos.size());
+  for (int it = 0; it < iterations; it++) {
+    const double f = lambda;
+    for (size_t v = 0; v < nv; v++) {
+      double c[3] = {0, 0, 0};
+      for (uint32_t u : nb[v]) for (int k = 0; k < 3; k++) c[k] += m.pos[u * 3 + k];
+      for (int k = 0; k < 3; k++) {
+        const double p = m.pos[v * 3 + k];
+        next[v * 3 + k] = nb[v].empty() ? float(p) : float(p + f * (c[k] / nb[v].size() - p));
+      }
+    }
+    m.pos.swap(next);
+  }
+  // back to the original volume, scaled about the centre
+  const double v1 = volume(m);
+  if (v0 > 0 && v1 > 0) {
+    double c[3] = {0, 0, 0};
+    for (size_t v = 0; v < nv; v++) for (int k = 0; k < 3; k++) c[k] += m.pos[v * 3 + k] / nv;
+    const double s = std::cbrt(v0 / v1);
+    for (size_t v = 0; v < nv; v++) for (int k = 0; k < 3; k++) m.pos[v * 3 + k] = float(c[k] + (m.pos[v * 3 + k] - c[k]) * s);
+  }
+}
+
+// Shade Smooth made real for the metal: "facets" removes the faceting and keeps the form (edges sharper than the
+// angle stay crisp); "round" also rounds the form off, like Blender's Subdivision Surface / Smooth modifier
+BuilderDef meshSmooth() {
+  BuilderDef b{"meshSmooth", "Smooth / Subdivide", "Mesh", "Pick a solid: smooth its facets (keeps the form) or round it off (Blender's Subdivision Surface)"};
+  b.params = {ref("input", "Solid", Kind::Solid),
+              pick("mode", "Mode", {{"facets", "Smooth facets (keep the shape)"}, {"round", "Round off (subdivision)"}}),
+              num("levels", "Levels", 1, 4, 1, "", "Each level makes the surface finer (and the file bigger)"),
+              num("sharp", "Keep edges sharper than", 10, 180, 1, "°", "Smooth facets: 180 = smooth everything; lower keeps more edges crisp"),
+              num("strength", "Rounding", 1, 60, 1, "", "Round off: how far the form rounds (passes)"),
+              flag("hideInput", "Hide the original"), metalParam()};
+  b.defaults = {{"input", std::string()}, {"mode", std::string("facets")}, {"levels", 2.0}, {"sharp", 60.0}, {"strength", 10.0}, {"hideInput", true}, {"metal", std::string("au18y")}};
+  b.out = Kind::Solid;
+  b.build = [](const Node& n, Ctx& c) {
+    std::string err;
+    auto in = c.input(n.str("input"), Kind::Solid, err);
+    if (!in) return fail("pick a solid (" + err + ")");
+    manifold::Manifold m = toManifold(in->solid);
+    if (m.Status() != manifold::Manifold::Error::NoError) return fail("not a closed solid: run Mesh Repair first");
+    const int levels = std::clamp(int(std::lround(n.num("levels"))), 1, 4);
+    manifold::Manifold sm;
+    if (n.str("mode") == "round") {
+      // fine enough to bend: about 0.25 mm edges at level 2, then rounded
+      const manifold::Box bb = m.BoundingBox();
+      const double size = std::max({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z});
+      Mesh fine = fromManifold(m.RefineToLength(std::max(0.05, size / (8.0 * levels))));
+      relax(fine, int(std::lround(n.num("strength"))), 0.5);
+      sm = toManifold(fine);
+    } else {
+      // a very coarse solid (a plain box) is split first: smoothing needs points to bend
+      const manifold::Box bb = m.BoundingBox();
+      const double size = std::max({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z});
+      if (m.NumTri() < 400) m = m.RefineToLength(size / 16);
+      sm = m.SmoothOut(n.num("sharp"), 0).Refine(levels + 1);
+    }
+    if (sm.Status() != manifold::Manifold::Error::NoError || sm.IsEmpty()) return fail("could not smooth this solid");
+    return metalOut(n, fromManifold(sm));
+  };
+  return b;
+}
+
 // Manufacturing: wax / resin sprues where you click, flared where they meet the piece
 BuilderDef sprue() {
   BuilderDef b{"sprue", "Sprue", "Manufacturing", "Click on the metal where each sprue goes (Enter to finish): casting sprues, flared at the piece"};

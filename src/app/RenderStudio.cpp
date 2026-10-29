@@ -684,6 +684,11 @@ QWidget* RenderStudio::buildProject() {
   preview_->addItem("Fast (half resolution)", 0.5);
   preview_->addItem("Sharp (full resolution)", 1.0);
   imf->addRow("Live view", preview_);
+  auto* denoise = new QCheckBox("Denoise (clean speckle in stones and shadows)");
+  denoise->setObjectName("studioDenoise");
+  denoise->setChecked(st.value("render/denoise", true).toBool());
+  connect(denoise, &QCheckBox::toggled, this, [this](bool on) { QSettings().setValue("render/denoise", on); changed(); });
+  imf->addRow("Denoiser", denoise);
   format_ = new QComboBox;
   format_->addItems({"PNG", "JPEG", "TIFF"});
   format_->setCurrentIndex(st.value("render/format", 0).toInt());

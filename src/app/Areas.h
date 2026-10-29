@@ -51,6 +51,7 @@ class ViewArea : public QFrame {
   QHBoxLayout* bar_ = nullptr;
   QHBoxLayout* body_ = nullptr;
   QWidget* sidebar_ = nullptr;
+  QWidget* grip_ = nullptr;  // the sidebar's draggable edge
   struct Overlay { QWidget* w; Qt::Alignment corner; QPoint margin; };
   std::vector<Overlay> overlays_;
 };

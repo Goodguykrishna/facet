@@ -195,6 +195,29 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
   auto* folded = new QCheckBox("Start with the command row folded (more room for the view)");
   folded->setChecked(prefs::startFolded());
   d->addRow("Command row", folded);
+  // Navigation (Blender's Preferences ▸ Navigation)
+  QFormLayout* nv = page("Navigation");
+  auto* orbitSpeed = new QComboBox;
+  for (auto [label, v] : std::vector<std::pair<const char*, double>>{{"Slow", 0.5}, {"Calm", 0.75}, {"Normal", 1.0}, {"Fast", 1.5}})
+    orbitSpeed->addItem(label, v);
+  orbitSpeed->setCurrentIndex(std::max(0, orbitSpeed->findData(s.value("nav/orbitSpeed", 0.75).toDouble())));
+  nv->addRow("Orbit speed", orbitSpeed);
+  auto* autoPersp = new QCheckBox("Orbiting a Top / Front / Right view turns it into a perspective view (Blender's Auto Perspective)");
+  autoPersp->setChecked(s.value("nav/autoPerspective", true).toBool());
+  nv->addRow("Auto perspective", autoPersp);
+  auto* momentum = new QCheckBox("Keep sliding after the fingers leave the trackpad");
+  momentum->setChecked(s.value("nav/momentum", false).toBool());
+  momentum->setToolTip("Off: the view stops exactly where you let go");
+  nv->addRow("Trackpad momentum", momentum);
+  auto* invertX = new QCheckBox("Invert left / right");
+  invertX->setChecked(s.value("nav/invertX", false).toBool());
+  auto* invertY = new QCheckBox("Invert up / down");
+  invertY->setChecked(s.value("nav/invertY", false).toBool());
+  nv->addRow("Orbit direction", invertX);
+  nv->addRow("", invertY);
+  auto* zoomCursor = new QCheckBox("Zoom towards the mouse position (otherwise towards the centre of the view)");
+  zoomCursor->setChecked(s.value("nav/zoomToMouse", true).toBool());
+  nv->addRow("Zoom", zoomCursor);
   // Prices
   QFormLayout* p = page("Prices");
   auto* note = new QLabel("Facet multiplies the exact metal weights and carats by these prices to show an <b>estimated value</b> "
@@ -281,6 +304,12 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
     if (!projPath->text().trimmed().isEmpty()) s.setValue("prefs/projectsFolder", projPath->text().trimmed());
     s.setValue("display/gemsWireOverlay", wire->isChecked());
     s.setValue("prefs/startFolded", folded->isChecked());
+    s.setValue("nav/orbitSpeed", orbitSpeed->currentData());
+    s.setValue("nav/autoPerspective", autoPersp->isChecked());
+    s.setValue("nav/momentum", momentum->isChecked());
+    s.setValue("nav/invertX", invertX->isChecked());
+    s.setValue("nav/invertY", invertY->isChecked());
+    s.setValue("nav/zoomToMouse", zoomCursor->isChecked());
     s.setValue("prefs/appearance", look->currentData());
     s.setValue("prefs/uiScale", uiScale->currentData());
     s.setValue("prefs/currency", cur->text().trimmed().isEmpty() ? QString("₹") : cur->text().trimmed());

@@ -1,5 +1,8 @@
 #include "Areas.h"
 
+#include <QMouseEvent>
+#include <QSettings>
+
 #include <QEvent>
 #include <QResizeEvent>
 #include <QHBoxLayout>
@@ -91,10 +94,56 @@ void ViewArea::addOverlay(QWidget* w, Qt::Alignment corner, QPoint margin) {
   placeOverlays();
 }
 
+namespace {
+// Blender's region edge: drag the sidebar's left edge to make it wider or narrower; drag it nearly shut and it
+// closes, drag the closed edge out and it opens again.
+class SideGrip : public QWidget {
+ public:
+  SideGrip(QWidget* side, ViewArea* area) : side_(side), area_(area) {
+    setObjectName("sideGrip");
+    setFixedWidth(5);
+    setCursor(Qt::SizeHorCursor);
+    setToolTip("Drag to resize the sidebar; drag it shut to hide it (N)");
+    setAttribute(Qt::WA_StyledBackground);
+  }
+
+ protected:
+  void mousePressEvent(QMouseEvent* e) override { x0_ = e->globalPosition().x(); w0_ = side_->isHidden() ? 0 : side_->width(); }
+  void mouseMoveEvent(QMouseEvent* e) override {
+    if (!(e->buttons() & Qt::LeftButton)) return;
+    const int w = int(w0_ - (e->globalPosition().x() - x0_));
+    if (w < 140) { if (!side_->isHidden()) { side_->hide(); changed(); } return; }
+    side_->setFixedWidth(std::min(w, 560));
+    if (side_->isHidden()) side_->show();
+    changed();
+  }
+  void mouseReleaseEvent(QMouseEvent*) override {
+    if (!side_->isHidden()) QSettings().setValue("ui/sidebarWidth", side_->width());
+  }
+
+ private:
+  void changed() {
+    QSettings().setValue("ui/sidebar", !side_->isHidden());
+    if (auto* h = qobject_cast<QWidget*>(side_->property("handle").value<QObject*>())) h->setVisible(side_->isHidden());  // the ‹ tab only while it is shut
+    area_->relayoutOverlays();
+  }
+  QWidget* side_;
+  ViewArea* area_;
+  double x0_ = 0;
+  int w0_ = 0;
+};
+}  // namespace
+
 void ViewArea::setSidebar(QWidget* w) {
   if (sidebar_) { body_->removeWidget(sidebar_); sidebar_->deleteLater(); }
+  if (grip_) { body_->removeWidget(grip_); grip_->deleteLater(); grip_ = nullptr; }
   sidebar_ = w;
-  if (w) body_->addWidget(w);
+  if (w) {
+    w->setFixedWidth(std::clamp(QSettings().value("ui/sidebarWidth", 260).toInt(), 140, 560));
+    grip_ = new SideGrip(w, this);
+    body_->addWidget(grip_);
+    body_->addWidget(w);
+  }
   placeOverlays();
 }
 

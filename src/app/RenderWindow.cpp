@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 #include <cmath>
 
+#include "LiveRender.h"
 #include "core/data.h"
 
 using facet::V3;
@@ -282,7 +283,8 @@ bool RenderWindow::run(std::vector<Job> jobs) {
   for (QPushButton* b : {renderBtn_, batchBtn_, turnBtn_}) b->setEnabled(false);
   stopBtn_->setEnabled(true);
   status_->setText(QString("Rendering %1 triangles…").arg(facet::render::triangleCount(*scene)));
-  worker_ = std::thread([this, scene, jobs] {
+  const bool clean = QSettings().value("render/denoise", true).toBool();
+  worker_ = std::thread([this, scene, jobs, clean] {
     QElapsedTimer t;
     t.start();
     for (size_t k = 0; k < jobs.size() && !cancel_; k++) {
@@ -298,6 +300,7 @@ bool RenderWindow::run(std::vector<Job> jobs) {
         tm.exposure = exposureTenths_ / 10.0;  // read live: the slider changes brightness while it renders
         facet::render::toneMap(acc, pass + 1, tm, rgb);
         img = QImage(rgb.data(), job.s.width, job.s.height, job.s.width * 3, QImage::Format_RGB888).copy();
+        if (clean) denoise(img, std::clamp(1.0 - std::log2(pass + 1.0) / 10, 0.15, 1.0));
         const qint64 ms = t.elapsed();
         QMetaObject::invokeMethod(this, [this, img, pass, job, ms, k, n = jobs.size()] {
           image_ = img;

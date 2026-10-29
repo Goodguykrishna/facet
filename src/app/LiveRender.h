@@ -9,6 +9,11 @@
 
 #include "render/Tracer.h"
 
+/** Edge-keeping noise removal (KeyShot's / Blender's denoiser, simplified): each pixel averages its neighbours that
+    look like it, so speckle in stones and soft shadows goes while facet edges stay. `strength` 0…1 (fewer passes:
+    more noise: more strength). */
+void denoise(QImage& img, double strength);
+
 class LiveRender : public QObject {
   Q_OBJECT
  public:

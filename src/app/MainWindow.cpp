@@ -256,12 +256,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   sr->setContentsMargins(6, 2, 8, 2);
   sr->setSpacing(10);
   sr->addWidget(viewBtn_);
-  osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Int;
+  osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Int | Viewport::Origin;
   for (auto [name, bit, tip] : std::vector<std::tuple<const char*, int, const char*>>{
            {"End", Viewport::End, "Curve and line ends"}, {"Near", Viewport::Near, "Anywhere on a curve"}, {"Mid", Viewport::Mid, "Middle of a segment"},
            {"Cen", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Int", Viewport::Int, "Where two curves cross"},
            {"Perp", Viewport::Perp, "Square off from the last point onto a curve"}, {"Tan", Viewport::Tan, "Touch a curve from the last point"},
-           {"Gem", Viewport::GemPt, "Gem centres"}}) {
+           {"Gem", Viewport::GemPt, "Gem centres"}, {"Origin", Viewport::Origin, "The world centre (0, 0, 0)"}}) {
     auto* cb = new QCheckBox(name);
     cb->setObjectName("snapKind");
     cb->setToolTip(QString("Object snap: ") + tip);
@@ -290,9 +290,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   cmdLine_ = new QLineEdit;
   cmdLine_->setObjectName("cmdLine");
   cmdLine_->setPlaceholderText("type a command, or a value while editing (size 9)");
+  cmdLine_->hide();  // / opens it
   connect(cmdLine_, &QLineEdit::returnPressed, this, [this] {
     const QString t = cmdLine_->text().trimmed();
     cmdLine_->clear();
+    cmdLine_->hide();
+    if (view_) view_->setFocus();
     if (!t.isEmpty()) cmdHistory_->appendPlainText("Command: " + t);
     runCommandLine(t);
   });
@@ -1367,6 +1370,7 @@ void MainWindow::buildCommands() {
   // MatrixGold's Mesh category and the Manufacturing tools
   add("meshRepair", "Mesh Repair", "meshRepair", "Mesh", "Repair", true, "Pick an imported mesh or scan: welded, broken faces removed, winding fixed, holes closed", b("meshRepair"));
   add("meshReduce", "Reduce Mesh", "meshReduce", "Mesh", "Repair", true, "Pick a solid: fewer triangles within a tolerance (smaller files)", b("meshReduce"));
+  add("meshSmooth", "Smooth / Subdivide", "meshSmooth", "Mesh", "Repair", true, "Pick a solid: facets become a smooth surface, sharp edges kept (Blender's Subdivision Surface)", b("meshSmooth"));
   add("meshCheck", "Check Mesh", "meshCheck", "Mesh", "Repair", true, "Is the selected mesh (or everything) a closed solid? Holes, open edges, pieces", [this] {
     const QStringList sel = doc_->selection();
     QStringList lines;
@@ -1485,7 +1489,7 @@ void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QStr
     Node* e = doc_->node(doc_->editing());
     t = e ? QString("<b>%1</b>  ·  adjust it in the panel or the view, then <b>Enter</b> to accept  ·  <b>Esc</b> to cancel").arg(qs(e->name)) : QString();
   }
-  promptLabel_->setText(t.isEmpty() ? QString("Command:") : t);
+  promptLabel_->setText(t.isEmpty() ? QString("Press <b>/</b> to type a command") : t);
   if (!t.isEmpty()) {  // MatrixGold's history: every prompt once
     QString plain = t;
     plain.remove(QRegularExpression("<[^>]*>"));
@@ -1697,6 +1701,12 @@ void MainWindow::cancelCommand() {
 }
 
 void MainWindow::escape() {
+  if (cmdLine_->isVisible()) {  // Esc first closes the command line, without cancelling what runs
+    cmdLine_->clear();
+    cmdLine_->hide();
+    if (view_) view_->setFocus();
+    return;
+  }
   const bool busy = pending_ || !drawType_.empty() || !placingNode_.isEmpty() || (view_ && view_->tool() != Viewport::Tool::Select);
   resetTool();
   if (!doc_->editing().isEmpty()) doc_->cancelEdit();
@@ -2105,6 +2115,19 @@ void MainWindow::buildTopMenus() {
   cmd(objectMenu_, "mirror");
   cmd(objectMenu_, "union");
   cmd(objectMenu_, "difference");
+  objectMenu_->addSeparator();
+  // Blender's Shade Smooth / Auto Smooth / Flat: how the metal's facets show in the 3D views (the metal itself is
+  // made smoother with Mesh ▸ Smooth / Subdivide)
+  auto shade = [this](double angle, const QString& what) {
+    QSettings().setValue("display/shadeAngle", angle);
+    for (auto* v : views_) v->refreshMeshes();
+    if (studio_) studio_->view()->refreshMeshes();
+    setPrompt(what);
+  };
+  objectMenu_->addAction(svgIcon("sphere"), "Shade Smooth", this, [shade] { shade(180, "Shade Smooth: the metal shows no facet edges"); });
+  objectMenu_->addAction(svgIcon("sphere"), "Shade Auto Smooth (30°)", this, [shade] { shade(30, "Shade Auto Smooth: smooth, edges sharper than 30° stay crisp"); });
+  objectMenu_->addAction(svgIcon("hexagon"), "Shade Flat", this, [shade] { shade(0, "Shade Flat: every facet shows"); });
+  objectMenu_->addAction(svgIcon("wave-sine"), "Smooth / Subdivide the Metal…", this, [this] { runBuilder("meshSmooth"); });
   objectMenu_->addSeparator();
   objectMenu_->addAction("Hide   H", this, [this] { doc_->setVisible(doc_->selection(), false); });
   objectMenu_->addAction("Show All   ⌥H", this, [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
@@ -3862,17 +3885,27 @@ bool MainWindow::eventFilter(QObject* o, QEvent* e) {
   return QMainWindow::eventFilter(o, e);
 }
 
+void MainWindow::openCommandLine() {
+  cmdLine_->show();
+  cmdLine_->setFocus();
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_Escape) { escape(); return; }
   if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { finishCommand(); return; }
   if (e->key() == Qt::Key_F5) { editSelected(); return; }
   if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !doc_->selection().isEmpty()) { doc_->removeNodes(doc_->selection()); return; }
-  // MatrixGold / Rhino: whatever you type that isn't a shortcut goes into the command line ("9", "size 9", "pipe")
+  // the command line stays out of the way: / opens it (type "pipe", "size 9"); a number typed while something is
+  // selected or a command runs goes straight in as its value ("9" Enter = finger size 9). Other keys never open it.
   const QString t = e->text();
-  if (!(e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && t.size() == 1 && t[0].isPrint() && !t[0].isSpace()) {
-    cmdLine_->setFocus();
-    cmdLine_->insert(t);
-    return;
+  if (!(e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && t.size() == 1) {
+    if (t == "/") { openCommandLine(); return; }
+    const bool number = t[0].isDigit() || t == "." || t == "-";
+    if (number && (pending_ || !doc_->selection().isEmpty() || !doc_->editing().isEmpty())) {
+      openCommandLine();
+      cmdLine_->insert(t);
+      return;
+    }
   }
   QMainWindow::keyPressEvent(e);
 }

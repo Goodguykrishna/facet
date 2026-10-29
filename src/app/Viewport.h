@@ -27,12 +27,13 @@ class Viewport : public QRhiWidget {
   enum class Shading { Material, Studio, Clay, Wireframe, Ghosted };
   enum class Tool { Select, Pick, Curve, Polyline, Line, Circle, Arc, Ellipse, Rectangle, Polygon, PlaceGems, PlaceProngs, Measure, Thickness, Angle, DimLinear, DimAngle, DimText };
   enum class ViewKind { Top, Front, Right, Perspective };
-  enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256 };
+  enum Osnap { End = 1, Mid = 2, Cen = 4, Quad = 8, Near = 16, GemPt = 32, Perp = 64, Tan = 128, Int = 256, Origin = 512 };
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { if (s != shading_) dirty_ = true; shading_ = s; update(); }  // dirty: the metal's edges are built only for the modes that show them
   Shading shading() const { return shading_; }
   int livePasses() const { return rtPass_; }
   /** Rendered shading reads the Render workspace's choices (the render/ settings); call after changing them. */
+  void refreshMeshes() { dirty_ = true; update(); }  // rebuild what is drawn (shading of the facets changed)
   void restartLive() { rtKey_.clear(); rtFor_ = nullptr; rtPass_ = 0; update(); }
   float fovY() const { return fovY_; }  // vertical field of view, degrees (lens)
   void setFovY(float deg) { fovY_ = std::clamp(deg, 4.f, 90.f); rtKey_.clear(); update(); }  // Rendered shading: passes shown so far (0 = not rendering)
@@ -46,6 +47,8 @@ class Viewport : public QRhiWidget {
   bool gemsAsWire() const { return gemWire_ || shading_ == Shading::Wireframe || shading_ == Shading::Ghosted; }
   void frameAll();
   void viewFrom(QVector3D dir);
+  void orbitDrag(QPointF d);
+  void zoomAt(QPointF at, float factor);  // dist × factor, keeping the point under `at` in place (Preferences: zoom to mouse)  // a mouse / trackpad orbit of d pixels (speed, direction, auto perspective from Preferences)
   /** Put the camera at `eye` looking at `target` (a saved camera). */
   void setCamera(QVector3D eye, QVector3D target) {
     const QVector3D d = eye - target;
@@ -196,7 +199,8 @@ class Viewport : public QRhiWidget {
   ViewKind kind_ = ViewKind::Perspective;
   bool parallel_ = false, ortho_ = false;
   QVector4D lastCam_{1e9f, 0, 0, 0};
-  int osnap_ = End | Mid | Cen | Quad | GemPt;
+  int osnap_ = End | Mid | Cen | Quad | GemPt | Origin;
+  QLabel* snapTag_ = nullptr;  // the snap's name next to the cursor ("Centre", "Origin")
 
   Document* doc_;
   QRhi* rhi_ = nullptr;

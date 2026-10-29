@@ -1133,6 +1133,32 @@ int main(int argc, char** argv) {
     // the ball is a 1152-triangle mesh: its flat faces sit up to ~0.1 mm inside the true sphere
     CHECK(r.stats.errors.empty() && std::fabs(rlo - 20) < 0.12 && std::fabs(rhi - 21) < 0.06 && vol > 95 && vol < 112, "Smart Flow: the design hugs the surface, its thickness kept");
   }
+  {  // Smooth / Subdivide: "round" takes a 10 mm cube towards a rounded block (less volume, many faces); "facets"
+     // keeps a flat-faced cube's form (nothing to smooth) and smooths a coarse ball towards the true sphere
+    Graph g;
+    auto mk2 = [](std::string id, std::string type, std::map<std::string, Value> over) { Node n{id, type, id, true, builder(type)->defaults}; for (auto& [k, v] : over) n.p[k] = v; return n; };
+    double corner = 0;  // furthest point from the centre: a cube's corner is 8.66 mm out
+    auto run = [&](Node in, std::map<std::string, Value> over, size_t& tris) {
+      over["input"] = std::string("c");
+      Result r = g.evaluate({in, mk2("m", "meshSmooth", over)});
+      for (auto& e : r.stats.errors) std::printf("  smooth error: %s\n", e.c_str());
+      for (auto& part : r.parts)
+        if (part.nodeId == "m") {
+          tris = part.mesh.tris();
+          corner = 0;
+          for (size_t i = 0; i + 2 < part.mesh.pos.size(); i += 3) corner = std::max(corner, std::sqrt(double(part.mesh.pos[i] * part.mesh.pos[i] + part.mesh.pos[i + 1] * part.mesh.pos[i + 1] + part.mesh.pos[i + 2] * part.mesh.pos[i + 2])));
+          return part.volume;
+        }
+      return 0.0;
+    };
+    const Node cube = mk2("c", "box", {{"sx", 10.0}, {"sy", 10.0}, {"sz", 10.0}, {"r", 0.0}});
+    size_t tRound = 0, tFacets = 0;
+    const double rounded = run(cube, {{"mode", std::string("round")}}, tRound);
+    const double cornerRound = corner;
+    const double facets = run(cube, {{"mode", std::string("facets")}}, tFacets);
+    std::printf("smooth: cube 1000 mm³ → round %.0f mm³ (%zu tris, corner %.2f mm out), facets %.0f mm³ (%zu tris, corner %.2f)\n", rounded, tRound, cornerRound, facets, tFacets, corner);
+    CHECK(tRound > 500 && std::fabs(rounded - 1000) < 30 && std::fabs(facets - 1000) < 15 && tFacets > 100 && cornerRound < 8.2 && corner > 8.5, "Smooth / Subdivide: Round off rounds the form at its weight; Smooth facets keeps it");
+  }
   {  // thickness colour map: a 10 mm ball is 10 mm through everywhere; a 1 mm plate reads 1 mm on its faces
     const auto ball = vertexThickness(fromManifold(manifold::Manifold::Sphere(5, 64)));
     double lo = 1e9, hi = 0;
