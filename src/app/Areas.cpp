@@ -46,11 +46,15 @@ QIcon areaIcon(const QString& what) {
 
 ViewArea::ViewArea(Viewport* v, QWidget* parent) : QFrame(parent), view_(v) {
   setObjectName("viewPane");
+  // set explicitly, so a view never forces the window bigger than the screen (Four Views, side-by-side views,
+  // full screen on a laptop): a narrow view clips its header and sidebar, like Blender, instead of growing the window
+  setMinimumSize(240, 180);
   auto* pv = new QVBoxLayout(this);
   pv->setContentsMargins(0, 0, 0, 0);
   pv->setSpacing(0);
   auto* head = head_ = new QWidget;
   head->setObjectName("viewHead");
+  head->setMinimumWidth(100);
   auto* hl = new QHBoxLayout(head);
   hl->setContentsMargins(4, 2, 4, 2);
   hl->setSpacing(2);

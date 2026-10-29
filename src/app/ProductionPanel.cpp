@@ -29,9 +29,12 @@ ProductionPanel::ProductionPanel(QWidget* parent) : QWidget(parent) {
   v->setContentsMargins(6, 6, 6, 6);
   auto* form = new QFormLayout;
   form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);  // a narrow panel puts the box under its label instead of cutting it off
   process_ = new QComboBox;
   for (auto& p : productionPresets()) process_->addItem(qs(p.process));
   process_->addItem("Custom");
+  process_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  process_->setMinimumContentsLength(10);
   process_->setToolTip("How the piece will be made. Each process starts from common bench limits; change any of them to match your caster or printer.");
   form->addRow("Process", process_);
   auto spin = [&](const QString& label, double lo, double hi, double step, int decimals, const QString& suffix, const QString& tip) {
@@ -58,7 +61,7 @@ ProductionPanel::ProductionPanel(QWidget* parent) : QWidget(parent) {
   v->addLayout(form);
   auto* caveat = new QLabel("Starting points from common bench practice, not certified values: confirm them with your caster or printer.");
   caveat->setWordWrap(true);
-  caveat->setStyleSheet("color: palette(mid); font-size: 11px;");
+  caveat->setObjectName("hint");
   v->addWidget(caveat);
   auto* run = new QPushButton("Check Design");
   run->setToolTip("Walls, prongs, beads and stones of the design as it is now, against these limits");

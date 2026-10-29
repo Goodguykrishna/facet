@@ -754,7 +754,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views", "Render"};
-constexpr int kDockStateVersion = 12;  // 12: Blender layout (Outliner + Properties only)  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 13;  // 13: panels saved while views could force the window past the screen are dropped  // 12: Blender layout (Outliner + Properties only)  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -780,7 +780,7 @@ void MainWindow::defaultDocks(const QString& ws) {
   D("history")->show();
   D("properties")->show();
   const int side = ws == "Four Views" || ws == "Production" ? 300 : std::clamp(int(width() * 0.175), 240, 320);
-  resizeDocks({D("history"), D("properties")}, {ws == "Production" ? 180 : 240, 760}, Qt::Vertical);
+  resizeDocks({D("history"), D("properties")}, {240, 760}, Qt::Vertical);
   resizeDocks({D("history")}, {side}, Qt::Horizontal);
   propsEd_->setCurrent(ws == "Stones" ? "library" : ws == "Production" ? "production" : "object");
 }
@@ -844,6 +844,15 @@ void MainWindow::applyWorkspace(const QString& name, bool storeFirst) {
   const QString k = wsKey(name);
   const QJsonObject saved = QJsonDocument::fromJson(st.value(k + "/layout").toByteArray()).object();
   areas_->load(saved.isEmpty() ? defaultLayout(name) : saved);
+  // several views share the window: their sidebars start closed (Blender's quad view), each with its ‹ tab / N
+  {
+    const auto all = areas_->areas();
+    for (size_t i = all.size() > 1 ? 0 : 1; i < all.size(); i++)
+      if (QWidget* sb = all[i]->sidebar()) {
+        sb->hide();
+        if (auto* h = qobject_cast<QWidget*>(sb->property("handle").value<QObject*>())) h->show();
+      }
+  }
   const QByteArray docks = st.value(k + "/docks").toByteArray();
   if (docks.isEmpty() || !restoreState(docks, kDockStateVersion)) defaultDocks(name);
   const QVariant open = st.value(k + "/ribbonOpen");

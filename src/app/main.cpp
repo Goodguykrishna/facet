@@ -232,6 +232,9 @@ QPushButton#foldHead { background: #2e2e33; color: #e9e6df; font-weight: 600; te
 QPushButton#foldHead:hover { color: #fff; }
 QPushButton#foldHead:checked { background: #2e2e33; color: #fff; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 QLabel#hint { color: #989898; }
+/* Blender's dropdowns: the list opens straight below the box (not macOS's list laid over it) */
+QComboBox { combobox-popup: 0; }
+QComboBox QAbstractItemView { background: #1d1d20; border: 1px solid #3a3a40; selection-background-color: #3d3320; selection-color: #f0d48a; outline: 0; padding: 2px; }
 QLabel#section { color: #989898; font-weight: 600; font-size: 11px; padding-top: 6px; }
 QLabel#listHeading { color: #989898; font-size: 10px; font-weight: 700; padding: 6px 4px 2px 4px; }
 QListWidget#gemLib { background: #1f1f22; border-radius: 5px; }
@@ -345,6 +348,7 @@ static void dragFrom(QWidget* v, QPointF a, QPointF b) {
 }
 #ifdef Q_OS_MACOS
 void quietMacBackground();  // QuietMac.mm
+void quietMacWindow(void* nsView);
 #endif
 
 static int selftest(MainWindow& w, const QString& shotDir) {
@@ -517,6 +521,9 @@ static int selftest(MainWindow& w, const QString& shotDir) {
   if (w.isActiveWindow()) {
     auto press = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier, const QString& txt = {}) {
       QWindow* win = w.windowHandle();
+      // the quiet test window sits invisible behind everything and is never made active by macOS (that would take
+      // the person's focus): Qt is told directly that it has the keyboard, so shortcuts reach it
+      if (!w.isActiveWindow()) QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(win, Qt::ActiveWindowFocusReason);
       if (qEnvironmentVariableIsSet("FACET_KEYDEBUG")) { QWidget* f = QApplication::focusWidget(); std::printf("    key %x focus=%s/%s parentWin=%s activeWin=%d\n", k, f ? f->metaObject()->className() : "none", f ? qPrintable(f->objectName()) : "", f && f->window() ? f->window()->metaObject()->className() : "-", int(w.isActiveWindow())); }
       if (!QWindowSystemInterface::handleShortcutEvent(win, 0, k, m, 0, 0, 0, txt))
         QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(win, QEvent::KeyPress, k, m, txt);
@@ -1886,6 +1893,31 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     check(got && lab.startsWith("Origin") && len(at) < 1e-9, "snapping: the world centre (origin) snaps and says so");
     v->setOsnap(Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Origin);
   }
+  {  // switching workspaces never resizes the window or needs more than a 13" laptop screen (full screen kept)
+    w.resize(1280, 760);
+    QApplication::processEvents();
+    const QSize was = w.size();
+    QString bad;
+    for (const QString& ws : {"Model", "Stones", "Production", "Four Views", "Render", "Model"}) {
+      w.applyWorkspace(ws);
+      QApplication::processEvents();
+      if (w.size() != was || w.minimumSizeHint().width() > 1280 || w.minimumSizeHint().height() > 760)
+        bad += QString(" %1: %2x%3 (min %4x%5)").arg(ws).arg(w.width()).arg(w.height()).arg(w.minimumSizeHint().width()).arg(w.minimumSizeHint().height());
+    }
+    std::printf("    workspaces at 1280x760:%s\n", bad.isEmpty() ? " window unchanged in every one" : qPrintable(bad));
+    check(bad.isEmpty(), "workspace tabs never resize the window (Four Views / Production fit a laptop, full screen stays)");
+    // dropdowns open below their box, like Blender's (not macOS's list laid over it)
+    QComboBox* mode = nullptr;
+    for (auto* c : w.findChildren<QComboBox*>("modeBox")) if (c->isVisible()) { mode = c; break; }
+    if (mode) {
+      mode->showPopup();
+      QApplication::processEvents();
+      QWidget* pop = mode->view() ? mode->view()->window() : nullptr;
+      const int top = pop ? pop->geometry().top() : -1, under = mode->mapToGlobal(QPoint(0, mode->height())).y();
+      mode->hidePopup();
+      check(pop && top >= under - 2, "Object Mode / Edit Mode list drops below the box");
+    }
+  }
   {  // the Render workspace: the top bar stays, the studio replaces everything under it
     w.resize(1440, 900);
     w.applyWorkspace("Render");
@@ -2403,6 +2435,8 @@ int main(int argc, char** argv) {
   QCommandLineOption selOpt("select", "Select a node id after loading (screenshot checks).", "id");
   cli.addOption(tplOpt);
   cli.addOption(selOpt);
+  QCommandLineOption wsOpt("workspace", "With --shot: switch to this workspace first (Model, Stones, Production, Four Views, Render).", "name");
+  cli.addOption(wsOpt);
   QCommandLineOption shot("shot", "Render one frame of the default design to <png> and quit (for automated checks).", "png");
   cli.addOption(shot);
   QCommandLineOption renderOpt("render", "Render the design from the main view into <png> and quit (renderer checks).", "png");
@@ -2423,19 +2457,22 @@ int main(int argc, char** argv) {
   cli.addOption(smokeOpt);
   QCommandLineOption perfOpt("perf", "Measure open, save, rebuild, UI stalls, frame times and memory against PERFORMANCE.md; writes <dir>/perf.json.", "dir");
   cli.addOption(perfOpt);
-  QCommandLineOption quietOpt("quiet", "With the automated checks: every window almost fully transparent, so nothing jumps around on the screen while they run.");
+  QCommandLineOption quietOpt("quiet", "With the automated checks: windows fully transparent, click-through and behind everything, so nothing shows or gets in the way.");
   cli.addOption(quietOpt);
   cli.addPositionalArgument("file", "Design to open (.facet)");
   cli.process(app);
   // the checks still draw through the GPU (an off-screen platform has none), the windows just can't be seen
   struct Invisible : QObject {
     bool eventFilter(QObject* o, QEvent* e) override {
-      // not 0: macOS lets clicks fall through a fully transparent window. Set again once macOS has made the real
-      // window (set at Show alone, it was lost and the test window showed fully)
+      // set again once macOS has made the real window (set at Show alone it was lost and the window showed)
       if (e->type() == QEvent::Show || e->type() == QEvent::WindowActivate || e->type() == QEvent::Expose)
-        if (auto* wd = qobject_cast<QWidget*>(o); wd && wd->isWindow() && wd->windowOpacity() > 0.03) {
-          wd->setWindowOpacity(0.02);
-          QTimer::singleShot(0, wd, [wd] { wd->setWindowOpacity(0.02); });
+        if (auto* wd = qobject_cast<QWidget*>(o); wd && wd->isWindow()) {
+#ifdef Q_OS_MACOS
+          quietMacWindow(reinterpret_cast<void*>(wd->winId()));  // transparent, click-through, behind everything
+          QTimer::singleShot(0, wd, [wd] { quietMacWindow(reinterpret_cast<void*>(wd->winId())); });
+#else
+          if (wd->windowOpacity() > 0.03) wd->setWindowOpacity(0.0);
+#endif
         }
       return false;
     }
@@ -2522,6 +2559,13 @@ int main(int argc, char** argv) {
     if (cli.isSet(sizeOpt)) {  // the window at this size (layout checks at 1280 x 800 and the like)
       const QStringList wh = cli.value(sizeOpt).split('x');
       if (wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());
+    }
+    if (cli.isSet(wsOpt)) {
+      const QSize before = w.size();
+      w.applyWorkspace(cli.value(wsOpt));
+      QApplication::processEvents();
+      std::printf("workspace %s: window %dx%d -> %dx%d, minimum %dx%d\n", qPrintable(cli.value(wsOpt)), before.width(), before.height(), w.width(), w.height(),
+                  w.minimumSizeHint().width(), w.minimumSizeHint().height());
     }
     auto* timer = new QTimer(&w);
     QObject::connect(timer, &QTimer::timeout, &w, [&w, out, timer] {

@@ -1,6 +1,7 @@
 // Blender's interface around MatrixGold's functions: the top bar, the 3D view's header / toolbar / gizmo / sidebar,
 // the area headers of the Outliner and Properties editors, Quick Favorites and the status bar's mouse hints.
 #include <QAbstractButton>
+#include <QEvent>
 #include <QActionGroup>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -166,8 +167,46 @@ void MainWindow::decorateArea(ViewArea* a) {
   });
   bar->addWidget(mode);
   bar->addSpacing(4);
+  // View / Select / Add / Object; in a narrow view they fold into one ≡ menu (Blender's collapsed menus) instead
+  // of squeezing into "S…t"
+  std::vector<QToolButton*> menus;
+  auto* burger = headerButton("headerMenu", svgIcon("dots-vertical", QColor(220, 220, 220)), {}, "Menus: View, Select, Add, Object");
+  burger->setPopupMode(QToolButton::InstantPopup);
+  auto* all = new QMenu(burger);
   for (auto [m, t] : std::vector<std::pair<QMenu*, const char*>>{{viewMenu_, "View"}, {selectMenu_, "Select"}, {addMenu_, "Add"}, {objectMenu_, "Object"}})
-    if (m) bar->addWidget(menuButtonFor(m, t));
+    if (m) {
+      auto* b = menuButtonFor(m, t);
+      bar->addWidget(b);
+      menus.push_back(b);
+      all->addMenu(m)->setText(t);
+    }
+  burger->setMenu(all);
+  burger->hide();
+  bar->addWidget(burger);
+  struct Fold : QObject {
+    std::vector<QToolButton*> menus;
+    QToolButton* burger;
+    QWidget* mode;
+    QToolButton* snap = nullptr;
+    bool eventFilter(QObject* o, QEvent* e) override {
+      if (e->type() == QEvent::Resize) {
+        const int w = static_cast<QWidget*>(o)->width();
+        const bool narrow = w < 900;
+        for (auto* b : menus) b->setVisible(!narrow);
+        burger->setVisible(narrow);
+        const bool compact = w < 760;  // half a laptop screen: the mode box shows its icon, Snap its magnet only
+        mode->setMaximumWidth(compact ? 44 : QWIDGETSIZE_MAX);
+        if (snap) snap->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+      }
+      return false;
+    }
+  };
+  auto* fold = new Fold;
+  fold->menus = menus;
+  fold->burger = burger;
+  fold->mode = mode;
+  fold->setParent(a);
+  a->installEventFilter(fold);
   bar->addStretch(1);
   // snapping (Blender's magnet) and the gumball (Blender's gizmos)
   auto* magnet = headerButton("headerToggle", svgIcon("magnet", QColor(220, 220, 220)), {}, "Snap to objects (ends, middles, centres, gems…)");
@@ -178,6 +217,7 @@ void MainWindow::decorateArea(ViewArea* a) {
   magnet->setText("Snap");
   magnet->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   magnet->setProperty("pill", "left");
+  fold->snap = magnet;
   bar->addWidget(magnet);
   auto* snapMore = menuButtonFor(snapMenu_, {});
   snapMore->setObjectName("headerPillDrop");  // joined to the magnet, like Blender's snap target menu
