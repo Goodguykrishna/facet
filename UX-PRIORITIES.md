@@ -44,3 +44,12 @@ Gem List on Curve · Offset on Surface / Isocurve · Pull to Rail · Dynamic Pro
 
 A selftest step that does what a person does (real clicks and keys), and a screenshot looked at by eye at
 1440 × 900, before it counts as done.
+
+## Status (2026-10-29, local build, not uploaded)
+
+Done and tested: P0 1–5 (recovery in the splash · command banner with Done / Cancel / fixes · Gem Library
+actions first, double-click adds · sidebar handle · Blender + MatrixGold mouse, right-click menu), P1 6
+(Facet palette: graphite + gold), P1 7 (one rendered icon family: 40 more icons; Ring Rail Support and Ring
+Resizer still plain), P1 8 at 1280 × 800 (status hints give way; nothing else cut off).
+
+Next: P1 9 (Properties: main values first), then the P2 MatrixGold list in order.
