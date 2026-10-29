@@ -111,6 +111,7 @@ QWidget* MainWindow::areaHeader(const QString& kind) {
     auto* m = new QMenu(mode);
     m->addAction(svgIcon("list-tree"), "Dynamic Commands", this, [this, mode] { outlinerStack_->setCurrentIndex(0); mode->setText("Dynamic Commands"); });
     m->addAction(svgIcon("stack-2"), "Layers", this, [this, mode] { outlinerStack_->setCurrentIndex(1); mode->setText("Layers"); });
+    m->addAction(svgIcon("folder"), "Projects", this, [this, mode] { outlinerStack_->setCurrentIndex(2); mode->setText("Projects"); projects_->refresh(); });
     mode->setMenu(m);
     h->addWidget(mode);
     h->addStretch();

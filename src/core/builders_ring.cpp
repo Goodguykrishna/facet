@@ -53,7 +53,7 @@ BuilderDef bangleRail() {
 // head nests into it when they are worn together
 BuilderDef matchingBand() {
   BuilderDef b{"matchingBand", "Matching Band", "Ring", "Pick the ring rail and the engagement ring: a band that sits beside it, shaped around its head"};
-  b.params = {ref("rail", "Ring rail", Kind::Curve), ref("target", "Engagement ring parts", Kind::Solid, true), pick("side", "Side", {{"right", "Right (+Y)"}, {"left", "Left (−Y)"}}),
+  b.params = {ref("rail", "Ring rail", Kind::Curve, false, true), ref("target", "Engagement ring parts", Kind::Solid, true), pick("side", "Side", {{"right", "Right (+Y)"}, {"left", "Left (−Y)"}}),
               pick("profile", "Profile", opts(profiles())), num("width", "Width", 1, 8, 0.05, "mm"), num("height", "Thickness", 0.8, 6, 0.05, "mm"),
               num("gap", "Gap to the ring", 0, 1.5, 0.02, "mm"), metalParam()};
   b.defaults = {{"rail", std::string()}, {"target", std::string()}, {"side", std::string("right")}, {"profile", std::string("comfort")}, {"width", 2.2}, {"height", 1.7},
@@ -257,7 +257,7 @@ BuilderDef sweep2() {
 // Bypass (the two ends pass each other). Sizes stay when the style changes.
 BuilderDef shank() {
   BuilderDef b{"shank", "Shank", "Ring", "Pick a ring rail: a whole shank, plain, cathedral, split or bypass"};
-  b.params = {ref("rail", "Ring rail", Kind::Curve),
+  b.params = {ref("rail", "Ring rail", Kind::Curve, false, true),
               pick("style", "Style", {{"plain", "Plain"}, {"cathedral", "Cathedral"}, {"split", "Split shank"}, {"bypass", "Bypass"}}),
               pick("profile", "Profile", opts(profiles())),
               num("topW", "Width at top", 0.8, 20, 0.05, "mm"), num("botW", "Width at bottom", 0.8, 20, 0.05, "mm"),
@@ -343,7 +343,7 @@ BuilderDef shank() {
 
 BuilderDef gemOnRail() {
   BuilderDef b{"gemOnRail", "Gem on Ring Rail", "Ring", "Pick the ring rail; the gem sits above 12 o'clock"};
-  b.params = {ref("rail", "Ring rail", Kind::Curve)};
+  b.params = {ref("rail", "Ring rail", Kind::Curve, false, true)};
   for (auto& p : gemParams()) b.params.push_back(p);
   for (auto& p : {num("count", "Count", 1, 15, 1), num("spacing", "Spacing", 0, 5, 0.05, "mm"), num("zOffset", "Z offset", -5, 15, 0.05, "mm", "Rail to culet"),
                   num("rotation", "Rotation", -180, 180, 1, "°"), flag("autoSeat", "Cut seat in metal", "Cut a seat for the stone in any metal it touches")})

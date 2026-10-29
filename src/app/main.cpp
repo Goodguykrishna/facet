@@ -19,6 +19,7 @@
 #include <QLayout>
 #include <array>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QTableWidget>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -1762,6 +1763,18 @@ int runAudit(MainWindow& w, const QString& dir) {
   g << QString("render:%1 %2").arg(w.renderWin_ && w.renderWin_->isVisible()).arg(w.renderWin_ ? w.renderWin_->passesDone() : -1);
   g << QString("gemWire:%1").arg(!w.views_.empty() && w.views_[0]->gemWire());
   if (auto* rb = w.findChild<Ribbon*>()) g << "ribbonTab:" + rb->currentTab() + (rb->folded() ? " folded" : "");
+  {  // Blender's shell: folded panels, sidebar and its tab, toolbar tool and visibility, Outliner mode, shading per view
+    QString ui;
+    for (auto* f : w.findChildren<FoldPanel*>()) ui += f->isOpen() ? "o" : "c";
+    for (auto* sb : w.findChildren<SideBar*>()) ui += QString(" side%1:%2").arg(sb->isVisible()).arg(sb->current());
+    for (auto* t : w.findChildren<ToolStrip*>()) ui += QString(" tools%1:%2").arg(t->isVisible()).arg(t->active());
+    if (auto* os = w.findChild<QStackedWidget*>("outlinerStack")) ui += QString(" outliner:%1").arg(os->currentIndex());
+    for (auto* v : w.findChildren<Viewport*>()) ui += QString(" shade:%1").arg(int(v->shading()));
+    if (auto* h = w.findChild<QPlainTextEdit*>("cmdHistory")) ui += QString(" info:%1").arg(h->document()->characterCount());
+    for (auto* b : w.findChildren<QToolButton*>("timerBtn")) ui += QString(" timer:%1").arg(b->isChecked());
+    g << "ui:" + ui;
+    g << "job:" + QString::fromUtf8(QJsonDocument(w.document()->job()).toJson(QJsonDocument::Compact));
+  }
   g << "workspace:" + w.workspace() + " of " + w.workspaceNames().join(",");
   if (auto* pp = w.productionPanel())
     g << QString("production:%1 rows %2").arg(pp->hasCurrentReport() ? pp->report()->fails() * 1000 + pp->report()->warnings() : -1).arg(pp->rowCount());
@@ -1974,7 +1987,8 @@ int runAudit(MainWindow& w, const QString& dir) {
     for (auto* b : w.findChildren<QAbstractButton*>()) {
       QWidget* dk = nullptr;  // buttons on a dock tab behind another tab count too (raised before the click)
       for (QWidget* o = b->parentWidget(); o && !dk; o = o->parentWidget()) if (qobject_cast<QDockWidget*>(o)) dk = o;
-      bool skip = !b->isVisibleTo(dk ? dk : static_cast<QWidget*>(&w)) || !b->isEnabled() || b->objectName().startsWith("qt_") ||
+      bool skip = (dk && !dk->isVisible()) ||  // a panel the layout keeps closed (MatrixGold's left column: its tools have Blender homes now)
+                  !b->isVisibleTo(dk ? dk : static_cast<QWidget*>(&w)) || !b->isEnabled() || b->objectName().startsWith("qt_") ||
                   QString(b->metaObject()->className()) == "QLineEditIconButton";  // Qt's own clear button inside a search box
       for (QObject* o = b; o && !skip; o = o->parent()) skip = o->objectName() == "ribbon";  // pass 1 covered the ribbon
       if (skip) continue;

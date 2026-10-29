@@ -520,6 +520,8 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   outlinerStack_->addWidget(histBox);
   layerDock->setWidget(new QWidget);
   outlinerStack_->addWidget(layers_);
+  projDock->setWidget(new QWidget);
+  outlinerStack_->addWidget(projects_);  // MatrixGold's Projects (job bags, search): the Outliner's third display mode
   histDock->setWidget(outlinerStack_);
   for (auto* d : {histDock, propDock, quickDock, projDock, recentDock, layerDock, displayDock}) {
     docks_[d->objectName()] = d;
@@ -1481,6 +1483,10 @@ void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QStr
 bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
   Kind k = doc_->kindOf(n);
   if (pd.closed && doc_->result().openCurves.count(n.id)) return false;
+  if (pending_ && pending_->type == "sweep2" && pd.key == "rail2")  // Sweep 2: the second rail closed or open like the first
+    if (auto it = pending_->params.find("rail"); it != pending_->params.end())
+      if (auto* first = std::get_if<std::string>(&it->second))
+        if (*first == n.id || doc_->result().openCurves.count(*first) != doc_->result().openCurves.count(n.id)) return false;
   if (pd.accepts == Kind::None) return k == Kind::Curve || k == Kind::Solid || k == Kind::Gems;
   if (pd.accepts == Kind::Solid && k == Kind::Gems)  // stones that carry their own metal (halo, pavé) count as a solid
     for (auto& p : doc_->result().parts) if (p.nodeId == n.id && p.role == Part::Metal) return true;
@@ -1594,7 +1600,10 @@ void MainWindow::onPicked(const QString& id) {
   Node* n = doc_->node(id);
   if (!n || !fits(*n, pd)) {
     const bool open = pd.closed && doc_->result().openCurves.count(n ? n->id : std::string());
-    setPrompt(open ? "That curve is open: click a closed curve (circle, ellipse, closed curve…)" : "That object can't be used here: click " + qs(pd.label).toLower());
+    if (p.type == "sweep2" && pd.key == "rail2" && n && doc_->kindOf(*n) == Kind::Curve)
+      setPrompt("Sweep 2: the second rail must be closed if the first is, or open if the first is open (and not the same curve)");
+    else
+      setPrompt(open ? "That curve is open: click a closed curve (circle, ellipse, closed curve…)" : "That object can't be used here: click " + qs(pd.label).toLower());
     return;
   }
   for (auto& [k, v] : p.params)  // e.g. the main solid of a boolean can't also be one of its tools
