@@ -48,6 +48,10 @@ class Viewport : public QRhiWidget {
   void frameAll();
   void viewFrom(QVector3D dir);
   void orbitDrag(QPointF d);
+  bool typingTool() const;           // a drawing tool that takes typed coordinates / distances
+  bool applyTyped(QString* why);     // place the point the typed text gives (Matrix 9 keyboard entry)
+  void showTag(const QString& text);  // a small label by the cursor (typed text, snap name)
+  QString typedText() const { return typed_; }
   void zoomAt(QPointF at, float factor);  // dist × factor, keeping the point under `at` in place (Preferences: zoom to mouse)  // a mouse / trackpad orbit of d pixels (speed, direction, auto perspective from Preferences)
   /** Put the camera at `eye` looking at `target` (a saved camera). */
   void setCamera(QVector3D eye, QVector3D target) {
@@ -189,6 +193,7 @@ class Viewport : public QRhiWidget {
   bool snapCore(QPointF m, facet::V3& out, QString& label);
   std::shared_ptr<const facet::Result> snapFor_;  // held, not a raw address: a new result can reuse a freed one's address
   QString snapLabel_;
+  void addPoint(const facet::V3& q);  // a drawing tool's next point (click or typed)
   facet::V3 measureA_{}, measureB_{};
   std::vector<facet::V3> markFail_, markWarn_;
   double wallLimit_ = 0.6;

@@ -74,6 +74,7 @@ Viewport::Viewport(Document* doc, QWidget* parent) : QRhiWidget(parent), doc_(do
 
 void Viewport::setTool(Tool t) {
   tool_ = t;
+  typed_.clear();
   if (snapTag_) snapTag_->hide();
   pts_.clear();
   drag_ = Handle::None;
@@ -1395,7 +1396,8 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
       snapTag_->move(int(q.x()) + 14, int(q.y()) + 12);
       snapTag_->show();
       snapTag_->raise();
-    } else snapTag_->hide();
+    } else if (typed_.isEmpty()) snapTag_->hide();
+    if (!typed_.isEmpty()) showTag(QString::fromUtf8("⌨ ") + typed_ + "   Enter");  // what is being typed follows the cursor
     update();
   } else if (button_ == Qt::NoButton) {
     if (int vi = ctrlHandleAt(mouse_); vi != vpHot_) { vpHot_ = vi; setCursor(vi >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor); update(); }
@@ -1597,17 +1599,81 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
           break;
         }
       }
-      pts_.push_back(q);
-      const size_t need = tool_ == Tool::Arc || tool_ == Tool::DimLinear || tool_ == Tool::DimAngle ? 3 : tool_ == Tool::DimText ? 1
-                          : (tool_ == Tool::Curve || tool_ == Tool::Polyline) ? 0 : 2;
-      if (need && pts_.size() >= need) {
-        auto pts = pts_;
-        pts_.clear();
-        emit drawn(tool_, pts, cplane());
-      }
-      update();
+      addPoint(q);
     }
   }
+}
+
+void Viewport::addPoint(const V3& q) {
+  pts_.push_back(q);
+  const size_t need = tool_ == Tool::Arc || tool_ == Tool::DimLinear || tool_ == Tool::DimAngle ? 3 : tool_ == Tool::DimText ? 1
+                      : (tool_ == Tool::Curve || tool_ == Tool::Polyline) ? 0 : 2;
+  if (need && pts_.size() >= need) {
+    auto pts = pts_;
+    pts_.clear();
+    emit drawn(tool_, pts, cplane());
+  }
+  update();
+}
+
+bool Viewport::typingTool() const {
+  return tool_ == Tool::Curve || tool_ == Tool::Polyline || tool_ == Tool::Line || tool_ == Tool::Circle || tool_ == Tool::Arc ||
+         tool_ == Tool::Ellipse || tool_ == Tool::Rectangle || tool_ == Tool::Polygon || tool_ == Tool::Measure || tool_ == Tool::DimLinear;
+}
+
+// Matrix 9 / Rhino from the keyboard while drawing: "x,y" a point on the drawing plane, "x,y,z" a point in space,
+// "@dx,dy" from the last point, a single number a radius / length from the last point towards the cursor,
+// "d" before it a diameter. Returns false (with why) when the text can't be used yet.
+bool Viewport::applyTyped(QString* why) {
+  QString t = typed_.trimmed().toLower();
+  typed_.clear();
+  showTag({});
+  if (t.isEmpty()) return false;
+  const Frame pf = planeFrame(cplane().toStdString(), {0, 0, 0});
+  const bool rel = t.startsWith('@');
+  if (rel) t.remove(0, 1);
+  const bool dia = t.startsWith('d');
+  if (dia) t.remove(0, 1);
+  const QStringList parts = t.split(QRegularExpression("[,;\\s]+"), Qt::SkipEmptyParts);
+  std::vector<double> v;
+  for (const QString& p : parts) {
+    bool ok = false;
+    const double x = p.toDouble(&ok);
+    if (!ok) { if (why) *why = "Type numbers: 0,0 for a point, 8.65 for a radius / length, d17.3 for a diameter, @2,0 from the last point"; return false; }
+    v.push_back(x);
+  }
+  V3 q;
+  if (v.size() >= 2) {
+    const V3 off = v.size() >= 3 ? V3{v[0], v[1], v[2]} : pf.x * v[0] + pf.y * v[1];
+    if (rel && pts_.empty()) { if (why) *why = "@ means from the last point: place a first point"; return false; }
+    q = rel ? pts_.back() + off : off;
+  } else if (v.size() == 1) {
+    if (pts_.empty()) { if (why) *why = "First the point: type x,y (e.g. 0,0) or click"; return false; }
+    const V3 base = pts_.back();
+    V3 dir = hoverOk_ ? hover_ - base : V3{0, 0, 0};
+    dir = dir - pf.z * dot(dir, pf.z);  // along the drawing plane
+    if (len(dir) < 1e-9) dir = pf.x;
+    const double d = dia ? v[0] / 2 : v[0];
+    if (d <= 0 && tool_ == Tool::Circle) { if (why) *why = "A radius must be more than 0"; return false; }
+    q = base + norm(dir) * d;
+  } else return false;
+  addPoint(q);
+  return true;
+}
+
+void Viewport::showTag(const QString& text) {
+  if (!snapTag_) {
+    snapTag_ = new QLabel(this);
+    snapTag_->setObjectName("snapTag");
+    snapTag_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    snapTag_->setStyleSheet("QLabel { background: rgba(20,20,22,220); color: #ffd84a; border: 1px solid #c9a24a; border-radius: 3px; padding: 1px 5px; font-size: 11px; }");
+  }
+  if (text.isEmpty()) { snapTag_->hide(); return; }
+  snapTag_->setText(text);
+  snapTag_->adjustSize();
+  snapTag_->move(int(mouse_.x()) + 14, int(mouse_.y()) + 12);
+  snapTag_->show();
+  snapTag_->raise();
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) {
@@ -1630,6 +1696,24 @@ void Viewport::keyPressEvent(QKeyEvent* e) {
     if (k == Qt::Key_Backspace) { typed_.chop(1); modalUpdate(true); return; }
     if (k == Qt::Key_G || k == Qt::Key_R || k == Qt::Key_S) { const char nk = char(k); modalEnd(false); startModal(nk); return; }
     return;
+  }
+  if (typingTool()) {  // numbers typed while drawing (Matrix 9): shown by the cursor, Enter places the point
+    const QString t = e->text();
+    const bool numChar = t.size() == 1 && (t[0].isDigit() || QString(".,-@dD ").contains(t[0]));
+    if (numChar && !(e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
+      typed_ += t;
+      showTag(QString::fromUtf8("⌨ ") + typed_ + "   Enter");
+      return;
+    }
+    if (!typed_.isEmpty()) {
+      if (e->key() == Qt::Key_Backspace) { typed_.chop(1); showTag(typed_.isEmpty() ? QString() : QString::fromUtf8("⌨ ") + typed_ + "   Enter"); return; }
+      if (e->key() == Qt::Key_Escape) { typed_.clear(); showTag({}); return; }
+      if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+        QString why;
+        if (!applyTyped(&why) && !why.isEmpty()) emit modalInfo(why);
+        return;
+      }
+    }
   }
   if (e->key() == Qt::Key_Escape) {
     if (tool_ != Tool::Select) { pts_.clear(); emit cancelTool(); update(); return; }
@@ -1679,6 +1763,8 @@ void Viewport::zoomAt(QPointF at, float factor) {
 bool Viewport::event(QEvent* e) {
   if (e->type() == QEvent::ShortcutOverride && (modal_ || tool_ != Tool::Select)) {  // G/R/S keys and drawing tools see X/Y/Z, digits, Enter, Esc first
     auto* k = static_cast<QKeyEvent*>(e);
+    const QString t = k->text();
+    if (typingTool() && t.size() == 1 && (t[0].isDigit() || QString(".,-@dD ").contains(t[0])) && !(k->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) { e->accept(); return true; }
     if (modal_ || k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter || k->key() == Qt::Key_Escape || k->key() == Qt::Key_Backspace) { e->accept(); return true; }
   }
   if (e->type() == QEvent::NativeGesture) {

@@ -1214,9 +1214,9 @@ void MainWindow::buildCommands() {
   add("signet", "Signet Ring", "ringRail", "Tools", "Shank", false, "Flat-top signet / award ring", b("signet"));
   add("scoop", "Scoop", "scoop", "Tools", "Shank", true, "Hollow out the inside to save metal", b("scoop"));
   // CURVES
-  add("drawnCurve", "Curve", "drawnCurve", "Curve", "Draw", true, "Click points for a smooth curve", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve: click the first point again to close"); });
+  add("drawnCurve", "Curve", "drawnCurve", "Curve", "Draw", true, "Click points for a smooth curve", [this] { startDraw(Viewport::Tool::Curve, "drawnCurve", "Click points for a smooth curve (or type x,y Enter for each): click the first point again to close"); });
   add("polyline", "Polyline", "polyline", "Curve", "Draw", false, "Click points for straight segments", [this] { startDraw(Viewport::Tool::Polyline, "drawnCurve", "Click points for a polyline: click the first point again to close"); });
-  add("line", "Line", "line", "Curve", "Draw", false, "Two clicks", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end"); });
+  add("line", "Line", "line", "Curve", "Draw", false, "Two clicks", [this] { startDraw(Viewport::Tool::Line, "line", "Click the start, then the end  ·  or type 0,0 Enter, then a length (12 Enter) or a point (@12,0 Enter)"); });
   add("circle", "Circle", "circle", "Curve", "Draw", true, "Centre, then radius", b("circle"));
   add("arc", "Arc", "arc", "Curve", "Draw", false, "Centre, start, end", b("arc"));
   add("ellipse", "Ellipse", "ellipse", "Curve", "Draw", false, "Centre, then a corner", b("ellipse"));
@@ -1578,9 +1578,9 @@ void MainWindow::startDraw(Viewport::Tool tool, const std::string& type, const Q
 void MainWindow::runBuilder(const std::string& type, std::map<std::string, Value> preset) {
   static const std::map<std::string, std::pair<Viewport::Tool, QString>> draw = {
       {"drawnCurve", {Viewport::Tool::Curve, "Click points for a smooth curve: click the first point again to close"}},
-      {"circle", {Viewport::Tool::Circle, "Click the centre, then the radius"}},
-      {"ellipse", {Viewport::Tool::Ellipse, "Click the centre, then a corner"}},
-      {"rectangle", {Viewport::Tool::Rectangle, "Click one corner, then the opposite corner"}},
+      {"circle", {Viewport::Tool::Circle, "Click the centre, then the radius  ·  or type it: 0,0 Enter, then 8.65 Enter (d17.3 Enter = diameter)"}},
+      {"ellipse", {Viewport::Tool::Ellipse, "Click the centre, then a corner  ·  or type x,y Enter, then x,y Enter"}},
+      {"rectangle", {Viewport::Tool::Rectangle, "Click one corner, then the opposite corner  ·  or type 0,0 Enter, then @10,6 Enter"}},
       {"polygon", {Viewport::Tool::Polygon, "Click the centre, then a corner"}},
       {"arc", {Viewport::Tool::Arc, "Click the centre, the start, then the end"}},
       {"line", {Viewport::Tool::Line, "Click the start, then the end"}},

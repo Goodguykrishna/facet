@@ -1874,6 +1874,45 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QApplication::sendEvent(&w, &esc);
     check(stayedHidden && opened && cmd && !cmd->isVisible(), "command line: hidden, / opens it, Esc closes it, other keys leave it alone");
+    // Matrix 9 from the keyboard: Circle, 0,0 Enter, d17.3 Enter (no mouse); Line, 0,0 Enter, @12,0 Enter
+    auto typeIn = [&](const QString& text) {
+      for (QChar ch : text) {
+        const int key = ch == ',' ? Qt::Key_Comma : ch == '.' ? Qt::Key_Period : ch == '@' ? Qt::Key_At : ch == 'd' ? Qt::Key_D : ch == '-' ? Qt::Key_Minus : Qt::Key_0 + ch.digitValue();
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(ch));
+        QApplication::sendEvent(v, &press);
+      }
+      QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(v, &ret);
+      waitIdle(w);
+    };
+    {
+      v->setViewKind(Viewport::ViewKind::Top);
+      const size_t n0 = d->nodes().size();
+      w.runBuilder("circle");
+      v->setFocus();
+      typeIn("0,0");
+      typeIn("d17.3");
+      const bool made = d->nodes().size() == n0 + 1 && d->nodes().back().type == "circle";
+      const double dia = made ? d->nodes().back().num("d") : 0, cx = made ? d->nodes().back().num("cx") : 99;
+      std::printf("    typed circle: %s, Ø %.3f at x %.3f\n", made ? "made" : "NOT made", dia, cx);
+      check(made && std::fabs(dia - 17.3) < 1e-6 && std::fabs(cx) < 1e-9, "keyboard: Circle, 0,0 Enter, d17.3 Enter makes a Ø17.3 circle at the centre");
+      w.escape();
+      d->acceptEdit();
+      w.runBuilder("line");
+      v->setFocus();
+      typeIn("0,0");
+      typeIn("@12,0");
+      waitIdle(w);
+      bool lineOk = false;
+      for (auto& part : d->result().parts)
+        if (part.nodeId == d->nodes().back().id && part.lines.size() >= 6) {
+          const auto& L = part.lines;
+          lineOk = std::fabs(std::hypot(L[L.size() - 3] - L[0], L[L.size() - 2] - L[1]) - 12) < 1e-3;
+        }
+      check(d->nodes().back().type == "line" && lineOk, "keyboard: Line, 0,0 Enter, @12,0 Enter draws a 12 mm line");
+      w.escape();
+      d->acceptEdit();
+    }
     // trackpad: a two-finger swipe in the Right view orbits into perspective (Blender), the slide after lifting is ignored
     v->setViewKind(Viewport::ViewKind::Right);
     const QPointF mid(v->width() / 2.0, v->height() / 2.0);

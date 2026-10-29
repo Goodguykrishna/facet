@@ -67,9 +67,19 @@ QIcon svgIcon(const QString& name, const QColor& color, bool onView);
 
 static QPixmap builderPixmap(const std::string& type, QColor ink, bool record);
 static QIcon renderedIcon(const std::string& key);
+// Facet's own drawn command icon (tools/make-cmd-icons.py), if there is one for this key
+static QIcon drawnIcon(const std::string& key) {
+  static const std::map<std::string, std::string> alias{{"outsideRingRail", "outsideRail"}, {"spline", "drawnCurve"}, {"boolean", "union"},
+                                                        {"gemFromScan", "gemFromScan"}, {"linearArray", "linearArray"}};
+  const auto it = alias.find(key);
+  const QString name = "cmd-" + QString::fromStdString(it != alias.end() ? it->second : key);
+  return QFile::exists(":/icons/" + name + ".svg") ? svgIcon(name) : QIcon();
+}
+
 QIcon builderIcon(const std::string& type) {
   static std::map<std::string, QIcon> cache;
   if (auto it = cache.find(type); it != cache.end()) return it->second;
+  if (QIcon d = drawnIcon(type); !d.isNull()) return cache[type] = d;
   if (QIcon r = renderedIcon(type); !r.isNull()) return cache[type] = r;
   if (builderPixmap(type, iconInk(), false).isNull()) {  // no drawing of its own: the command's SVG, else letters (and noted)
     if (auto it = svgNames().find(type); it != svgNames().end()) return cache[type] = svgIcon(it->second);
@@ -294,6 +304,7 @@ static QIcon renderedIcon(const std::string& key) {
 }
 
 QIcon commandIcon(const std::string& k) {
+  if (QIcon d = drawnIcon(k); !d.isNull()) return d;  // one drawn family for every command
   if (QIcon r = renderedIcon(k); !r.isNull()) return r;
   const auto& svg = svgNames();
   if (auto it = svg.find(k); it != svg.end()) return svgIcon(it->second);

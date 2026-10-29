@@ -188,6 +188,7 @@ void MainWindow::decorateArea(ViewArea* a) {
     QToolButton* burger;
     QWidget* mode;
     QToolButton* snap = nullptr;
+    QWidget* centre = nullptr;
     bool eventFilter(QObject* o, QEvent* e) override {
       if (e->type() == QEvent::Resize) {
         const int w = static_cast<QWidget*>(o)->width();
@@ -197,6 +198,15 @@ void MainWindow::decorateArea(ViewArea* a) {
         const bool compact = w < 760;  // half a laptop screen: the mode box shows its icon, Snap its magnet only
         mode->setMaximumWidth(compact ? 44 : QWIDGETSIZE_MAX);
         if (snap) snap->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+        if (centre && centre->parentWidget()) {
+          QWidget *head = centre->parentWidget(), *c = centre;
+          c->adjustSize();
+          QMetaObject::invokeMethod(c, [c, head] {  // after the header has its new width
+            c->move((head->width() - c->width()) / 2, (head->height() - c->height()) / 2);
+            c->show();
+            c->raise();
+          }, Qt::QueuedConnection);
+        }
       }
       return false;
     }
@@ -208,7 +218,12 @@ void MainWindow::decorateArea(ViewArea* a) {
   fold->setParent(a);
   a->installEventFilter(fold);
   bar->addStretch(1);
-  // snapping (Blender's magnet) and the gumball (Blender's gizmos)
+  // snapping (Blender's magnet) and the gumball (Blender's gizmos): one group kept at the header's true centre
+  auto* centre = new QWidget;
+  centre->setObjectName("headerCentre");
+  auto* cl = new QHBoxLayout(centre);
+  cl->setContentsMargins(0, 0, 0, 0);
+  cl->setSpacing(0);
   auto* magnet = headerButton("headerToggle", svgIcon("magnet", QColor(220, 220, 220)), {}, "Snap to objects (ends, middles, centres, gems…)");
   magnet->setCheckable(true);
   magnet->setChecked(osnapBtn_->isChecked());
@@ -218,18 +233,20 @@ void MainWindow::decorateArea(ViewArea* a) {
   magnet->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   magnet->setProperty("pill", "left");
   fold->snap = magnet;
-  bar->addWidget(magnet);
+  cl->addWidget(magnet);
   auto* snapMore = menuButtonFor(snapMenu_, {});
   snapMore->setObjectName("headerPillDrop");  // joined to the magnet, like Blender's snap target menu
   snapMore->setToolTip("Snapping: which points (centre, origin, ends, gems…), the grid, ortho, SmartTrack, project");
-  bar->addWidget(snapMore);
-  bar->addSpacing(6);
+  cl->addWidget(snapMore);
+  cl->addSpacing(6);
   auto* gizmo = headerButton("headerToggle", svgIcon("arrows-move", QColor(220, 220, 220)), {}, "Gumball: move / rotate / scale handles on the selection");
   gizmo->setCheckable(true);
   gizmo->setChecked(gumballBtn_->isChecked());
   connect(gizmo, &QToolButton::toggled, gumballBtn_, &QAbstractButton::setChecked);
   connect(gumballBtn_, &QAbstractButton::toggled, gizmo, &QToolButton::setChecked);
-  bar->addWidget(gizmo);
+  cl->addWidget(gizmo);
+  centre->setParent(bar->parentWidget());  // placed by hand at the centre (see Fold below), not in the row
+  fold->centre = centre;
   bar->addStretch(1);
   // overlays, X-ray and Blender's four shading buttons (this view only, like Blender)
   auto* ov = menuButtonFor(overlayMenu_, {});
