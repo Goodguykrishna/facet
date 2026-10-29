@@ -5,17 +5,19 @@ td { padding: 2px 14px 2px 0; vertical-align: top; } .k { font-family: Menlo, Co
 .note { color: #5c5c63; }
 </style></head><body>
 <h1>Facet Guide</h1>
-<p class="note">Jewellery CAD with MatrixGold's way of working and Blender's keys. ⌘ is Ctrl on Windows; ⌥ is Alt.</p>
+<p class="note">Jewellery CAD: Blender's interface and keys, MatrixGold's tools. ⌘ is Ctrl on Windows; ⌥ is Alt.</p>
 
-<h2>1. The window</h2>
+<h2>1. The window (Blender's layout)</h2>
 <table>
-<tr><td><b>Ribbon</b></td><td>Categories along the top (Curve, Surface, Solid, Tools, Gems, Settings, Cutters, Transform, Render, View, Mesh, Dimension, Analyze). Each tab is one row of commands; ⚡ marks a dynamic command you can reopen and change later. In a narrow window a group folds into one <b>▾</b> button. Typing in the search shows every match as a <b>Filtered Commands</b> row (Enter runs the first). Right-click the ribbon for labels on/off and small icons. ⇧⌃F1 folds it.</td></tr>
-<tr><td><b>Quick Commands</b></td><td>Left: your own tabs of commands (+ adds a tab). Drag a command from the ribbon onto it, drag inside to reorder, right-click to remove. <b>Projects</b> (your designs, searchable by customer and job number) and <b>Recent</b> sit beside it; Layers (right-click: select everything on a layer) and Display Modes (click: this view, right-click: all views) below.</td></tr>
-<tr><td><b>Job Details</b></td><td>File ▸ Job Details (⌘I): customer, designer, job number, status, finger size, tags and notes, saved in the design and printed on the Tech Report. The status-bar timer adds to the design's CAD time.</td></tr>
-<tr><td><b>Dynamic Commands</b></td><td>Right: every step of the design, newest on top. Search it, or show All / Selected / Visible. Click to select, the eye to hide.</td></tr>
-<tr><td><b>Properties</b></td><td>Right: the selected object's settings. The tabs down its side open the Gem Library, Info, Metal Weights, Gem Report and Production Check.</td></tr>
-<tr><td><b>Command line</b></td><td>Under the views: tells you what to click next and takes typed values ("size 7", "12").</td></tr>
-<tr><td><b>Status bar</b></td><td>Workspace, timer, Grid Snap, Ortho, object snaps and the gumball.</td></tr>
+<tr><td><b>Top bar</b></td><td>File · Edit · Render · Window · Help, then the workspace tabs (Model, Stones, Production, Four Views). <span class="k">F3</span> searches every command by name. On the right: the design's name and its CAD timer.</td></tr>
+<tr><td><b>3D view header</b></td><td>Object Mode / Edit Mode (<span class="k">Tab</span> opens the selected object's command), View · Select · Add · Object menus, the snapping magnet (▾ for which points, the grid, ortho, SmartTrack), the gumball, overlays, X-Ray (<span class="k">⌥Z</span>) and the four shading buttons: Wireframe, Solid, Material, Rendered.</td></tr>
+<tr><td><b>Toolbar</b> (<span class="k">T</span>)</td><td>Floating at the view's left: Select, Move, Rotate, Scale, Curve, Polyline, Circle, Gems on Surface, Measure, Thickness, Dimension.</td></tr>
+<tr><td><b>Navigation gizmo</b></td><td>Top right of each view: click X, Y or Z to look along it, drag the ball to orbit; zoom, pan, perspective / orthographic and frame-all buttons below it.</td></tr>
+<tr><td><b>Sidebar</b> (<span class="k">N</span>)</td><td>Every jewellery command, by category (Curve, Surface, Solid, Rings, Gems, Settings, Cutters, Transform, Mesh, Measure) in tabs down its right edge. Right-click a button ▸ Add to Quick Favorites; <span class="k">Q</span> opens them at the cursor. <span class="k">⇧A</span> is the same commands as an Add menu.</td></tr>
+<tr><td><b>Outliner</b></td><td>Right, top: every step of the design (Dynamic Commands), newest on top, with search and a filter (all / selected / visible); its menu switches to the Layers. Click to select, the eye to hide, hover to light the object up.</td></tr>
+<tr><td><b>Properties</b></td><td>Right, below: the selected object's values (change them straight away: drag, or click and type), with icon tabs for the Gem Library, Info, Metal Weights, Gem Report and Production Check.</td></tr>
+<tr><td><b>Info + command line</b></td><td>Bottom: type a value for the selected object ("9" = the finger size of a selected ring rail, "id 18", "width 2.5") or a command name; what you did is listed below it. Typing anywhere goes here.</td></tr>
+<tr><td><b>Status bar</b></td><td>What the mouse does now, and the design's weights, stones and whether the metal is one closed solid.</td></tr>
 </table>
 
 <h2>2. Making and editing (Dynamic Commands)</h2>
@@ -67,10 +69,10 @@ td { padding: 2px 14px 2px 0; vertical-align: top; } .k { font-family: Menlo, Co
 <table>
 <tr><td class="k">Drag · Shift-drag · scroll</td><td>orbit · pan · zoom (trackpad: two fingers pan, pinch zooms)</td></tr>
 <tr><td class="k">F · Home</td><td>frame everything</td></tr>
-<tr><td class="k">1 3 7 5 · `</td><td>front, right, top, perspective · view pie</td></tr>
-<tr><td class="k">Z</td><td>shading pie (Material, Studio, Clay); Display Modes also has Ghosted and Wire</td></tr>
+<tr><td class="k">numpad 1 3 7 5 · `</td><td>front, right, top, perspective · view pie (the number row types values instead)</td></tr>
+<tr><td class="k">Z · ⌥Z</td><td>shading pie · X-Ray (the header has Wireframe, Solid, Material, Rendered)</td></tr>
 <tr><td class="k">⌘Space</td><td>maximise the view under the mouse</td></tr>
-<tr><td class="k">T</td><td>hide / show the side panels</td></tr>
+<tr><td class="k">T · N · Q</td><td>toolbar · sidebar · Quick Favorites</td></tr>
 </table>
 <p>Window ▸ Layout switches workspaces (Model, Stones, Four Views, Production) and saves your own.</p>
 
