@@ -13,6 +13,7 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -63,6 +64,7 @@
 #include "GemLibrary.h"
 #include "Areas.h"
 #include "MainWindow.h"
+#include "RenderStudio.h"
 #include "LayersPanel.h"
 #include "BlenderUI.h"
 #include "core/analysis.h"
@@ -237,6 +239,18 @@ QPushButton:hover { background: #4a4a52; }
 QPushButton:pressed, QPushButton:checked { background: #c9a24a; color: #fff; }
 QPushButton#bigBtn { background: #c9a24a; color: #fff; font-weight: 600; padding: 7px; border: 0; }
 QPushButton#bigBtn:hover { background: #dcb65e; }
+QPushButton#studioRender { background: #c9a24a; color: #141210; font-weight: 700; padding: 5px 18px; border: 0; border-radius: 4px; }
+QPushButton#studioRender:hover { background: #dcb65e; }
+QWidget#studioLibrary, QListWidget#studioLibList { background: #1d1d20; border: 0; }
+QListWidget#studioLibList::item { color: #cfcfd2; border-radius: 6px; padding: 4px; }
+QListWidget#studioLibList::item:hover { background: #2c2c31; }
+QListWidget#studioLibList::item:selected { background: #3a3220; color: #fff; }
+QTabBar#studioLibTabs::tab { background: #18181b; color: #989898; padding: 6px 8px; border: 0; }
+QTabBar#studioLibTabs::tab:selected { background: #1d1d20; color: #fff; border-bottom: 2px solid #c9a24a; }
+QToolButton#studioCamChip { background: #2c2c31; color: #ddd; border: 1px solid #3b3b42; border-radius: 4px; padding: 2px 8px; }
+QToolButton#studioCamChip:hover { border-color: #c9a24a; }
+QLabel#studioStatus { color: #a8a8ad; }
+QTreeWidget#studioScene { background: #1d1d20; border: 0; }
 QToolButton { color: #e9e6df; padding: 3px 6px; border-radius: 4px; }
 QToolButton:hover { background: #2e2e33; }
 QToolButton:checked { background: #c9a24a; color: #fff; }
@@ -1375,7 +1389,8 @@ static int selftest(MainWindow& w, const QString& shotDir) {
         QStringList missing;  // every command has a button, except File / View / Render ones (those are menus)
         for (auto& c : w.commands()) if (c.tab != "File" && c.tab != "View" && c.tab != "Render" && !c.tab.isEmpty() && !onSide.contains(c.id)) missing << c.id;
         const int sideCmds = int(onSide.size());
-        auto* side = w.findChild<SideBar*>();
+        SideBar* side = nullptr;  // the 3D view's N sidebar (not the Render workspace's Project panel)
+        for (auto* sb : w.findChildren<SideBar*>()) if (sb->objectName() != "studioProject") { side = sb; break; }
         const bool was = side && side->isVisible();
         QKeyEvent n(QEvent::KeyPress, Qt::Key_N, Qt::NoModifier, "n");
         sv->setFocus();
@@ -1480,7 +1495,7 @@ static int selftest(MainWindow& w, const QString& shotDir) {
           w.viewport()->grabFramebuffer().save(shotDir + "/display-ghosted.png");
           emit modes["Wire"]->customContextMenuRequested(QPoint(4, 4));
           bool all = true;
-          for (auto* v : w.findChildren<Viewport*>()) all &= v->shading() == Viewport::Shading::Wireframe;
+          for (auto* v : w.findChildren<Viewport*>()) if (v->objectName() != "studioView") all &= v->shading() == Viewport::Shading::Wireframe;
           check(all && modes["Wire"]->isChecked(), "Display Modes: right-click shades every view");
           w.viewport()->grabFramebuffer().save(shotDir + "/display-wire.png");
           emit modes["Material"]->customContextMenuRequested(QPoint(4, 4));
@@ -1832,6 +1847,42 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     v->setShading(Viewport::Shading::Material);
     waitIdle(w);
     check(live && !live->isVisible(), "leaving Rendered shading removes the picture");
+  }
+  {  // the Render workspace: the top bar stays, the studio replaces everything under it
+    w.resize(1440, 900);
+    w.applyWorkspace("Render");
+    RenderStudio* st = w.studio();
+    Viewport* sv = st->view();
+    QElapsedTimer t;
+    t.start();
+    while (sv->livePasses() < 6 && t.elapsed() < 30000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    check(st->isVisible() && !v->isVisible() && sv->livePasses() >= 6, "Render tab: the studio fills the window and renders live");
+    bool docksHidden = true;
+    for (auto* d : w.findChildren<QDockWidget*>()) docksHidden &= !d->isVisible();
+    check(docksHidden, "Render tab: the modelling panels give way");
+    check(std::fabs(st->lensMM() - 85) < 1, "the studio starts on an 85 mm lens");
+    check(st->apply("metal:" + QString::fromStdString(facet::metals().front().first)) && st->apply("env:1b") && QSettings().value("render/studio").toInt() == 1,
+          "clicking library items sets the metal and the environment");
+    t.restart();
+    while (sv->livePasses() < 6 && t.elapsed() < 30000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    st->saveCamera("Selftest hero");
+    st->setLensMM(135);
+    check(std::fabs(st->lensMM() - 135) < 1, "the lens changes to 135 mm");
+    check(st->recallCamera("Selftest hero") && std::fabs(st->lensMM() - 85) < 1, "a saved camera comes back with its lens");
+    t.restart();
+    while (sv->livePasses() < 12 && t.elapsed() < 30000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    auto* sst = st->findChild<QLabel*>("studioStatus");
+    std::printf("    studio status: %s\n", sst ? qPrintable(sst->text()) : "(none)");
+    check(sst && sst->text().contains("pass"), "the studio's status line counts the live passes");
+    w.grab().save(shotDir + "/render-studio.png");
+    // leave everything as it was for the user
+    QJsonArray keep;
+    for (const auto& c : QJsonDocument::fromJson(QSettings().value("render/cameras").toByteArray()).array()) if (c.toObject()["name"].toString() != "Selftest hero") keep.append(c);
+    QSettings().setValue("render/cameras", QJsonDocument(keep).toJson(QJsonDocument::Compact));
+    for (const char* k : {"render/metal", "render/env", "render/studio", "render/exposure"}) QSettings().remove(k);
+    w.applyWorkspace("Model");
+    waitIdle(w);
+    check(!st->isVisible() && v->isVisible() && sv->shading() != Viewport::Shading::Studio, "back to Model: the modelling view returns, the studio stops tracing");
   }
   d->select(QString::fromStdString(ring.id));
   w.editSelected();
@@ -2269,7 +2320,7 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("Facet");
   QApplication::setOrganizationName("Facet");
-  QApplication::setApplicationVersion("0.6.0");
+  QApplication::setApplicationVersion(FACET_VERSION);
   app.setWindowIcon(QIcon(":/icons/facet-mark.svg"));
   QApplication::setStyle(QStyleFactory::create("Fusion"));
   prefs::setBaseStyle(kStyle);

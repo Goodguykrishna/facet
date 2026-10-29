@@ -80,6 +80,7 @@
 #include "BlenderUI.h"
 #include "LayersPanel.h"
 #include "ProductionPanel.h"
+#include "RenderStudio.h"
 #include "Preferences.h"
 #include "ScrubField.h"
 #include "Viewport.h"
@@ -331,7 +332,16 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   cmdHistory_->setFixedHeight(58);
   il->addWidget(cmdHistory_);
   cl->addWidget(infoArea);
-  setCentralWidget(centre);
+  // the Render workspace swaps everything under the top bar for the studio (Blender's workspaces, KeyShot's layout)
+  centreStack_ = new QStackedWidget;
+  centreStack_->addWidget(centre);
+  studio_ = new RenderStudio(doc_);
+  centreStack_->addWidget(studio_);
+  setCentralWidget(centreStack_);
+  connect(studio_, &RenderStudio::renderRequested, this, [this] { openRender()->start(); });
+  connect(studio_, &RenderStudio::outputRequested, this, [this] { openRender(); });
+  connect(studio_, &RenderStudio::batchRequested, this, [this] { openRender()->askBatch(); });
+  connect(studio_, &RenderStudio::turntableRequested, this, [this] { openRender()->askTurntable(); });
 
   // right column: [History | Layers] / Properties / [Info | Metal Weights | Gem Report]
   history_ = new QTreeWidget;
@@ -740,7 +750,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 // ---------------------------------------------------------------- workspaces
 
 namespace {
-const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
+const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views", "Render"};
 constexpr int kDockStateVersion = 12;  // 12: Blender layout (Outliner + Properties only)  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
@@ -804,7 +814,7 @@ void MainWindow::applySettings() {
 }
 
 void MainWindow::storeWorkspace() {
-  if (workspace_.isEmpty() || !areas_) return;
+  if (workspace_.isEmpty() || !areas_ || workspace_ == "Render") return;  // the studio's layout is fixed
   QSettings st;
   const QString k = wsKey(workspace_);
   st.setValue(k + "/layout", QJsonDocument(areas_->save()).toJson(QJsonDocument::Compact));
@@ -815,6 +825,17 @@ void MainWindow::storeWorkspace() {
 
 void MainWindow::applyWorkspace(const QString& name, bool storeFirst) {
   if (storeFirst && !workspace_.isEmpty() && name != workspace_) storeWorkspace();
+  if (centreStack_) centreStack_->setCurrentIndex(name == "Render" ? 1 : 0);
+  if (name == "Render") {
+    // the top bar stays; the studio takes the rest of the window (no Outliner / Properties beside it)
+    workspace_ = name;
+    for (auto& [id, d] : docks_) d->hide();
+    studio_->activate(view_);
+    QSettings().setValue("workspaces/current", name);
+    refreshWorkspaceBox();
+    return;
+  }
+  if (studio_) studio_->deactivate();
   workspace_ = name;
   QSettings st;
   const QString k = wsKey(name);
@@ -832,6 +853,7 @@ void MainWindow::applyWorkspace(const QString& name, bool storeFirst) {
 }
 
 void MainWindow::resetWorkspace() {
+  if (workspace_ == "Render") return;
   QSettings st;
   st.remove(wsKey(workspace_));
   areas_->load(defaultLayout(workspace_));
@@ -2043,7 +2065,7 @@ void MainWindow::buildTopMenus() {
   // Blender's Render menu
   QMenu* render = menuButton("Render");
   render->addAction(svgIcon("camera"), "Render Image   F12", this, [this] { openRender()->start(); });
-  render->addAction(svgIcon("adjustments"), "Render Studio…", this, [this] { openRender(); })->setToolTip("Backdrop, metal and stones, size, quality; Batch views and Turntable");
+  render->addAction(svgIcon("adjustments"), "Render Studio…", this, [this] { applyWorkspace("Render"); refreshWorkspaceBox(); })->setToolTip("The Render workspace: materials, environments, lighting, cameras, output");
   // the 3D view header's Select · Add · Object
   selectMenu_ = new QMenu("Select", this);
   selectMenu_->addAction("All   ⌘A", this, [this] {
@@ -3859,13 +3881,14 @@ RenderWindow* MainWindow::openRender() {
   if (!renderWin_) {
     renderWin_ = new RenderWindow(
         [this] {
-          Viewport* v = view_;
+          Viewport* v = workspace_ == "Render" && studio_ ? studio_->view() : view_;  // the studio's camera is the one that renders
           const QVector3D e = v->cameraEye(), t = v->cameraTarget();
-          return std::tuple<facet::V3, facet::V3, double>{{e.x(), e.y(), e.z()}, {t.x(), t.y(), t.z()}, double(v->width()) / std::max(1, v->height())};
+          return std::tuple<facet::V3, facet::V3, double, double>{{e.x(), e.y(), e.z()}, {t.x(), t.y(), t.z()}, double(v->width()) / std::max(1, v->height()), v->fovY()};
         },
         [this]() -> const facet::Result* { return &doc_->result(); }, this);
     renderWin_->setAttribute(Qt::WA_DeleteOnClose);
   }
+  renderWin_->reloadSettings();  // the Render workspace's choices
   renderWin_->show();
   renderWin_->raise();
   renderWin_->activateWindow();

@@ -2,6 +2,7 @@
 // Interactive: drawing tools on construction planes, click-to-place gems, gumball, pick prompts.
 #pragma once
 #include <QMatrix4x4>
+#include <QtMath>
 #include <QLabel>
 #include <QRhiWidget>
 #include <QVector4D>
@@ -30,7 +31,11 @@ class Viewport : public QRhiWidget {
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { if (s != shading_) dirty_ = true; shading_ = s; update(); }  // dirty: the metal's edges are built only for the modes that show them
   Shading shading() const { return shading_; }
-  int livePasses() const { return rtPass_; }  // Rendered shading: passes shown so far (0 = not rendering)
+  int livePasses() const { return rtPass_; }
+  /** Rendered shading reads the Render workspace's choices (the render/ settings); call after changing them. */
+  void restartLive() { rtKey_.clear(); rtFor_ = nullptr; rtPass_ = 0; update(); }
+  float fovY() const { return fovY_; }  // vertical field of view, degrees (lens)
+  void setFovY(float deg) { fovY_ = std::clamp(deg, 4.f, 90.f); rtKey_.clear(); update(); }  // Rendered shading: passes shown so far (0 = not rendering)
   /** MatrixGold: the objects under the mouse in Dynamic Commands glow cyan in the view. */
   void setHover(const QStringList& ids) { if (ids != hoverIds_) { hoverIds_ = ids; update(); } }
   QStringList hover() const { return hoverIds_; }
@@ -41,6 +46,17 @@ class Viewport : public QRhiWidget {
   bool gemsAsWire() const { return gemWire_ || shading_ == Shading::Wireframe || shading_ == Shading::Ghosted; }
   void frameAll();
   void viewFrom(QVector3D dir);
+  /** Put the camera at `eye` looking at `target` (a saved camera). */
+  void setCamera(QVector3D eye, QVector3D target) {
+    const QVector3D d = eye - target;
+    dist_ = std::max(0.5f, d.length());
+    pitch_ = qRadiansToDegrees(std::asin(std::clamp(d.z() / dist_, -0.9998f, 0.9998f)));
+    yaw_ = qRadiansToDegrees(std::atan2(d.y(), d.x()));
+    target_ = target;
+    kind_ = ViewKind::Perspective;
+    parallel_ = false;
+    update();
+  }
   bool ready() const { return uploadedOnce_; }
   /** Graphics API and device, e.g. "Metal · Apple M1"; software: a CPU rasteriser or a virtual GPU (CI machines). */
   QString graphics(bool* software = nullptr) const;
@@ -227,6 +243,7 @@ class Viewport : public QRhiWidget {
   std::shared_ptr<const facet::render::Scene> rtScene_;
   const void* rtFor_ = nullptr;  // the result rtScene_ was built from
   int rtPass_ = 0;
+  float fovY_ = 30.f;
   bool thickMap_ = false;
   double thickMin_ = 0.8, thinnest_ = 0;
   std::unique_ptr<QRhiGraphicsPipeline> thickPipe_;

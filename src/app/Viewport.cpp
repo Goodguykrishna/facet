@@ -93,7 +93,7 @@ QString Viewport::cplane() const {
 void Viewport::updateLive() {
   auto res = doc_->resultPtr();
   if (shading_ != Shading::Studio || print_ || !res || res->parts.empty()) {
-    if (live_ && !rtKey_.isEmpty()) { live_->stop(); rtView_->hide(); rtKey_.clear(); rtPass_ = 0; }
+    if (live_ && (live_->running() || rtView_->isVisible())) { live_->stop(); rtView_->hide(); rtKey_.clear(); rtPass_ = 0; }
     return;
   }
   const QVector3D e = eye();
@@ -117,18 +117,27 @@ void Viewport::updateLive() {
       rtPass_ = pass;
     });
   }
-  if (rtFor_ != res.get()) { rtScene_ = facet::render::buildScene(*res); rtFor_ = res.get(); }
+  QSettings st;
+  if (rtFor_ != res.get()) {
+    // the Render workspace's metal / finish / stone choices (empty: as designed)
+    const double rough = st.value("render/roughness", -1).toDouble();
+    rtScene_ = facet::render::buildScene(*res, false, {st.value("render/metal").toString().toStdString(), st.value("render/stone").toString().toStdString(), float(rough)});
+    rtFor_ = res.get();
+  }
   facet::render::Settings s;
   // half the view's pixels: the first passes arrive at once, and the view's own scaling smooths the rest
-  s.width = std::max(32, width() / 2);
-  s.height = std::max(24, height() / 2);
+  const double scale = st.value("render/livePreview", 1.0).toDouble();
+  s.width = std::max(32, int(width() * scale));
+  s.height = std::max(24, int(height() * scale));
+  s.exposure = st.value("render/exposure", 0).toInt() / 10.0;
+  s.maxDepth = st.value("render/bounces", 24).toInt();
   s.samples = 1024;
-  const int st = QSettings().value("render/studio", 0).toInt();
-  s.studio = st == 1 ? facet::render::Studio::Black : st == 2 ? facet::render::Studio::Warm : facet::render::Studio::White;
+  const int studio = st.value("render/studio", 0).toInt();
+  s.studio = studio == 1 ? facet::render::Studio::Black : studio == 2 ? facet::render::Studio::Warm : facet::render::Studio::White;
   s.eye = {e.x(), e.y(), e.z()};
   s.target = {target_.x(), target_.y(), target_.z()};
   if (std::fabs(pitch_) > 89.5f) s.up = {-std::cos(qDegreesToRadians(yaw_)), -std::sin(qDegreesToRadians(yaw_)), 0};
-  s.fovY = 30.0;
+  s.fovY = fovY_;
   rtPass_ = 0;
   live_->start(rtScene_, s);
 }
@@ -427,10 +436,10 @@ QMatrix4x4 Viewport::viewProj() const {
   QSize s = size();
   const float aspect = s.width() / float(std::max(1, s.height()));
   if (parallel_) {  // Top / Front / Right are true parallel (orthographic) views, like Rhino
-    float h = dist_ * std::tan(qDegreesToRadians(15.f));
+    float h = dist_ * std::tan(qDegreesToRadians(fovY_ / 2));
     proj.ortho(-h * aspect, h * aspect, -h, h, -dist_ * 20.f, dist_ * 20.f);
   } else {
-    proj.perspective(30.f, aspect, dist_ * 0.01f, dist_ * 20.f);
+    proj.perspective(fovY_, aspect, dist_ * 0.01f, dist_ * 20.f);
   }
   QMatrix4x4 view;
   QVector3D up(0, 0, 1);

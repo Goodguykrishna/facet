@@ -72,6 +72,7 @@ class MainWindow : public QMainWindow {
   /** Workspaces: named arrangements of views, panels and the ribbon, kept between sessions. */
   QStringList workspaceNames() const;
   QString workspace() const { return workspace_; }
+  class RenderStudio* studio() const { return studio_; }
   void applyWorkspace(const QString& name, bool storeFirst = true);
   void storeWorkspace();
   void resetWorkspace();
@@ -176,6 +177,8 @@ class MainWindow : public QMainWindow {
   Document* doc_;
   Viewport* view_ = nullptr;
   QPointer<RenderWindow> renderWin_;
+  class RenderStudio* studio_ = nullptr;       // the Render workspace (replaces everything under the top bar)
+  class QStackedWidget* centreStack_ = nullptr;  // 0: the modelling areas, 1: the Render workspace
   QString lastEditing_;
   QString histSig_;                                 // shape of the Dynamic Commands tree
   std::map<QString, QTreeWidgetItem*> histItems_;   // node id → its row

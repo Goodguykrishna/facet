@@ -22,9 +22,9 @@
 
 using facet::V3;
 
-RenderWindow::RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double>()> camera, std::function<const facet::Result*()> result, QWidget* parent)
+RenderWindow::RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double, double>()> camera, std::function<const facet::Result*()> result, QWidget* parent)
     : QDialog(parent), camera_(std::move(camera)), result_(std::move(result)) {
-  setWindowTitle("Render Studio");
+  setWindowTitle("Render Output");
   setObjectName("renderWindow");
   resize(1180, 820);
   auto* h = new QHBoxLayout(this);
@@ -42,7 +42,7 @@ RenderWindow::RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double
   auto* v = new QVBoxLayout(side);
   v->setContentsMargins(16, 16, 16, 16);
   v->setSpacing(10);
-  auto* title = new QLabel("Render Studio");
+  auto* title = new QLabel("Render Output");
   title->setObjectName("panelTitle");
   v->addWidget(title);
   auto* form = new QFormLayout;
@@ -142,22 +142,27 @@ RenderWindow::RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double
     if (!image_.save(f)) QMessageBox::warning(this, "Facet", "Could not save " + f);
     else status_->setText("Saved " + f);
   });
-  auto pickFolder = [this] { return QFileDialog::getExistingDirectory(this, "Folder for the pictures", QSettings().value("render/folder", QDir::homePath() + "/Pictures").toString()); };
-  connect(batchBtn_, &QPushButton::clicked, this, [this, pickFolder] {
-    const QString dir = pickFolder();
-    if (dir.isEmpty()) return;
-    QSettings().setValue("render/folder", dir);
-    batch(dir, "render-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmm"));
-  });
-  connect(turnBtn_, &QPushButton::clicked, this, [this, pickFolder] {
-    bool ok = false;
-    const int frames = QInputDialog::getInt(this, "Turntable", "Frames for one full turn (36 = every 10°; at 30 fps, 120 = 4 seconds):", 36, 8, 720, 12, &ok);
-    if (!ok) return;
-    const QString dir = pickFolder();
-    if (dir.isEmpty()) return;
-    QSettings().setValue("render/folder", dir);
-    turntable(dir, "render-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmm"), frames);
-  });
+  connect(batchBtn_, &QPushButton::clicked, this, &RenderWindow::askBatch);
+  connect(turnBtn_, &QPushButton::clicked, this, &RenderWindow::askTurntable);
+}
+
+static QString pickFolder(QWidget* parent) {
+  const QString dir = QFileDialog::getExistingDirectory(parent, "Folder for the pictures", QSettings().value("render/folder", QDir::homePath() + "/Pictures").toString());
+  if (!dir.isEmpty()) QSettings().setValue("render/folder", dir);
+  return dir;
+}
+
+void RenderWindow::askBatch() {
+  const QString dir = pickFolder(this);
+  if (!dir.isEmpty()) batch(dir, "render-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmm"));
+}
+
+void RenderWindow::askTurntable() {
+  bool ok = false;
+  const int frames = QInputDialog::getInt(this, "Turntable", "Frames for one full turn (36 = every 10°; at 30 fps, 120 = 4 seconds):", 36, 8, 720, 12, &ok);
+  if (!ok) return;
+  const QString dir = pickFolder(this);
+  if (!dir.isEmpty()) turntable(dir, "render-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmm"), frames);
 }
 
 RenderWindow::~RenderWindow() { stop(); }
@@ -169,7 +174,22 @@ void RenderWindow::setLook(const QString& metal, const QString& finish, const QS
 }
 
 facet::render::Look RenderWindow::look() const {
-  return {metal_->currentData().toString().toStdString(), stone_->currentData().toString().toStdString(), float(finish_->currentData().toDouble())};
+  const double rough = QSettings().value("render/roughness", -1).toDouble();  // the Render workspace's slider wins over the finish preset
+  return {metal_->currentData().toString().toStdString(), stone_->currentData().toString().toStdString(), float(rough >= 0 ? rough : finish_->currentData().toDouble())};
+}
+
+void RenderWindow::reloadSettings() {
+  QSettings st;
+  studio_->setCurrentIndex(st.value("render/studio", 0).toInt());
+  metal_->setCurrentIndex(std::max(0, metal_->findData(st.value("render/metal", QString()))));
+  finish_->setCurrentIndex(st.value("render/finish", 0).toInt());
+  stone_->setCurrentIndex(std::max(0, stone_->findData(st.value("render/stone", QString()))));
+  quality_->setCurrentIndex(std::max(0, quality_->findData(st.value("render/samples", quality_->currentData()))));
+  exposure_->setValue(st.value("render/exposure", 0).toInt());
+  const QSize sz(st.value("render/width", 1080).toInt(), st.value("render/height", 1080).toInt());
+  int at = size_->findData(sz);
+  if (at < 0) { size_->addItem(QString("%1 × %2").arg(sz.width()).arg(sz.height()), sz); at = size_->count() - 1; }
+  size_->setCurrentIndex(at);
 }
 
 facet::render::Settings RenderWindow::settings() const {
@@ -179,7 +199,10 @@ facet::render::Settings RenderWindow::settings() const {
   s.height = sz.height();
   s.samples = quality_->currentData().toInt();
   s.studio = studio_->currentData().toInt() == 1 ? facet::render::Studio::Black : studio_->currentData().toInt() == 2 ? facet::render::Studio::Warm : facet::render::Studio::White;
-  auto [eye, target, viewAspect] = camera_();
+  auto [eye, target, viewAspect, fov] = camera_();
+  s.fovY = fov;
+  s.exposure = exposureTenths_ / 10.0;
+  s.maxDepth = QSettings().value("render/bounces", 24).toInt();
   s.eye = eye;
   s.target = target;
   // keep everything the view shows: a narrower picture than the view widens the lens instead of cropping the sides

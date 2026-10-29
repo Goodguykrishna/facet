@@ -109,6 +109,7 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/BlenderUI.cpp
   src/app/MainWindowBlender.cpp
   src/app/LiveRender.cpp
+  src/app/RenderStudio.cpp
   $<$<PLATFORM_ID:Darwin>:src/app/QuietMac.mm>
   src/app/Perf.cpp
   src/app/Ribbon.cpp
@@ -124,6 +125,7 @@ endif()
 if(APPLE)
   target_link_libraries(Facet PRIVATE "-framework AppKit")
 endif()
+target_compile_definitions(Facet PRIVATE FACET_VERSION="${PROJECT_VERSION}")
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})

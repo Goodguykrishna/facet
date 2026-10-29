@@ -20,8 +20,9 @@ class QSlider;
 class RenderWindow : public QDialog {
   Q_OBJECT
  public:
-  /** camera() gives the active view's eye, target and aspect (w/h) when Render is pressed; result() the design to render. */
-  RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double>()> camera, std::function<const facet::Result*()> result, QWidget* parent = nullptr);
+  /** camera() gives the active view's eye, target, aspect (w/h) and vertical field of view (degrees) when Render is
+      pressed; result() the design to render. */
+  RenderWindow(std::function<std::tuple<facet::V3, facet::V3, double, double>()> camera, std::function<const facet::Result*()> result, QWidget* parent = nullptr);
   ~RenderWindow() override;
   void start();
   void stop();
@@ -35,6 +36,10 @@ class RenderWindow : public QDialog {
   QImage image() const { return image_; }
   /** For tests: pick a material override by its key ("" = as designed). */
   void setLook(const QString& metal, const QString& finish, const QString& stone);
+  /** Take the Render workspace's choices (backdrop, materials, size, quality, brightness) from the settings. */
+  void reloadSettings();
+  void askBatch();      // pick a folder, render the four views
+  void askTurntable();  // ask frames and a folder, render the turn
 
  signals:
   void finished();
@@ -53,7 +58,7 @@ class RenderWindow : public QDialog {
   facet::render::Look look() const;
   bool run(std::vector<Job> jobs);
   void showImage();
-  std::function<std::tuple<facet::V3, facet::V3, double>()> camera_;
+  std::function<std::tuple<facet::V3, facet::V3, double, double>()> camera_;
   std::function<const facet::Result*()> result_;
   QLabel* preview_;
   QLabel* status_;
