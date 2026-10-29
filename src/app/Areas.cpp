@@ -1,6 +1,7 @@
 #include "Areas.h"
 
 #include <QEvent>
+#include <QResizeEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QMenu>
@@ -43,17 +44,20 @@ QIcon areaIcon(const QString& what) {
 ViewArea::ViewArea(Viewport* v, QWidget* parent) : QFrame(parent), view_(v) {
   setObjectName("viewPane");
   auto* pv = new QVBoxLayout(this);
-  pv->setContentsMargins(1, 1, 1, 1);
+  pv->setContentsMargins(0, 0, 0, 0);
   pv->setSpacing(0);
   auto* head = head_ = new QWidget;
   head->setObjectName("viewHead");
   auto* hl = new QHBoxLayout(head);
-  hl->setContentsMargins(4, 0, 2, 0);
-  hl->setSpacing(1);
+  hl->setContentsMargins(4, 2, 4, 2);
+  hl->setSpacing(2);
+  // Blender's editor-type button at the header's left: here the view's own menu (which view, split, join, maximise)
   title_ = new QToolButton;
   title_->setObjectName("viewTitle");
   title_->setPopupMode(QToolButton::InstantPopup);
-  title_->setToolTip("Choose the view · double-click the header to maximise or restore");
+  title_->setIcon(svgIcon("box"));
+  title_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  title_->setToolTip("3D View: which view, split the area, join, maximise (Ctrl+Space) · double-click the header to maximise");
   auto* menu = new QMenu(title_);
   for (int k = 0; k < 4; k++)
     menu->addAction(kKindLabels[k], this, [this, k] { view_->setViewKind(kKinds[k]); view_->frameAll(); refreshTitle(); });
@@ -66,31 +70,57 @@ ViewArea::ViewArea(Viewport* v, QWidget* parent) : QFrame(parent), view_(v) {
   menu->addAction(svgIcon("focus-centered"), "Frame All", this, [this] { view_->frameAll(); });
   title_->setMenu(menu);
   hl->addWidget(title_);
-  hl->addStretch();
-  auto button = [&](const QIcon& icon, const QString& tip, const QString& name, std::function<void()> f) {
-    auto* b = new QToolButton;
-    b->setObjectName(name);
-    b->setIcon(icon);
-    b->setIconSize(QSize(14, 14));
-    b->setAutoRaise(true);
-    b->setToolTip(tip);
-    connect(b, &QToolButton::clicked, this, f);
-    hl->addWidget(b);
-  };
-  button(areaIcon("splitH"), "Split side by side", "areaSplitH", [this] { emit splitRequested(this, Qt::Horizontal); });
-  button(areaIcon("splitV"), "Split top / bottom", "areaSplitV", [this] { emit splitRequested(this, Qt::Vertical); });
-  button(svgIcon("maximize"), "Maximise / restore (Ctrl+Space)", "areaMax", [this] { emit maximizeRequested(this); });
-  button(areaIcon("join"), "Join this area into its neighbour", "areaJoin", [this] { emit closeRequested(this); });
+  bar_ = new QHBoxLayout;
+  bar_->setSpacing(2);
+  hl->addLayout(bar_, 1);
   head->installEventFilter(this);
   pv->addWidget(head);
-  pv->addWidget(v, 1);
+  body_ = new QHBoxLayout;
+  body_->setSpacing(0);
+  body_->addWidget(v, 1);
+  pv->addLayout(body_, 1);
   v->show();  // a view moved here from another area was hidden by the move
   refreshTitle();
+}
+
+void ViewArea::addOverlay(QWidget* w, Qt::Alignment corner, QPoint margin) {
+  w->setParent(this);
+  overlays_.push_back({w, corner, margin});
+  w->show();
+  w->raise();
+  placeOverlays();
+}
+
+void ViewArea::setSidebar(QWidget* w) {
+  if (sidebar_) { body_->removeWidget(sidebar_); sidebar_->deleteLater(); }
+  sidebar_ = w;
+  if (w) body_->addWidget(w);
+  placeOverlays();
+}
+
+void ViewArea::placeOverlays() {
+  // over the view itself (not the header or the sidebar), each in its corner
+  const QRect r = view_->geometry();
+  for (auto& o : overlays_) {
+    if (!o.w) continue;
+    o.w->adjustSize();
+    const QSize s = o.w->size();
+    const int x = o.corner & Qt::AlignRight ? r.right() - s.width() - o.margin.x() + 1 : r.left() + o.margin.x();
+    const int y = o.corner & Qt::AlignBottom ? r.bottom() - s.height() - o.margin.y() + 1 : r.top() + o.margin.y();
+    o.w->move(x, y);
+    o.w->raise();
+  }
+}
+
+void ViewArea::resizeEvent(QResizeEvent* e) {
+  QFrame::resizeEvent(e);
+  QMetaObject::invokeMethod(this, [this] { placeOverlays(); }, Qt::QueuedConnection);  // after the layout placed the view
 }
 
 void ViewArea::refreshTitle() {
   const int k = kindIndex(view_->viewKind());
   title_->setText(k < 4 ? kKindLabels[k] : "View");
+  title_->setToolTip(QString("3D View (%1): which view, split the area, join, maximise (Ctrl+Space)").arg(title_->text()));
   emit titleChanged(this);
 }
 
@@ -126,6 +156,7 @@ ViewArea* AreaHost::makeArea(Viewport* v) {
   connect(a, &ViewArea::closeRequested, this, [this](ViewArea* x) { close(x); });
   connect(a, &ViewArea::maximizeRequested, this, [this](ViewArea* x) { maximize(maximized_ == x ? nullptr : x); });
   connect(a, &ViewArea::titleChanged, this, &AreaHost::titleChanged);
+  emit areaMade(a);
   return a;
 }
 

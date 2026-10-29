@@ -4,6 +4,7 @@
 #include <QMatrix4x4>
 #include <QLabel>
 #include <QRhiWidget>
+#include <QVector4D>
 #include <QVector3D>
 #include <memory>
 #include <rhi/qrhi.h>
@@ -73,6 +74,14 @@ class Viewport : public QRhiWidget {
   QPointF screenOf(const facet::V3& p) const { return project(p); }
   /** Camera / tool / display state, for the UI audit's "did this button do anything" check. */
   QVector3D cameraEye() const { return eye(); }
+  // Blender's navigation gizmo: read the camera, orbit to an axis, zoom, pan, perspective / orthographic
+  float yaw() const { return yaw_; }
+  float pitch() const { return pitch_; }
+  bool parallel() const { return parallel_; }
+  void setParallel(bool on) { parallel_ = on; update(); }
+  void zoomBy(float factor) { dist_ = std::clamp(dist_ * factor, 1.f, 3000.f); update(); }
+  void panBy(QPointF pixels);
+  void orbitBy(float dYaw, float dPitch) { yaw_ += dYaw; pitch_ = std::clamp(pitch_ + dPitch, -89.9f, 89.9f); kind_ = ViewKind::Perspective; update(); }
   QVector3D cameraTarget() const { return target_; }
   QString stateKey() const { return QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(int(kind_)).arg(yaw_).arg(pitch_).arg(dist_).arg(int(tool_)).arg(int(shading_)).arg(target_.x() + 3 * target_.y() + 7 * target_.z()).arg(gumball_).arg(ortho_) + QString(" snap%1 os%2 marks%3").arg(snap_).arg(osnap_).arg(markerCount()); }
   bool synced() const { return !dirty_ && shown_ == doc_->resultPtr(); }
@@ -102,6 +111,7 @@ class Viewport : public QRhiWidget {
   void cursorMoved(const facet::V3& p, const QString& plane, const QString& snap);
   void activated(Viewport* v);
   void measured(const QString& text);
+  void cameraChanged();  // after a frame was drawn from a moved camera (the gizmo and view name follow)
   void modalInfo(const QString& text);  // header text while G/R/S runs (empty = finished)
   void handleEdited(const QString& nodeId, const std::string& key, double value, bool live);  // Viewport Control Handle drag
   void xformEdited(const QString& nodeId, const std::string& xf, double scale, bool live);
@@ -163,6 +173,7 @@ class Viewport : public QRhiWidget {
   bool snapped_ = false;
   ViewKind kind_ = ViewKind::Perspective;
   bool parallel_ = false, ortho_ = false;
+  QVector4D lastCam_{1e9f, 0, 0, 0};
   int osnap_ = End | Mid | Cen | Quad | GemPt;
 
   Document* doc_;

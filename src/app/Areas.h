@@ -11,6 +11,7 @@ class QToolButton;
 class QSplitter;
 class QVBoxLayout;
 class QMenu;
+class QHBoxLayout;
 
 class ViewArea : public QFrame {
   Q_OBJECT
@@ -23,6 +24,13 @@ class ViewArea : public QFrame {
   void setHeaderShown(bool on);
   QMenu* menu() const;
   QString title() const;
+  /** Blender's 3D-view header: the window adds its mode, menus, snapping and shading controls here. */
+  QHBoxLayout* headerBar() const { return bar_; }
+  /** A widget floating over the view in one corner (toolbar, navigation gizmo, view name), kept there on resize. */
+  void addOverlay(QWidget* w, Qt::Alignment corner, QPoint margin);
+  /** The N sidebar: a panel at the view's right edge, inside the area. */
+  void setSidebar(QWidget* w);
+  QWidget* sidebar() const { return sidebar_; }
 
  signals:
   void splitRequested(ViewArea* area, Qt::Orientation o);
@@ -32,11 +40,18 @@ class ViewArea : public QFrame {
 
  protected:
   bool eventFilter(QObject* o, QEvent* e) override;
+  void resizeEvent(QResizeEvent* e) override;
 
  private:
+  void placeOverlays();
   Viewport* view_;
   QToolButton* title_;
   QWidget* head_;
+  QHBoxLayout* bar_ = nullptr;
+  QHBoxLayout* body_ = nullptr;
+  QWidget* sidebar_ = nullptr;
+  struct Overlay { QWidget* w; Qt::Alignment corner; QPoint margin; };
+  std::vector<Overlay> overlays_;
 };
 
 class AreaHost : public QWidget {
@@ -66,6 +81,7 @@ class AreaHost : public QWidget {
  signals:
   void changed();  // areas added, removed or rearranged
   void titleChanged(ViewArea* area);
+  void areaMade(ViewArea* area);  // a new area: the window fills in its header, overlays and sidebar
 
  private:
   ViewArea* makeArea(Viewport* v);

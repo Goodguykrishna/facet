@@ -66,6 +66,7 @@
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QWidgetAction>
+#include <QStackedWidget>
 #include <QResizeEvent>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -76,6 +77,7 @@
 #include "GemLibrary.h"
 #include "Icons.h"
 #include "Areas.h"
+#include "BlenderUI.h"
 #include "LayersPanel.h"
 #include "ProductionPanel.h"
 #include "Preferences.h"
@@ -162,10 +164,9 @@ void MainWindow::syncViews() {
   const auto all = areas_->areas();
   for (ViewArea* a : all) {
     a->setActive(a->view() == view_);
-    a->setHeaderShown(all.size() > 1);
+    a->setHeaderShown(true);  // Blender: every 3D view has its header
   }
-  if (all.size() == 1) { viewBtn_->setMenu(all[0]->menu()); viewBtn_->setText(all[0]->title()); }
-  viewBtn_->setVisible(all.size() == 1);
+  viewBtn_->hide();
 }
 
 void MainWindow::setActiveView(Viewport* v) {
@@ -246,7 +247,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   viewBtn_->setPopupMode(QToolButton::InstantPopup);
   viewBtn_->setToolTip("Choose the view, split it, maximise (Ctrl+Space)");
   viewBtn_->hide();
-  cl->addWidget(buildViewports(), 1);
+  QWidget* areasW = buildViewports();
   auto* snapRow = new QWidget;
   snapRow->setObjectName("snapRow");
   auto* sr = new QHBoxLayout(snapRow);
@@ -270,15 +271,13 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     sr->addWidget(cb);
   }
   sr->addStretch();
-  cl->addWidget(snapRow);
+  snapPanel_ = snapRow;  // shown from the 3D view header's snapping popover (Blender's magnet)
   cmdHistory_ = new QPlainTextEdit;
   cmdHistory_->setObjectName("cmdHistory");
   cmdHistory_->setReadOnly(true);
   cmdHistory_->setMaximumBlockCount(300);
-  cmdHistory_->setFixedHeight(40);
   cmdHistory_->setFocusPolicy(Qt::NoFocus);
-  cmdHistory_->setPlaceholderText("Command history");
-  cl->addWidget(cmdHistory_);
+  cmdHistory_->setPlaceholderText("What you do appears here (Blender's Info editor; MatrixGold's command history)");
   promptBar_ = new QWidget;
   promptBar_->setObjectName("promptBar");
   auto* pb = new QHBoxLayout(promptBar_);
@@ -302,7 +301,35 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   escBtn_->setObjectName("promptBtn");
   connect(escBtn_, &QPushButton::clicked, this, &MainWindow::escape);
   pb->addWidget(escBtn_);
-  cl->addWidget(promptBar_);
+  // Blender: the tool-settings strip under the 3D view's header carries the command line; the Info editor sits below
+  cl->addWidget(areasW, 1);
+  auto* infoArea = new QWidget;
+  infoArea->setObjectName("infoArea");
+  auto* il = new QVBoxLayout(infoArea);
+  il->setContentsMargins(0, 0, 0, 0);
+  il->setSpacing(0);
+  auto* infoHead = new QWidget;
+  infoHead->setObjectName("areaHeader");
+  auto* ih = new QHBoxLayout(infoHead);
+  ih->setContentsMargins(6, 2, 6, 2);
+  ih->setSpacing(6);
+  auto* infoIcon = new QLabel;
+  infoIcon->setPixmap(svgIcon("info-circle", QColor(200, 200, 200)).pixmap(14, 14));
+  ih->addWidget(infoIcon);
+  auto* infoTitle = new QLabel("Info");
+  infoTitle->setObjectName("areaTitle");
+  ih->addWidget(infoTitle);
+  promptBar_->layout()->setContentsMargins(6, 0, 0, 0);
+  ih->addWidget(promptBar_, 1);  // the command line: its prompt, what you type, Accept / Cancel
+  auto* clearInfo = new QToolButton;
+  clearInfo->setObjectName("headerBtn");
+  clearInfo->setText("Clear");
+  connect(clearInfo, &QToolButton::clicked, cmdHistory_, &QPlainTextEdit::clear);
+  ih->addWidget(clearInfo);
+  il->addWidget(infoHead);
+  cmdHistory_->setFixedHeight(58);
+  il->addWidget(cmdHistory_);
+  cl->addWidget(infoArea);
   setCentralWidget(centre);
 
   // right column: [History | Layers] / Properties / [Info | Metal Weights | Gem Report]
@@ -481,10 +508,23 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   gwRow->addWidget(gemWireBox_);
   dv->addLayout(gwRow);
   auto* displayDock = dock("Display Modes", "display", displayBox);
+  // Blender's right column: the Outliner (Dynamic Commands, or the Layers as collections) above the Properties
+  // editor. MatrixGold's left panels have Blender homes instead: Quick Commands = Q favourites and the sidebar,
+  // Display Modes = the header's shading buttons, Projects = the splash and File ▸ Open Recent.
+  outlinerStack_ = new QStackedWidget;
+  outlinerStack_->setObjectName("outlinerStack");
+  outlinerStack_->addWidget(histBox);
+  layerDock->setWidget(new QWidget);
+  outlinerStack_->addWidget(layers_);
+  histDock->setWidget(outlinerStack_);
   for (auto* d : {histDock, propDock, quickDock, projDock, recentDock, layerDock, displayDock}) {
     docks_[d->objectName()] = d;
-    addDockWidget(d == histDock || d == propDock ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea, d);  // each workspace arranges them
+    d->setFeatures(QDockWidget::NoDockWidgetFeatures);  // areas: they don't float or close
+    if (d == histDock || d == propDock) addDockWidget(Qt::RightDockWidgetArea, d);
+    else d->hide();
   }
+  histDock->setTitleBarWidget(areaHeader("outliner"));
+  propDock->setTitleBarWidget(areaHeader("properties"));
   connect(library_, &GemLibrary::createAtOrigin, this, [this] { doc_->addNodeWith("gem", library_->params(), false); });
   connect(library_, &GemLibrary::placeOnMetal, this, [this] { runBuilder("gemsOnSurface", library_->params()); });
   connect(library_, &GemLibrary::placeOnCurve, this, [this] { runBuilder("gemsOnCurve", library_->params()); });
@@ -498,10 +538,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   });
 
   buildCommands();
-  ribbon_ = new Ribbon;
-  ribbon_->build(cmds_, {});  // no loose file / undo icons up top: File menu and Quick Commands hold them
+  ribbon_ = new Ribbon(this);  // the command registry's search and drag sources; Blender's top bar replaces it on screen
+  ribbon_->build(cmds_, {});
+  ribbon_->hide();
   connect(ribbon_, &Ribbon::run, this, &MainWindow::runCommand);
-  setMenuWidget(ribbon_);
+  buildTopBar();
+  setMenuWidget(topBar_);
   buildMenus();
   buildToolbar();
   buildStatusBar();
@@ -661,7 +703,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     else if (d.startsWith("ws:")) applyWorkspace(d.mid(3));
     refreshWorkspaceBox();
   });
-  statusBar()->insertWidget(0, workspaceBox_);  // MatrixGold keeps the layout ("Custom setting") at the bottom left
+  workspaceBox_->hide();  // the top bar's tabs are the workspaces (Blender)
   buildTopMenus();
   wsTabs_ = new QTabBar;
   wsTabs_->setObjectName("wsTabs");
@@ -677,7 +719,11 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
     if (QSettings().value("workspaces/user").toStringList().contains(workspace_)) m.addAction("Delete This Workspace…", this, [this] { deleteWorkspace(); refreshWorkspaceBox(); });
     m.exec(wsTabs_->mapToGlobal(at));
   });
-  wsTabs_->hide();
+  wsSlot_->addWidget(wsTabs_);
+  // every 3D view gets Blender's header, toolbar, view name, navigation gizmo and sidebar (new ones as they're split off)
+  connect(areas_, &AreaHost::areaMade, this, &MainWindow::decorateArea);
+  for (ViewArea* a : areas_->areas()) decorateArea(a);
+  connect(doc_, &Document::structureChanged, this, &MainWindow::refreshViewInfo);
   QString start = QSettings().value("workspaces/current", "Model").toString();
   if (!workspaceNames().contains(start)) start = "Model";
   applyWorkspace(start, false);
@@ -688,7 +734,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
 
 namespace {
 const QStringList kBuiltinWorkspaces = {"Model", "Stones", "Production", "Four Views"};
-constexpr int kDockStateVersion = 11;  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
+constexpr int kDockStateVersion = 12;  // 12: Blender layout (Outliner + Properties only)  // 11: taller Quick Commands  // 10: Display Modes two rows  // 9: wider left column  // 8: Recent Commands panel  // 7: Projects tab beside Quick Commands  // 5: Blender shell (Dynamic Commands + Properties editor; Commands list)
 QString wsKey(const QString& name) { return "workspace/" + QString(name).replace('/', '-'); }
 }  // namespace
 
@@ -705,36 +751,16 @@ QJsonObject MainWindow::defaultLayout(const QString& ws) const {
 }
 
 void MainWindow::defaultDocks(const QString& ws) {
-  // Blender's layout: Outliner (Matrix's Dynamic Commands) above the Properties editor on the right; the optional
-  // Commands list on the left stays closed (the left tool strip's category fly-outs cover it). Each workspace
-  // opens the Properties tab its work needs.
-  for (auto& [id, d] : docks_) { d->setFloating(false); removeDockWidget(d); }
+  // Blender's Layout: the Outliner above the Properties editor on the right, the 3D view taking the rest.
+  // Each workspace opens the Properties tab its work needs.
+  for (auto& [id, d] : docks_) { d->setFloating(false); removeDockWidget(d); d->hide(); }
   auto D = [this](const char* id) { return docks_.at(id); };
   addDockWidget(Qt::RightDockWidgetArea, D("history"));
   splitDockWidget(D("history"), D("properties"), Qt::Vertical);
   D("history")->show();
   D("properties")->show();
-  addDockWidget(Qt::LeftDockWidgetArea, D("quick"));
-  splitDockWidget(D("quick"), D("layers"), Qt::Vertical);
-  splitDockWidget(D("layers"), D("display"), Qt::Vertical);
-  tabifyDockWidget(D("quick"), D("projects"));  // MatrixGold: Quick Commands | Projects | Recent tabs at the top left
-  tabifyDockWidget(D("projects"), D("recent"));
-  for (const char* id : {"quick", "projects", "recent", "layers", "display"}) D(id)->show();
-  D("quick")->raise();
-  // the tabs Qt makes for tabbed panels: whole names, never "Quick …" (they fit; scroll arrows if a window is narrow)
-  QTimer::singleShot(0, this, [this] {
-    for (auto* tb : findChildren<QTabBar*>()) {
-      if (!qobject_cast<QMainWindow*>(tb->parentWidget())) continue;
-      tb->setElideMode(Qt::ElideNone);
-      tb->setExpanding(false);
-      tb->setUsesScrollButtons(true);
-    }
-  });
-  resizeDocks({D("quick"), D("layers"), D("display")}, {360, 220, 160}, Qt::Vertical);  // Quick Commands with names: a dozen rows before it scrolls
-  resizeDocks({D("quick")}, {std::clamp(int(width() * 0.15), 220, 290)}, Qt::Horizontal);
-  // the main view keeps > 70 % of a 1440x900 window at 260; wider screens give Properties room for whole values
-  const int side = ws == "Four Views" || ws == "Production" ? 330 : std::clamp(int(width() * 0.17), 240, 300);
-  resizeDocks({D("history"), D("properties")}, {ws == "Production" ? 180 : 230, 770}, Qt::Vertical);
+  const int side = ws == "Four Views" || ws == "Production" ? 300 : std::clamp(int(width() * 0.175), 240, 320);
+  resizeDocks({D("history"), D("properties")}, {ws == "Production" ? 180 : 240, 760}, Qt::Vertical);
   resizeDocks({D("history")}, {side}, Qt::Horizontal);
   propsEd_->setCurrent(ws == "Stones" ? "library" : ws == "Production" ? "production" : "object");
 }
@@ -743,7 +769,7 @@ void MainWindow::resizeEvent(QResizeEvent* e) {
   QMainWindow::resizeEvent(e);
   // a smaller window: the right column gives way first (about 17 %, never under 240 px), so the view keeps > 70 %
   // the left column does the same at 15 % (never under 220 px, where its three tabs still read whole)
-  for (auto [id, share, floor] : {std::tuple{"history", 0.17, 240}, std::tuple{"quick", 0.15, 220}}) {
+  for (auto [id, share, floor] : {std::tuple{"history", 0.175, 240}}) {
     auto it = docks_.find(id);
     if (it == docks_.end() || !it->second->isVisible() || it->second->isFloating()) continue;
     const int cap = std::max(floor, int(width() * share));
@@ -872,7 +898,14 @@ void MainWindow::buildStatusBar() {
   // MatrixGold's status bar: layout · file · design timer, then the modelling aids as named checkboxes
   fileLabel_ = new QLabel("Untitled");
   fileLabel_->setObjectName("fileLabel");
-  statusBar()->addWidget(fileLabel_);
+  fileLabel_->setToolTip("The design (File ▸ Save As to name it)");
+  // Blender's status bar: what the mouse does now on the left, the design's numbers on the right
+  statusHints_ = new QLabel;
+  statusHints_->setObjectName("statusHints");
+  statusHints_->setTextFormat(Qt::RichText);
+  statusBar()->addWidget(statusHints_);
+  refreshHints();
+  topRight_->addWidget(fileLabel_);
   auto* timerBox = new QWidget;
   auto* tl = new QHBoxLayout(timerBox);
   tl->setContentsMargins(6, 0, 6, 0);
@@ -910,7 +943,7 @@ void MainWindow::buildStatusBar() {
   tl->addWidget(timePlay);
   tl->addWidget(timeReset);
   tl->addWidget(timeLbl);
-  statusBar()->addWidget(timerBox);
+  topRight_->addWidget(timerBox);
   auto* spacer = new QWidget;
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   statusBar()->addWidget(spacer, 1);
@@ -943,7 +976,23 @@ void MainWindow::buildStatusBar() {
   connect(proj, &QCheckBox::toggled, this, [this](bool on) { for (auto* v : views_) v->setProject(on); });
   auto* power = toggle("Dynamic Power", true, "Off: change many values without waiting; the design rebuilds once when it is on again");
   connect(power, &QCheckBox::toggled, this, [this](bool on) { doc_->setDynamicPower(on); setPrompt(on ? QString() : QString("Dynamic Power is off: the design updates when you switch it back on")); });
-  statusBar()->addPermanentWidget(aids);
+  {  // the aids join the object-snap kinds in the 3D view header's snapping popover
+    auto* pop = new QWidget;
+    pop->setObjectName("snapPopover");
+    auto* pv = new QVBoxLayout(pop);
+    pv->setContentsMargins(10, 8, 10, 8);
+    pv->setSpacing(6);
+    auto* t1 = new QLabel("Snap to");
+    t1->setObjectName("popTitle");
+    pv->addWidget(t1);
+    snapPanel_->setParent(nullptr);
+    pv->addWidget(snapPanel_);
+    auto* t2 = new QLabel("Drawing aids");
+    t2->setObjectName("popTitle");
+    pv->addWidget(t2);
+    pv->addWidget(aids);
+    snapPanel_ = pop;
+  }
   auto applySnap = [this, snapSize] {
     double v = snapBtn_->isChecked() ? snapSize->currentText().split(' ')[0].toDouble() : 0;
     for (auto* w : views_) w->setSnap(v);
@@ -957,6 +1006,9 @@ void MainWindow::buildStatusBar() {
   status_->setObjectName("stats");
   status_->setToolTip("Watertight: the printed metal is one closed, valid solid. That alone does not make it ready to cast or print:\nAnalyze ▸ Production Check measures walls, prongs, beads and stones against your process.");
   statusBar()->addPermanentWidget(status_);
+  auto* version = new QLabel("Facet " + QApplication::applicationVersion());
+  version->setObjectName("statusMuted");
+  statusBar()->addPermanentWidget(version);
 }
 
 // ---------------------------------------------------------------- commands
@@ -1434,6 +1486,11 @@ bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
 void MainWindow::setToolAll(Viewport::Tool t) {
   for (auto* v : views_) v->setTool(t);
   if (view_) view_->setFocus();
+  const QString id = t == Viewport::Tool::Select ? "select" : t == Viewport::Tool::Curve ? "drawnCurve" : t == Viewport::Tool::Polyline ? "polyline"
+                   : t == Viewport::Tool::Circle ? "circle" : t == Viewport::Tool::Measure ? "measure" : t == Viewport::Tool::Thickness ? "thickness"
+                   : t == Viewport::Tool::DimLinear ? "dimLinear" : t == Viewport::Tool::PlaceGems ? "gemsOnSurface" : QString();
+  for (auto& s : toolStrips_) if (s && !id.isEmpty()) s->setActive(id);
+  refreshHints();
 }
 
 void MainWindow::startDraw(Viewport::Tool tool, const std::string& type, const QString& prompt) {
@@ -1830,27 +1887,26 @@ void MainWindow::rebuildQuick() {
 }
 
 void MainWindow::buildTopMenus() {
-  // Every application's menus, in the window after the logo: File · Edit · View · Window · Help
+  // Blender's top bar: File · Edit · Render · Window · Help in the window (the same menus are the Mac's own menu bar,
+  // there in full screen too). View · Select · Add · Object live in each 3D view's header, as in Blender.
 #ifdef Q_OS_MACOS
-  auto* mb = new QMenuBar(this);  // the Mac's own menu bar: also there in full screen, where the window's top is covered
-  auto menuButton = [mb](const QString& title) {
-    QMenu* m = mb->addMenu(title);
-    m->setToolTipsVisible(true);
-    return m;
-  };
+  auto* mb = new QMenuBar(this);
 #else
-  auto menuButton = [this](const QString& title) {
-    auto* b = new QToolButton;
-    b->setObjectName("topMenu");
-    b->setText(title);
-    b->setPopupMode(QToolButton::InstantPopup);
-    auto* m = new QMenu(b);
+  QMenuBar* mb = nullptr;
+#endif
+  auto menuButton = [this, mb](const QString& title, bool inWindow = true) {
+    QMenu* m = mb ? mb->addMenu(title) : new QMenu(title, this);
     m->setToolTipsVisible(true);
-    b->setMenu(m);
-    ribbon_->addMenuWidget(b);
+    if (inWindow && topMenus_) {
+      auto* b = new QToolButton;
+      b->setObjectName("topMenu");
+      b->setText(title);
+      b->setPopupMode(QToolButton::InstantPopup);
+      b->setMenu(m);
+      topMenus_->addWidget(b);
+    }
     return m;
   };
-#endif
   auto cmd = [this](QMenu* m, const QString& id, const QKeySequence& key = {}) {
     for (auto& c : cmds_)
       if (c.id == id) {
@@ -1918,7 +1974,7 @@ void MainWindow::buildTopMenus() {
   addAction(edit->addAction("Ungroup", QKeySequence("Ctrl+Shift+G"), this, [this] { doc_->ungroup(doc_->selection()); }));
   edit->addSeparator();
   addAction(edit->addAction(svgIcon("search"), "Find Command", QKeySequence("Ctrl+K"), this, [this] { ribbon_->search()->setFocus(); ribbon_->search()->selectAll(); }));
-  QMenu* view = menuButton("View");
+  QMenu* view = viewMenu_ = menuButton("View", false);
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Display") cmd(view, c.id);
   {
     auto* gg = view->addAction("Gem Guides");
@@ -1950,7 +2006,67 @@ void MainWindow::buildTopMenus() {
   view->addSeparator();
   for (auto& c : cmds_) if (c.tab == "View" && c.group == "Areas") cmd(view, c.id);
   view->addSeparator();
-  view->addAction("Fold the Command Row   ⇧Ctrl+F1", this, [this] { ribbon_->setFolded(!ribbon_->folded()); });
+  view->addAction("Sidebar   N", this, [this] { toggleSidebar(); });
+  view->addAction("Toolbar   T", this, [this] { for (auto& t : toolStrips_) if (t) t->setVisible(!t->isVisible()); });
+  // Blender's Render menu
+  QMenu* render = menuButton("Render");
+  render->addAction(svgIcon("camera"), "Render Image   F12", this, [this] { openRender()->start(); });
+  render->addAction(svgIcon("adjustments"), "Render Studio…", this, [this] { openRender(); })->setToolTip("Backdrop, metal and stones, size, quality; Batch views and Turntable");
+  // the 3D view header's Select · Add · Object
+  selectMenu_ = new QMenu("Select", this);
+  selectMenu_->addAction("All   ⌘A", this, [this] {
+    QStringList all;
+    for (auto& n : doc_->nodes()) if (n.visible && !doc_->isLocked(qs(n.id))) all << qs(n.id);
+    doc_->setSelection(all);
+  });
+  selectMenu_->addAction("None   ⇧⌘A", this, [this] { doc_->setSelection({}); });
+  selectMenu_->addAction("Invert", this, [this] {
+    QStringList inv;
+    for (auto& n : doc_->nodes()) if (n.visible && !doc_->isLocked(qs(n.id)) && !doc_->selection().contains(qs(n.id))) inv << qs(n.id);
+    doc_->setSelection(inv);
+  });
+  selectMenu_->addSeparator();
+  QMenu* byLayer = selectMenu_->addMenu("All on Layer");
+  connect(byLayer, &QMenu::aboutToShow, this, [this, byLayer] {
+    byLayer->clear();
+    for (auto& l : doc_->layers()) byLayer->addAction(l.name, this, [this, id = l.id] { layers_->selectLayer(id); });
+  });
+  addMenu_ = new QMenu("Add", this);  // Shift+A: MatrixGold's categories, each a submenu by group
+  {
+    QMap<QString, QMenu*> sub;
+    for (auto& c : cmds_) {
+      if (c.tab == "File" || c.tab == "View" || c.tab == "Analyze" || c.tab == "Render" || c.tab == "Dimension") continue;
+      const QString tabName = c.tab == "Tools" ? "Rings & Tools" : c.tab;
+      if (!sub.contains(tabName)) sub[tabName] = addMenu_->addMenu(tabName);
+      sub[tabName]->addAction(c.icon, c.label, this, [this, id = c.id] { runCommand(id); })->setToolTip(c.tip);
+    }
+  }
+  objectMenu_ = new QMenu("Object", this);
+  objectMenu_->addAction(svgIcon("adjustments"), "Edit Its Command   Tab / F5", this, [this] { editSelected(); });
+  objectMenu_->addSeparator();
+  for (auto [label, k] : std::vector<std::pair<const char*, char>>{{"Move   G", 'G'}, {"Rotate   R", 'R'}, {"Scale   S", 'S'}})
+    objectMenu_->addAction(label, this, [this, k = k] { if (view_ && !view_->startModal(k)) setPrompt("Select an object first"); });
+  objectMenu_->addSeparator();
+  cmd(objectMenu_, "duplicate");
+  cmd(objectMenu_, "mirror");
+  cmd(objectMenu_, "union");
+  cmd(objectMenu_, "difference");
+  objectMenu_->addSeparator();
+  objectMenu_->addAction("Hide   H", this, [this] { doc_->setVisible(doc_->selection(), false); });
+  objectMenu_->addAction("Show All   ⌥H", this, [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
+  objectMenu_->addSeparator();
+  objectMenu_->addAction(svgIcon("trash"), "Delete   X", this, [this] { doc_->removeNodes(doc_->selection()); });
+  // the header's snapping popover (Blender's magnet ▾) and overlays popover
+  snapMenu_ = new QMenu("Snapping", this);
+  if (snapPanel_) { auto* wa = new QWidgetAction(snapMenu_); wa->setDefaultWidget(snapPanel_); snapMenu_->addAction(wa); }
+  overlayMenu_ = new QMenu("Overlays", this);
+  for (auto* a : view->actions()) if (a->isCheckable()) overlayMenu_->addAction(a);
+  {
+    auto* grid = overlayMenu_->addAction("Grid   F7");
+    grid->setCheckable(true);
+    grid->setChecked(true);
+    connect(grid, &QAction::toggled, this, [this](bool on) { for (auto* v : views_) v->setGrid(on); });
+  }
   QMenu* win = menuButton("Window");
   addAction(win->addAction("Minimise", QKeySequence("Ctrl+M"), this, [this] { showMinimized(); }));
   win->addAction("Zoom", this, [this] { isMaximized() ? showNormal() : showMaximized(); });
@@ -2052,7 +2168,7 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::Key_Tab), [this] { if (doc_->editing().isEmpty()) editSelected(); else doc_->acceptEdit(); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_A), [this] { addMenuAtCursor(); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_D), [this] { if (doc_->selection().isEmpty()) return; doc_->duplicateNodes(doc_->selection()); QTimer::singleShot(0, this, [this] { if (view_) view_->startModal('G'); }); });
-  key(QKeySequence(Qt::Key_F3), [this] { cmdLine_->setFocus(); cmdLine_->selectAll(); });
+  key(QKeySequence(Qt::Key_F3), [this] { if (auto* s = topBar_->findChild<QLineEdit*>("topSearch")) { s->setFocus(); s->selectAll(); } });
   key(QKeySequence(Qt::Key_H), [this] { doc_->setVisible(doc_->selection(), false); });
   key(QKeySequence(Qt::ALT | Qt::Key_H), [this] { for (auto& n : doc_->nodes()) if (!n.visible) doc_->setVisible(qs(n.id), true); });
   key(QKeySequence(Qt::SHIFT | Qt::Key_H), [this] {
@@ -2075,8 +2191,13 @@ void MainWindow::buildKeymap() {
   };
   key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [cycle] { cycle(1); });
   key(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [cycle] { cycle(-1); });
-  key(QKeySequence(Qt::Key_N), [this] { for (auto* d : findChildren<QDockWidget*>()) if (d->objectName() == "properties") d->setVisible(!d->isVisible()); });
-  key(QKeySequence(Qt::Key_T), [this] { const bool on = !docks_.at("quick")->isVisible(); for (const char* id : {"quick", "layers", "display"}) docks_.at(id)->setVisible(on); });
+  key(QKeySequence(Qt::Key_N), [this] { toggleSidebar(); });
+  key(QKeySequence(Qt::Key_T), [this] { for (auto& t : toolStrips_) if (t) t->setVisible(!t->isVisible()); });
+  key(QKeySequence(Qt::Key_Q), [this] { quickFavorites(); });
+  key(QKeySequence(Qt::ALT | Qt::Key_Z), [this] {
+    if (!view_) return;
+    if (ViewArea* a = areas_->areaOf(view_)) if (auto* x = a->findChild<QToolButton*>("xrayBtn")) x->toggle();
+  });
   // views: Blender numbers (emulated numpad on Mac keyboards) and the ` pie
   auto setKind = [this](Viewport::ViewKind k) { if (view_) { view_->setViewKind(k); view_->frameAll(); } };
   // views on the numpad (Blender); the number row types values into the command line (MatrixGold), see keyPressEvent

@@ -411,6 +411,10 @@ QPointF Viewport::project(const V3& p) const {
 }
 
 void Viewport::render(QRhiCommandBuffer* cb) {
+  {  // the gizmo and the view's name follow the camera
+    const QVector4D cam(yaw_, pitch_, dist_, parallel_ ? 1.f : 0.f);
+    if (cam != lastCam_) { lastCam_ = cam; QMetaObject::invokeMethod(this, [this] { emit cameraChanged(); }, Qt::QueuedConnection); }
+  }
   if (thickLegend_ && thickLegend_->isVisible()) thickLegend_->move(12, height() - thickLegend_->height() - 12);  // stays in the corner as the view resizes
   QRhiResourceUpdateBatch* u = rhi_->nextResourceUpdateBatch();
   if (dirty_ && doc_->resultPtr()) { rebuildDraws(u); dirty_ = false; uploadedOnce_ = true; }
@@ -1161,6 +1165,14 @@ QString Viewport::graphics(bool* software) const {
     *software = info.deviceType == QRhiDriverInfo::CpuDevice || d.contains("llvmpipe") || d.contains("swiftshader") || d.contains("basic render") ||
                 d.contains("warp") || d.contains("paravirtual") || d.contains("software");
   return QString::fromLatin1(rhi_->backendName()) + " · " + device;
+}
+
+void Viewport::panBy(QPointF d) {
+  const float k = dist_ * 0.0018f, y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
+  const QVector3D right(-std::sin(y), std::cos(y), 0);
+  const QVector3D up = QVector3D::crossProduct(QVector3D(std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)), right);
+  target_ += (-right * float(d.x()) + up * float(d.y())) * k;
+  update();
 }
 
 void Viewport::viewFrom(QVector3D d) {

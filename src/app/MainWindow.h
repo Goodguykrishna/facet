@@ -21,6 +21,7 @@ class QDropEvent;
 class Document;
 class GemLibrary;
 class LayersPanel;
+class SideBar;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QScrollArea;
@@ -28,6 +29,7 @@ class QLabel;
 class QTextBrowser;
 class QDockWidget;
 class QComboBox;
+class QMenu;
 class QTableWidget;
 class QHBoxLayout;
 class QToolButton;
@@ -106,6 +108,15 @@ class MainWindow : public QMainWindow {
   void refreshWorkspaceBox();
   void showPanel(const QString& id);  // a Properties editor tab (object, layers, library, info, metalweights, gemreport, production)
   void buildTopMenus();
+  // Blender's shell (MainWindowBlender.cpp)
+  void buildTopBar();                      // logo, File Edit Render Window Help, workspace tabs, search, design name
+  QWidget* areaHeader(const QString& kind);  // Outliner / Properties area header: editor icon and its choices
+  void decorateArea(ViewArea* a);          // 3D-view header, toolbar, view name, navigation gizmo, sidebar
+  void fillSidebar(SideBar* bar);          // Item + every MatrixGold category as Blender add-on panels
+  void toggleSidebar();                    // N
+  void quickFavorites();                   // Q
+  void refreshViewInfo();
+  void refreshHints();                     // the status bar's mouse hints for the tool in use
   void refreshHistory();
   void refreshProperties();
   void refreshProduction();
@@ -206,6 +217,16 @@ class MainWindow : public QMainWindow {
   QWidget* promptBar_;
   QHBoxLayout* promptButtons_;
   QLineEdit* cmdLine_;
+  QWidget* topBar_ = nullptr;
+  class QHBoxLayout* topMenus_ = nullptr;
+  class QHBoxLayout* wsSlot_ = nullptr;
+  class QHBoxLayout* topRight_ = nullptr;
+  QMenu *viewMenu_ = nullptr, *selectMenu_ = nullptr, *addMenu_ = nullptr, *objectMenu_ = nullptr, *snapMenu_ = nullptr, *overlayMenu_ = nullptr;
+  QWidget* snapPanel_ = nullptr;
+  class QStackedWidget* outlinerStack_ = nullptr;
+  QLabel* statusHints_ = nullptr;
+  std::vector<QPointer<class ToolStrip>> toolStrips_;
+  std::vector<QPointer<class ViewInfo>> viewInfos_;
   QString lastParam_;  // the value last changed: where a bare typed number goes
   const facet::ParamDef* primaryParam(const facet::Node& n) const;
   class QPlainTextEdit* cmdHistory_ = nullptr;

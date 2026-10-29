@@ -103,6 +103,8 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/LayersPanel.cpp
   src/app/ProductionPanel.cpp
   src/app/Areas.cpp
+  src/app/BlenderUI.cpp
+  src/app/MainWindowBlender.cpp
   src/app/Perf.cpp
   src/app/Ribbon.cpp
   src/app/Panels.cpp
