@@ -53,3 +53,31 @@ actions first, double-click adds · sidebar handle · Blender + MatrixGold mouse
 Resizer still plain), P1 8 at 1280 × 800 (status hints give way; nothing else cut off).
 
 Next: P1 9 (Properties: main values first), then the P2 MatrixGold list in order.
+
+## 2026-10-29 (2): from the jewellery designer's session. These come FIRST, in this order
+
+**A. Bug: stones always draw as wireframe**, whatever shading is chosen. → Solid / Material / Rendered show
+real stones; only Wireframe and X-ray show their facet lines (an overlay can still force it).
+
+**B. "Rendered" shading that is the real render, live in the 3D view** (Blender's Rendered mode): the path
+tracer refining in the view, restarting when the view or the design changes, so what you see is what the photo
+will be.
+
+**C. Free design from scratch, any piece (necklace, bracelet, earrings, pendants), with full control**
+(99 % of work is custom; templates are the 1 %). The necklace walkthrough must be fast:
+1. a **Neckline / Necklace Rail**: round, oval, U, V or a drawn shape; length in inches / cm (16″, 18″, 20″…);
+   drop; male or female neck sizes; edited live like a ring rail
+2. **symmetry while drawing**: draw one half, the other half appears mirrored and stays an exact live copy
+3. **Mirror** that works on curves, gems and metal alike and stays live
+4. along any curve: **stones, links, beads, settings** (graduated sizes), centre drop / pendant placement
+5. every point and value editable afterwards (control points, F5)
+The same walkthrough for a bracelet (wrist sizes) and earrings (a pair: one built, the other mirrored).
+
+**D. A KeyShot-style Render workspace inside Facet**: clicking Render turns the window into a studio:
+- the live render filling the centre, the camera you see is the camera that renders
+- **Environment**: studio presets, brightness, rotation, backdrop colour / gradient / transparent
+- **Lighting**: preset rigs (soft box, rim, sparkle for diamonds), each light's strength and position
+- **Materials**: metals (alloys, polished / satin / brushed / hammered), stones (any colour, clarity), drag or
+  click onto a part
+- **Cameras**: several saved cameras, lens (mm), depth of field (focus by clicking, aperture), framing guides
+- **Output**: size presets, quality, PNG / transparent background, batch views, turntable
