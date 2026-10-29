@@ -37,24 +37,34 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
 
-  auto* h2 = new QLabel("1  SHAPE");
-  h2->setObjectName("section");
-  v->addWidget(h2);
-  shapes_ = iconGrid(44, 60);
-  shapes_->setFixedHeight(78 * 3 + 6);
-  v->addWidget(shapes_);
-
-  auto* h1 = new QLabel("2  CUT STYLE");
-  h1->setObjectName("section");
-  v->addWidget(h1);
-  styles_ = iconGrid(40, 58);
-  styles_->setFixedHeight(76 * 3 + 6);
-  v->addWidget(styles_);
-
+  // what you have chosen and what to do with it come first: no scrolling down to find the buttons
   title_ = new QLabel;
   title_->setObjectName("gemTitle");
   title_->setWordWrap(true);
   v->addWidget(title_);
+  auto* btns = new QGridLayout;
+  btns->setSpacing(4);
+  auto* create = new QPushButton("Add at Centre");
+  create->setObjectName("bigBtn");
+  auto* place = new QPushButton("Place on Metal…");
+  auto* onCurve = new QPushButton("Along a Curve…");
+  auto* apply = new QPushButton("Apply to Selected");
+  create->setToolTip("A new stone at the centre (double-click a shape does the same): move it with the gumball");
+  place->setToolTip("Click on any metal to drop stones there (Enter when done)");
+  onCurve->setToolTip("Pick a curve: stones of this kind all along it");
+  apply->setToolTip("Change the selected stone to this shape, cut and size");
+  btns->addWidget(create, 0, 0, 1, 2);
+  btns->addWidget(place, 1, 0);
+  btns->addWidget(onCurve, 1, 1);
+  btns->addWidget(apply, 2, 0, 1, 2);
+  v->addLayout(btns);
+
+  auto* h2 = new QLabel("SHAPE   (double-click to add)");
+  h2->setObjectName("section");
+  v->addWidget(h2);
+  shapes_ = iconGrid(40, 56);
+  shapes_->setFixedHeight(74 * 2 + 6);
+  v->addWidget(shapes_);
 
   auto* form = new QFormLayout;
   form->setLabelAlignment(Qt::AlignRight);
@@ -70,10 +80,17 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
   stone_ = new QComboBox;
   for (auto& [k, s] : stones()) stone_->addItem(qs(s.label), qs(k));
   form->addRow("Stone", stone_);
-  detail_ = new QCheckBox("Detailed proportions");
-  form->addRow("", detail_);
   v->addLayout(form);
 
+  auto* h1 = new QLabel("CUT STYLE");
+  h1->setObjectName("section");
+  v->addWidget(h1);
+  styles_ = iconGrid(36, 54);
+  styles_->setFixedHeight(72 * 2 + 6);
+  v->addWidget(styles_);
+
+  detail_ = new QCheckBox("Detailed proportions");
+  v->addWidget(detail_);
   detailBox_ = new QWidget;
   auto* df = new QFormLayout(detailBox_);
   df->setContentsMargins(0, 0, 0, 0);
@@ -89,22 +106,6 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
   df->addRow("Facet rows / fold", rows_);
   df->addRow("Culet %", culet_);
   v->addWidget(detailBox_);
-
-  auto* btns = new QGridLayout;
-  auto* create = new QPushButton("CREATE");
-  create->setObjectName("bigBtn");
-  auto* place = new QPushButton("Place on metal…");
-  auto* onCurve = new QPushButton("Line on curve…");
-  auto* apply = new QPushButton("Apply to selected");
-  create->setToolTip("New gem at the origin: move it with the gumball");
-  place->setToolTip("Click on any metal to drop stones (Enter to finish)");
-  onCurve->setToolTip("Pick a curve: stones of this kind all along it");
-  apply->setToolTip("Change the selected gem node to this cut, shape and size");
-  btns->addWidget(create, 0, 0, 1, 2);
-  btns->addWidget(place, 1, 0);
-  btns->addWidget(onCurve, 1, 1);
-  btns->addWidget(apply, 2, 0, 1, 2);
-  v->addLayout(btns);
   v->addStretch();
 
   connect(create, &QPushButton::clicked, this, &GemLibrary::createAtOrigin);
@@ -118,6 +119,7 @@ GemLibrary::GemLibrary(QWidget* parent) : QWidget(parent) {
     p_["depth"] = c == "brilliant" || c == "step" ? gemShape(std::get<std::string>(p_["shape"])).depth : cs.depth;
     refresh();
   });
+  connect(shapes_, &QListWidget::itemDoubleClicked, this, [this] { emit createAtOrigin(); });  // the click above chose it
   connect(shapes_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
     std::string sh = it->data(Qt::UserRole).toString().toStdString();
     p_["shape"] = sh;

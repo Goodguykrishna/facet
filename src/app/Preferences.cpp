@@ -73,13 +73,13 @@ void applyTheme() {
   pal.setColor(QPalette::Base, col(38, 38, 38));
   pal.setColor(QPalette::AlternateBase, col(48, 48, 48));
   pal.setColor(QPalette::Text, col(226, 226, 226));
-  pal.setColor(QPalette::Button, col(61, 61, 61));
+  pal.setColor(QPalette::Button, col(48, 48, 54));
   pal.setColor(QPalette::ButtonText, col(226, 226, 226));
   pal.setColor(QPalette::ToolTipBase, col(30, 30, 33));
   pal.setColor(QPalette::ToolTipText, col(226, 226, 226));
   pal.setColor(QPalette::PlaceholderText, col(130, 130, 136));
-  pal.setColor(QPalette::Highlight, QColor(71, 114, 179));
-  pal.setColor(QPalette::HighlightedText, Qt::white);
+  pal.setColor(QPalette::Highlight, QColor(201, 162, 74));
+  pal.setColor(QPalette::HighlightedText, QColor(20, 20, 20));
   qApp->setPalette(pal);
   QString css = baseStyle();
   if (light) {

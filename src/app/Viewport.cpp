@@ -459,7 +459,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   if (!ov.empty()) u->updateDynamicBuffer(overlayBuf_.get(), 0, quint32(ov.size() * 4), ov.data());
   u->updateDynamicBuffer(overlayUbuf_.get(), 0, 64, vp.constData());
 
-  const QColor bg = studio ? QColor(244, 244, 242) : print_ ? QColor(232, 232, 230) : QColor(60, 60, 60);
+  const QColor bg = studio ? QColor(244, 244, 242) : print_ ? QColor(232, 232, 230) : QColor(46, 47, 52);  // graphite, a shade cooler than Blender's grey
   cb->beginPass(renderTarget(), bg, {1.0f, 0}, u);
   const QSize s = renderTarget()->pixelSize();
   cb->setViewport(QRhiViewport(0, 0, s.width(), s.height()));
@@ -1271,7 +1271,8 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     }
     if ((e->modifiers() & Qt::AltModifier) && cpInsert(e->position())) { button_ = Qt::NoButton; return; }  // ⌥-click on the curve: new point
     Handle h = handleAt(e->position());
-    if (h == Handle::None && (e->modifiers() & Qt::ControlModifier)) { boxing_ = true; return; }  // ⌘-drag: selection box
+    // left-drag on empty space: a selection box (Blender and MatrixGold alike); ⌥-left-drag orbits (Blender's 3-button emulation)
+    if (h == Handle::None && !(e->modifiers() & Qt::AltModifier)) { boxing_ = true; return; }
     if (h != Handle::None) {
       drag_ = h;
       V3 lo, hi;
@@ -1376,7 +1377,8 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     update();
     return;
   }
-  bool pan = e->modifiers() & Qt::ShiftModifier || button_ == Qt::MiddleButton || parallel_;  // planar views pan, perspective orbits
+  // right-drag (MatrixGold), middle-drag or ⌥-left-drag (Blender) orbit; with Shift they pan; planar views pan
+  bool pan = e->modifiers() & Qt::ShiftModifier || parallel_;
   if (pan) {
     float k = dist_ * 0.0018f;
     float y = qDegreesToRadians(yaw_), p = qDegreesToRadians(pitch_);
@@ -1402,10 +1404,15 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
   if (boxing_) {
     boxing_ = false;
     if (band_) band_->hide();
-    if (dragged_) boxSelect(QRectF(press_, e->position()).normalized(), e->position().x() < press_.x(), e->modifiers() & Qt::ShiftModifier);
-    else { QString id; pickHit(e->position(), false, &id, nullptr, nullptr); if (!id.isEmpty()) doc_->toggleSelect(id); }  // ⌘-click toggles too
-    update();
-    return;
+    if (dragged_) { boxSelect(QRectF(press_, e->position()).normalized(), e->position().x() < press_.x(), e->modifiers() & Qt::ShiftModifier); update(); return; }
+    if (e->modifiers() & Qt::ControlModifier) {  // ⌘-click toggles
+      QString id;
+      pickHit(e->position(), false, &id, nullptr, nullptr);
+      if (!id.isEmpty()) doc_->toggleSelect(id);
+      update();
+      return;
+    }
+    // a plain click: selects what is under it (below), like any click
   }
   if (vpDrag_ >= 0) {
     if (dragged_) if (Node* n = doc_->node(doc_->editing())) emit handleEdited(doc_->editing(), vpGrab_.key, n->num(vpGrab_.key), false);
@@ -1425,6 +1432,12 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
   }
   if (dragged_) return;
   if (b == Qt::RightButton && (tool_ == Tool::Curve || tool_ == Tool::Polyline)) { finishDrawing(); return; }
+  if (b == Qt::RightButton && tool_ == Tool::Select) {  // right-click: what is under the cursor, then its menu
+    QString id;
+    if (pickHit(e->position(), false, &id, nullptr, nullptr) && !doc_->selection().contains(id)) emit picked(id);
+    emit contextMenu(e->globalPosition().toPoint());
+    return;
+  }
   if (b != Qt::LeftButton) return;
   switch (tool_) {
     case Tool::Select:

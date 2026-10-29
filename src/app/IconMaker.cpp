@@ -168,6 +168,70 @@ std::vector<Icon> icons() {
   v.push_back({"polarArray", {mk("a", "gem", {{"shape", S("marquise")}, {"L", 6.0}, {"W", 3.0}, {"y", 5.0}}), mk("p", "polarArray", {{"input", S("a")}, {"count", 6.0}})}, false, {0.3, -1.0, 1.5}});
   v.push_back({"dimensions", {mk("a", "sphere", {{"d", 4.0}}), mk("p", "linearArray", {{"input", S("a")}, {"count", 4.0}, {"dx", 5.0}})}});
   v.push_back({"wave-sine", {mk("c", "drawnCurve", {{"points", S("0 0 0; 4 3 0; 8 -3 0; 12 3 0; 16 0 0")}}), wire("c", 2.0)}});
+  // ---- curve tools: the result as gold wire
+  auto line = [&](const char* id, const char* pts, bool closed = false) { return mk(id, "drawnCurve", {{"points", S(pts)}, {"style", S("poly")}, {"closed", closed}}); };
+  auto pipeOf = [&](const char* id, const char* curve, double d) { return mk(id, "pipe", {{"curve", S(curve)}, {"d0", d}, {"d1", d}}); };
+  auto ball = [&](const char* id, double x, double y, double z, double d, const char* metal = "au18y") { return mk(id, "sphere", {{"d", d}, {"x", x}, {"y", y}, {"z", z}, {"metal", S(metal)}}); };
+  v.push_back({"filletCorners", {line("c", "0 0 0; 14 0 0; 14 10 0; 0 10 0", true), mk("f", "filletCorners", {{"curve", S("c")}, {"radius", 3.0}}), pipeOf("w", "f", 1.7)}});
+  v.push_back({"blendCurves", {line("a", "0 0 0; 7 0 0"), line("b", "11 6 0; 18 6 0"), mk("bl", "blendCurves", {{"a", S("a")}, {"b", S("b")}}),
+                               pipeOf("w1", "a", 1.7), pipeOf("w2", "b", 1.7), pipeOf("w3", "bl", 1.2)}});
+  v.push_back({"curveFrom2Views", {mk("t", "circle", {{"d", 14.0}, {"plane", top}}), mk("f", "drawnCurve", {{"points", S("-7 0 0; 0 0 5; 7 0 0")}, {"style", S("interp")}}),
+                                   mk("c", "curveFrom2Views", {{"top", S("t")}, {"front", S("f")}}), pipeOf("w", "c", 1.5)}, false, {0.5, -1.2, 0.8}});
+  v.push_back({"projectCurve", {mk("b", "box", {{"sx", 14.0}, {"sy", 14.0}, {"sz", 3.0}, {"r", 0.6}, {"metal", S("au18w")}}), mk("c", "circle", {{"d", 9.0}, {"plane", top}, {"cz", 8.0}}),
+                                mk("p", "projectCurve", {{"curve", S("c")}, {"target", S("b")}}), pipeOf("w", "p", 1.2)}, false, {0.5, -1.2, 1.0}});
+  v.push_back({"changeSeam", {mk("c", "circle", {{"d", 14.0}, {"plane", top}}), pipeOf("w", "c", 1.4), ball("s", 7, 0, 0, 3.4, "au18w")}, false, {0.2, -0.8, 1.4}});
+  v.push_back({"rebuildCurve", {mk("c", "drawnCurve", {{"points", S("0 0 0; 3 4 0; 6 -1 0; 9 5 0; 12 0 0; 15 3 0")}, {"style", S("poly")}}), mk("r", "rebuildCurve", {{"curve", S("c")}, {"count", 6.0}}), pipeOf("w", "r", 1.6)}});
+  v.push_back({"flipCurve", {mk("c", "arc", {{"d", 16.0}, {"a0", 10.0}, {"a1", 170.0}}), pipeOf("w", "c", 1.6), ball("h", -7.9, 1.4, 0, 3.2, "au18w")}, false, {0.2, -0.9, 1.4}});
+  // ---- transforms
+  v.push_back({"transform", {mk("b", "box", {{"sx", 6.0}, {"sy", 6.0}, {"sz", 6.0}, {"r", 0.8}}), mk("b2", "box", {{"sx", 6.0}, {"sy", 6.0}, {"sz", 6.0}, {"r", 0.8}, {"x", 9.0}, {"metal", S("au18w")}}),
+                             line("l", "3.5 -4 3; 7 -4 3"), pipeOf("w", "l", 0.9)}, false, {0.4, -1.2, 0.8}});
+  v.push_back({"resetxf", {mk("b", "box", {{"sx", 7.0}, {"sy", 7.0}, {"sz", 7.0}, {"r", 0.8}, {"rz", 25.0}}), mk("c", "arc", {{"d", 15.0}, {"a0", 20.0}, {"a1", 300.0}, {"cz", 3.5}}), pipeOf("w", "c", 1.0)}, false, {0.3, -1.0, 1.1}});
+  v.push_back({"smartFlow", {mk("s", "sphere", {{"d", 22.0}, {"metal", S("au18w")}}), mk("t", "text", {{"text", S("S")}, {"size", 16.0}, {"depth", 2.0}, {"font", S("Futura")}}),
+                             mk("f", "smartFlow", {{"input", S("t")}, {"target", S("s")}, {"points", S("0 0 11 0 0 1")}, {"sink", 0.0}})}, false, {0.25, -0.8, 1.0}});
+  v.push_back({"shear", {bar(), mk("t", "shear", {{"input", S("b")}, {"angle", 30.0}})}});
+  v.push_back({"centerObjects", {ball("a", -7, 0, 0, 3.5, "au18w"), ball("b", 7, 0, 0, 3.5, "au18w"), ball("c", 0, 7, 0, 3.5, "au18w"), mk("g", "gem", {{"L", 5.0}, {"W", 5.0}})}, false, {0.3, -1.0, 1.4}});
+  // ---- measuring and checking
+  v.push_back({"measure", {ball("a", 0, 0, 0, 3.0), ball("b", 16, 0, 0, 3.0), line("l", "0 0 0; 16 0 0"), pipeOf("w", "l", 0.8)}});
+  v.push_back({"angle", {line("a", "0 0 0; 15 0 0"), line("b", "0 0 0; 9 11 0"), mk("c", "arc", {{"d", 12.0}, {"a0", 0.0}, {"a1", 50.0}}), pipeOf("w1", "a", 1.3), pipeOf("w2", "b", 1.3), pipeOf("w3", "c", 0.8)}, false, {0.2, -0.9, 1.4}});
+  v.push_back({"length", {mk("c", "drawnCurve", {{"points", S("0 0 0; 5 5 0; 10 0 0; 15 5 0")}}), pipeOf("w", "c", 1.2), ball("a", 0, 0, 0, 3.0, "au18w"), ball("b", 15, 5, 0, 3.0, "au18w")}, false, {0.2, -1.0, 1.4}});
+  v.push_back({"areaVolume", {mk("b", "box", {{"sx", 9.0}, {"sy", 9.0}, {"sz", 9.0}, {"r", 0.4}}), mk("b2", "box", {{"sx", 5.0}, {"sy", 5.0}, {"sz", 5.0}, {"r", 0.4}, {"x", 9.5}, {"metal", S("au18w")}})}, false, {0.5, -1.1, 0.9}});
+  v.push_back({"thickness", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}, {"metal", S("au18w")}}), mk("k", "box", {{"sx", 30.0}, {"sy", 30.0}, {"sz", 30.0}, {"x", 15.0}}),
+                             mk("c", "boolean", {{"a", S("s")}, {"b", S("k")}, {"op", S("difference")}})}, false, {-0.35, -1.0, 0.45}});
+  v.push_back({"thicknessMap", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}, {"metal", S("au18r")}}), ball("t", 0, 0, 10.6, 3.0, "au18y")}, false, {0.6, -1.5, 0.6}});
+  v.push_back({"production", {mk("g", "gem", {{"L", 9.0}, {"W", 9.0}, {"stone", S("ruby")}}), line("c", "-5 -9 -1; -1.5 -9 -5; 6 -9 4"), pipeOf("w", "c", 2.2)}, false, {0.0, -1.0, 0.35}});
+  v.push_back({"clash", {mk("a", "gem", {{"L", 7.0}, {"W", 7.0}, {"x", -2.4}}), mk("b", "gem", {{"L", 7.0}, {"W", 7.0}, {"x", 2.4}, {"stone", S("ruby")}})}, false, {0.3, -1.0, 0.9}});
+  v.push_back({"orientToGem", {mk("g", "gem", {{"L", 6.0}, {"W", 6.0}, {"x", 6.0}}), line("l", "-8 0 0; 1 0 0"), pipeOf("w", "l", 1.2), ball("t", 1.6, 0, 0, 2.6)}, false, {0.3, -1.0, 0.9}});
+  // ---- reports: a page with the piece, stones by size, metal bars
+  v.push_back({"techReport", {mk("p", "box", {{"sx", 16.0}, {"sy", 20.0}, {"sz", 0.6}, {"r", 0.2}, {"metal", S("au18w")}}), mk("g", "gem", {{"L", 6.0}, {"W", 6.0}, {"z", 3.0}})}, false, {0.3, -1.0, 1.4}});
+  v.push_back({"gemReport", {mk("a", "gem", {{"L", 6.0}, {"W", 6.0}, {"x", -6.5}}), mk("b", "gem", {{"L", 4.5}, {"W", 4.5}}), mk("c", "gem", {{"L", 3.0}, {"W", 3.0}, {"x", 5.0}})}, false, {0.3, -1.0, 1.0}});
+  v.push_back({"metalWeights", {mk("a", "box", {{"sx", 14.0}, {"sy", 6.0}, {"sz", 3.0}, {"r", 1.0}}), mk("b", "box", {{"sx", 14.0}, {"sy", 6.0}, {"sz", 3.0}, {"r", 1.0}, {"z", 3.2}, {"metal", S("au18w")}}),
+                                mk("c", "box", {{"sx", 14.0}, {"sy", 6.0}, {"sz", 3.0}, {"r", 1.0}, {"z", 6.4}, {"metal", S("au18r")}})}, false, {0.4, -1.2, 0.8}});
+  v.push_back({"gemMap", {mk("p", "box", {{"sx", 18.0}, {"sy", 14.0}, {"sz", 0.6}, {"r", 0.2}, {"metal", S("au18w")}}),
+                          mk("g", "gemsOnSurface", {{"points", S("-5 -3 0.3 0 0 1; 0 -3 0.3 0 0 1; 5 -3 0.3 0 0 1; -2.5 2.5 0.3 0 0 1; 2.5 2.5 0.3 0 0 1")}, {"L", 3.2}, {"W", 3.2}})}, false, {0.2, -0.9, 1.4}});
+  // ---- solids and placing
+  v.push_back({"cone", {mk("c", "cylinder", {{"d1", 12.0}, {"d2", 0.4}, {"h", 12.0}})}, false, {0.5, -1.2, 0.6}});
+  v.push_back({"objectsOnSurface", {mk("s", "sphere", {{"d", 18.0}, {"metal", S("au18w")}}), mk("o", "sphere", {{"d", 3.0}}),
+                                    mk("a", "objectsOnSurface", {{"object", S("o")}, {"points", S("0 0 9 0 0 1; 5.5 0 7.1 0.61 0 0.79; -5.5 0 7.1 -0.61 0 0.79; 0 5.5 7.1 0 0.61 0.79; 0 -5.5 7.1 0 -0.61 0.79")}})}, false, {0.3, -1.0, 1.2}});
+  // ---- cutters
+  v.push_back({"mirrorCutter", {mk("g", "gem", {{"shape", S("pear")}, {"L", 8.0}, {"W", 5.5}, {"x", 4.0}, {"rz", 90.0}}), mk("c", "gemCutter", {{"gems", S("g")}}), mk("m", "mirrorCutter", {{"input", S("c")}})}, true, {0.3, -1.0, 1.2}});
+  v.push_back({"cutToRail", {mk("r", "ringRail"), mk("b", "box", {{"sx", 12.0}, {"sy", 6.0}, {"sz", 12.0}, {"z", 8.0}}), mk("c", "cutToRail", {{"input", S("b")}, {"rail", S("r")}})}, false, {0.6, -1.4, 0.5}});
+  // ---- ring tools and manufacturing
+  v.push_back({"ringResizer", {mk("r", "ringRail", {{"size", 4.0}}), mk("w1", "pipe", {{"curve", S("r")}, {"d0", 1.8}, {"d1", 1.8}, {"metal", S("au18w")}}),
+                               mk("r2", "ringRail", {{"size", 14.0}}), mk("w2", "pipe", {{"curve", S("r2")}, {"d0", 1.8}, {"d1", 1.8}})}, false, {0.2, -1.6, 0.3}});
+  v.push_back({"sprue", {mk("r", "ringRail"), mk("s", "shank", {{"rail", S("r")}, {"metal", S("au18w")}}), mk("p", "sprue", {{"points", S("0 0 -9.3 0 0 -1")}, {"length", 9.0}})}, false, {0.6, -1.5, 0.2}});
+  v.push_back({"ringSupport", {mk("r", "ringRail"), mk("w1", "pipe", {{"curve", S("r")}, {"d0", 2.2}, {"d1", 2.2}, {"metal", S("au18w")}}),
+                               line("a", "-8.6 0 0; 8.6 0 0"), line("b", "0 0 -8.6; 0 0 8.6"), pipeOf("pa", "a", 1.1), pipeOf("pb", "b", 1.1)}, false, {0.05, -1.0, 0.1}});
+  // ---- mesh tools
+  v.push_back({"meshRepair", {mk("s", "sphere", {{"d", 14.0}, {"metal", S("au18w")}}), mk("m", "meshRepair", {{"input", S("s")}}), ball("p", 5, -4, 3, 4.0)}, false, {0.5, -1.0, 0.8}});
+  v.push_back({"meshReduce", {mk("s", "sphere", {{"d", 14.0}}), mk("m", "meshReduce", {{"input", S("s")}, {"tolerance", 0.9}})}, false, {0.5, -1.0, 0.8}});
+  v.push_back({"meshCheck", {mk("s", "sphere", {{"d", 14.0}, {"metal", S("au18w")}}), line("c", "-4 -8 -1; -1 -8 -4; 6 -8 4"), pipeOf("w", "c", 1.6)}, false, {0.15, -1.6, 0.3}});
+  // ---- dimensions: the thing measured and its dimension line, in wire
+  v.push_back({"dimLinear", {mk("b", "box", {{"sx", 14.0}, {"sy", 4.0}, {"sz", 4.0}, {"r", 0.4}, {"metal", S("au18w")}}), line("l", "-7 0 5; 7 0 5"), pipeOf("w", "l", 0.8),
+                             line("a", "-7 0 2.5; -7 0 6.5"), pipeOf("wa", "a", 0.7), line("b2", "7 0 2.5; 7 0 6.5"), pipeOf("wb", "b2", 0.7)}, false, {0.0, -1.0, 0.25}});
+  v.push_back({"dimAngle", {line("a", "0 0 0; 15 0 0"), line("b", "0 0 0; 9 11 0"), pipeOf("w1", "a", 1.6), pipeOf("w2", "b", 1.6), mk("c", "arc", {{"d", 14.0}, {"a0", 0.0}, {"a1", 50.0}}), pipeOf("w3", "c", 0.8)}, false, {0.2, -0.9, 1.4}});
+  v.push_back({"dimRadius", {mk("c", "circle", {{"d", 16.0}, {"plane", top}}), pipeOf("w", "c", 1.6), line("l", "0 0 0; 5.7 5.7 0"), pipeOf("w2", "l", 0.8), ball("o", 0, 0, 0, 1.8, "au18w")}, false, {0.0, -0.5, 1.4}});
+  v.push_back({"dimDiameter", {mk("c", "circle", {{"d", 16.0}, {"plane", top}}), pipeOf("w", "c", 1.6), line("l", "-8 0 0; 8 0 0"), pipeOf("w2", "l", 0.8)}, false, {0.0, -0.5, 1.4}});
+  v.push_back({"dimText", {mk("t", "text", {{"text", S("A")}, {"size", 12.0}, {"depth", 2.0}}), line("l", "6 -6 0; 13 -1 0"), pipeOf("w", "l", 0.9)}, false, {0.3, -1.0, 1.4}});
   // ---- findings
   v.push_back({"jumpRing", {mk("j", "jumpRing", {{"innerD", 6.0}, {"wire", 1.2}})}, false, {0.5, -1.4, 0.8}});
   v.push_back({"chain", {mk("c", "drawnCurve", {{"points", S("0 0 0; 30 0 0")}, {"style", S("poly")}}), mk("h", "chain", {{"curve", S("c")}})}, false, {0.3, -1.0, 1.0}});

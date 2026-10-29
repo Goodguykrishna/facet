@@ -264,6 +264,23 @@ void MainWindow::decorateArea(ViewArea* a) {
   fillSidebar(side);
   side->setVisible(areas_->areas().empty() || areas_->areas().front() == a ? QSettings().value("ui/sidebar", true).toBool() : false);
   a->setSidebar(side);
+  // a handle on the view's edge: › hides the sidebar, ‹ brings it back (N does the same)
+  auto* handle = new QToolButton;
+  handle->setObjectName("sideHandle");
+  handle->setCursor(Qt::PointingHandCursor);
+  auto syncHandle = [handle, side] {
+    handle->setText(!side->isHidden() ? "›" : "‹");  // isHidden: right before the window is first shown too
+    handle->setToolTip(!side->isHidden() ? "Hide the sidebar (N)" : "Show the sidebar: every jewellery command (N)");
+  };
+  syncHandle();
+  connect(handle, &QToolButton::clicked, this, [this, a, side, syncHandle] {
+    side->setVisible(side->isHidden());
+    if (areas_->areas().front() == a) QSettings().setValue("ui/sidebar", !side->isHidden());
+    syncHandle();
+    a->relayoutOverlays();
+  });
+  side->setProperty("handle", QVariant::fromValue<QObject*>(handle));
+  a->addOverlay(handle, Qt::AlignTop | Qt::AlignRight, QPoint(0, 230));
   refreshViewInfo();
 }
 
@@ -286,7 +303,7 @@ void MainWindow::fillSidebar(SideBar* bar) {
         auto* b = new QPushButton(c.icon, c.label);
         b->setObjectName("sideCmd");
         b->setProperty("cmdId", c.id);
-        b->setIconSize(QSize(18, 18));
+        b->setIconSize(QSize(24, 24));  // rendered icons need the room to read
         b->setToolTip("<b>" + c.label + "</b>" + (c.dynamic ? " ⚡" : "") + "<br>" + c.tip);
         connect(b, &QPushButton::clicked, this, [this, id = c.id] { runCommand(id); });
         b->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -313,6 +330,7 @@ void MainWindow::fillSidebar(SideBar* bar) {
 void MainWindow::toggleSidebar() {
   ViewArea* a = view_ ? areas_->areaOf(view_) : nullptr;
   if (!a || !a->sidebar()) return;
+  if (auto* h = qobject_cast<QToolButton*>(a->sidebar()->property("handle").value<QObject*>())) { h->click(); return; }  // same path as the handle
   const bool on = !a->sidebar()->isVisible();
   a->sidebar()->setVisible(on);
   QSettings().setValue("ui/sidebar", on);
@@ -358,5 +376,7 @@ void MainWindow::refreshHints() {
   if (view_ && view_->modalActive()) { left = "Confirm"; right = "Cancel"; }
   else if (t == Viewport::Tool::Curve || t == Viewport::Tool::Polyline || t == Viewport::Tool::Line) { left = "Add Point"; right = "Finish"; }
   else if (t != Viewport::Tool::Select) { left = "Place"; right = "Finish"; }
-  statusHints_->setText(QString("<b>LMB</b> %1 &nbsp;&nbsp;&nbsp; <b>Drag</b> Rotate View &nbsp;&nbsp;&nbsp; <b>Shift-Drag</b> Pan &nbsp;&nbsp;&nbsp; <b>RMB</b> %2").arg(left, right));
+  const bool selecting = !(view_ && view_->modalActive()) && t == Viewport::Tool::Select;
+  statusHints_->setText(QString("<b>Click</b> %1 &nbsp;&nbsp; %2<b>Right-drag</b> or <b>⌥-drag</b> Rotate View &nbsp;&nbsp; <b>Shift</b> + that Pan &nbsp;&nbsp; <b>Right-click</b> %3")
+                            .arg(left, selecting ? QString("<b>Drag</b> Box Select &nbsp;&nbsp; ") : QString(), right));
 }

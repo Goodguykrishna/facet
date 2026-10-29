@@ -180,6 +180,7 @@ void MainWindow::wireViewport(Viewport* v) {
   connect(v, &Viewport::drawn, this, &MainWindow::onDrawn);
   connect(v, &Viewport::surfacePoint, this, &MainWindow::onSurfacePoint);
   connect(v, &Viewport::finishTool, this, &MainWindow::finishCommand);
+  connect(v, &Viewport::contextMenu, this, [this](QPoint at) { if (objectMenu_) objectMenu_->exec(at); });
   connect(v, &Viewport::cancelTool, this, &MainWindow::escape);
   connect(v, &Viewport::measured, this, [this](const QString& t) { setPrompt(t + "   ·   click again to measure more"); });
   connect(v, &Viewport::modalInfo, this, [this](const QString& t) { setPrompt(t); });
@@ -1084,8 +1085,8 @@ void MainWindow::buildCommands() {
     showPanel("object");
     setPrompt("Gem Override: the fields at the top of Properties change every selected stone set");
   });
-  add("gemFromScan", "Scanned Gem", "import", "Gems", "Gem", false, "Pick a scanned stone (Import an STL / OBJ first): a real gem with its outline and proportions", b("gemFromScan"));
-  add("orientToGem", "Orient to Gem", "clash", "Gems", "Gem", false, "Select an object (a head, a cutter, a bezel made at the origin), then Shift-click a stone set: it sits on every stone", [this, gemNodes] {
+  add("gemFromScan", "Scanned Gem", "gemFromScan", "Gems", "Gem", false, "Pick a scanned stone (Import an STL / OBJ first): a real gem with its outline and proportions", b("gemFromScan"));
+  add("orientToGem", "Orient to Gem", "orientToGem", "Gems", "Gem", false, "Select an object (a head, a cutter, a bezel made at the origin), then Shift-click a stone set: it sits on every stone", [this, gemNodes] {
     cancelCommand();
     const QString gem = doc_->selected();
     QStringList objs = doc_->selection();
@@ -1203,7 +1204,7 @@ void MainWindow::buildCommands() {
   add("intersection", "Intersection", "intersection", "Solid", "Boolean", false, "Keep the overlap", [this] { runBuilder("boolean", {{"op", std::string("intersection")}}); });
   // TRANSFORM
   add("transform", "Move / Rotate / Scale", "transform", "Transform", "Position", true, "Exact numeric move/rotate/scale as its own history step", b("transform"));
-  add("resetxf", "Reset Gumball", "rotate", "Transform", "Position", false, "Clear the selected object's move/rotate/scale", [this] { if (!doc_->selected().isEmpty()) { doc_->setParams(doc_->selected(), {{"_xf", std::string()}, {"_s", 1.0}}); refreshProperties(); } });
+  add("resetxf", "Reset Gumball", "resetxf", "Transform", "Position", false, "Clear the selected object's move/rotate/scale", [this] { if (!doc_->selected().isEmpty()) { doc_->setParams(doc_->selected(), {{"_xf", std::string()}, {"_s", 1.0}}); refreshProperties(); } });
   add("mirror", "Mirror", "mirror", "Transform", "Copies", true, "Mirror image (earring pairs)", b("mirror"));
   add("polarArray", "Polar Array", "polarArray", "Transform", "Copies", false, "Copies around an axis", b("polarArray"));
   add("linearArray", "Linear Array", "linearArray", "Transform", "Copies", false, "Copies in a line", b("linearArray"));

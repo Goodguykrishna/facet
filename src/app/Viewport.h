@@ -111,7 +111,8 @@ class Viewport : public QRhiWidget {
   void cursorMoved(const facet::V3& p, const QString& plane, const QString& snap);
   void activated(Viewport* v);
   void measured(const QString& text);
-  void cameraChanged();  // after a frame was drawn from a moved camera (the gizmo and view name follow)
+  void cameraChanged();
+  void contextMenu(QPoint globalPos);  // right-click (no drag) with the Select tool  // after a frame was drawn from a moved camera (the gizmo and view name follow)
   void modalInfo(const QString& text);  // header text while G/R/S runs (empty = finished)
   void handleEdited(const QString& nodeId, const std::string& key, double value, bool live);  // Viewport Control Handle drag
   void xformEdited(const QString& nodeId, const std::string& xf, double scale, bool live);

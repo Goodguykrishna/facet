@@ -37,7 +37,7 @@ void ScrubField::paintEvent(QPaintEvent*) {
   if (t > 0) {
     p.save();
     p.setClipRect(QRectF(r.left(), r.top(), r.width() * std::clamp(t, 0.0, 1.0), r.height()));
-    p.setBrush(QColor(71, 114, 179, 150));
+    p.setBrush(QColor(201, 162, 74, 110));  // Facet gold: how far along its range the value is
     p.setPen(Qt::NoPen);
     p.drawRoundedRect(r, 4, 4);
     p.restore();
