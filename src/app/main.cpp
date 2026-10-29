@@ -93,7 +93,7 @@ QWidget:disabled { color: #6e6e6e; }
 QMenuBar { background: #141416; }
 QMenu { background: #141416; border: 1px solid #242424; padding: 3px; border-radius: 6px; }
 QMenu::item { padding: 4px 26px 4px 10px; border-radius: 3px; color: #dddddd; }
-QMenu::item:selected { background: #c9a24a; color: #fff; }
+QMenu::item:selected { background: #c9a24a; color: #ffffff; }
 QMenu::item:disabled { color: #6e6e6e; }
 QMenu::separator { height: 1px; background: #29292d; margin: 3px 6px; }
 QMenu::icon { padding-left: 6px; }
@@ -105,8 +105,8 @@ QToolButton#logoBtn::menu-indicator, QToolButton#topMenu::menu-indicator, QToolB
 QToolButton#topMenu { color: #e9e6df; padding: 3px 7px; border-radius: 4px; min-width: 0; background: transparent; }
 QToolButton#topMenu:hover, QToolButton#topMenu:pressed, QToolButton#logoBtn:hover { background: #2e2e33; }
 QTabBar#wsTabs::tab { background: transparent; color: #b4b4b4; padding: 3px 10px; margin: 1px 1px 0 1px; border: 0; border-radius: 4px; }
-QTabBar#wsTabs::tab:hover { color: #fff; background: #29292d; }
-QTabBar#wsTabs::tab:selected { color: #fff; background: #2e2e33; }
+QTabBar#wsTabs::tab:hover { color: #ffffff; background: #29292d; }
+QTabBar#wsTabs::tab:selected { color: #ffffff; background: #2e2e33; }
 QLineEdit#topSearch { background: #18181b; border: 1px solid #1f1f22; border-radius: 4px; padding: 2px 6px; color: #e9e6df; }
 QLineEdit#topSearch:focus { border-color: #c9a24a; }
 QLabel#fileLabel { color: #e9e6df; background: #18181b; border-radius: 4px; padding: 2px 8px; }
@@ -158,10 +158,10 @@ QPushButton#promptBtn:hover { background: #4a4a52; }
 
 /* toolbar, view name, navigation gizmo: floating over the view */
 QWidget#toolStrip { background: transparent; }
-QToolButton#toolBtn { background: #282828; border: 0; border-radius: 4px; padding: 5px; }
-QToolButton#toolBtn:hover { background: #34343a; }
+QToolButton#toolBtn { background: rgb(40, 40, 40); border: 0; border-radius: 4px; padding: 5px; }  /* over the 3D view: rgb() stays dark in the light look */
+QToolButton#toolBtn:hover { background: rgb(52, 52, 58); }
 QToolButton#toolBtn:checked { background: #c9a24a; color: #141414; }
-QLabel#viewInfo { color: #e9e6df; font-size: 12px; background: transparent; }
+QLabel#viewInfo { color: rgb(233, 230, 223); font-size: 12px; background: transparent; }  /* on the 3D view, dark in both looks: rgb() is not mapped */
 
 /* the command banner: what the command in progress needs, top centre of the view */
 QWidget#commandBanner { background: rgba(24, 24, 26, 235); border: 1px solid #c9a24a; border-radius: 8px; }
@@ -169,11 +169,11 @@ QLabel#bannerText { color: #f3e6c4; background: transparent; }
 QPushButton#bannerDone { background: #c9a24a; color: #141414; border: 0; font-weight: 600; padding: 4px 12px; }
 QPushButton#bannerDone:hover { background: #dcb65e; }
 QPushButton#bannerCancel { background: #3a3a3e; color: #e9e6df; border: 0; padding: 4px 10px; }
-QPushButton#bannerBtn { background: #4a4a50; color: #fff; border: 0; padding: 4px 10px; }
+QPushButton#bannerBtn { background: #4a4a50; color: #ffffff; border: 0; padding: 4px 10px; }
 QPushButton#bannerBtn:hover { background: #5a5a62; }
 
 QToolButton#sideHandle { background: #2a2a2e; color: #9a9aa0; border: 1px solid #3a3a40; border-right: 0; border-top-left-radius: 4px; border-bottom-left-radius: 4px; padding: 6px 1px; font-size: 12px; min-width: 0; }
-QToolButton#sideHandle:hover { background: #3a3a42; color: #fff; }
+QToolButton#sideHandle:hover { background: #3a3a42; color: #ffffff; }
 QWidget#sideGrip { background: #18181b; }
 QWidget#sideGrip:hover { background: #c9a24a; }
 
@@ -182,8 +182,8 @@ QWidget#sideBar { background: #232327; border-left: 1px solid #1c1c1f; }
 QStackedWidget#sideStack, QScrollArea#sidePage, QWidget#sidePageBody { background: #232327; }
 QTabBar#sideTabs { background: #18181b; }
 QTabBar#sideTabs::tab { background: #18181b; color: #989898; padding: 9px 4px; border: 0; margin: 0; font-size: 11px; }
-QTabBar#sideTabs::tab:selected { background: #232327; color: #fff; }
-QTabBar#sideTabs::tab:hover { color: #fff; }
+QTabBar#sideTabs::tab:selected { background: #232327; color: #ffffff; }
+QTabBar#sideTabs::tab:hover { color: #ffffff; }
 QWidget#foldPanel { background: #2e2e33; border-radius: 5px; }
 QToolButton#foldPanelHead { background: transparent; color: #e9e6df; text-align: left; padding: 4px 6px; border: 0; font-weight: 600; }
 QWidget#foldPanelBody { background: transparent; }
@@ -206,7 +206,7 @@ QStackedWidget#outlinerStack { background: #1f1f22; }
 QTreeWidget, QListWidget, QTextBrowser, QTableWidget { background: #1f1f22; color: #c3c3c3; border: 0; outline: 0; }
 QTreeWidget::item { padding: 2px 2px; border-radius: 3px; }
 QTreeWidget::item:hover { background: #2c2c31; }
-QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selected { background: #4a3d1f; color: #fff; }
+QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selected { background: #4a3d1f; color: #ffffff; }
 QLineEdit#panelFilter { background: #18181b; border: 1px solid #2e2e33; border-radius: 4px; padding: 2px 6px; }
 QRadioButton#histMode { color: #b4b4b4; font-size: 11px; spacing: 4px; }
 QRadioButton#histMode::indicator { width: 11px; height: 11px; border-radius: 6px; border: 1px solid #2e2e33; background: #3b3b42; }
@@ -229,8 +229,8 @@ QWidget#propHead { background: #2e2e33; border-radius: 5px; }
 QWidget#propHeadOn { background: #2e2e33; border: 1px solid #c9a24a; border-radius: 5px; }
 QToolButton#propHelp { color: #b4b4b4; border: 1px solid #3b3b42; border-radius: 9px; min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; padding: 0; font-size: 10px; font-weight: 700; }
 QPushButton#foldHead { background: #2e2e33; color: #e9e6df; font-weight: 600; text-align: left; padding: 5px 8px; border: 0; border-radius: 5px; min-width: 0; }
-QPushButton#foldHead:hover { color: #fff; }
-QPushButton#foldHead:checked { background: #2e2e33; color: #fff; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#foldHead:hover { color: #ffffff; }
+QPushButton#foldHead:checked { background: #2e2e33; color: #ffffff; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 QLabel#hint { color: #989898; }
 /* Blender's dropdowns: the list opens straight below the box (not macOS's list laid over it) */
 QComboBox { combobox-popup: 0; }
@@ -240,29 +240,29 @@ QLabel#listHeading { color: #989898; font-size: 10px; font-weight: 700; padding:
 QListWidget#gemLib { background: #1f1f22; border-radius: 5px; }
 QListWidget#gemLib::item { color: #c3c3c3; border-radius: 5px; padding: 2px; }
 QListWidget#gemLib::item:selected { background: #4a3d1f; }
-QLabel#gemTitle { color: #fff; font-size: 13px; padding: 4px 2px; }
+QLabel#gemTitle { color: #ffffff; font-size: 13px; padding: 4px 2px; }
 
 /* Blender's widgets: buttons, menus, fields, checkboxes */
 QPushButton { background: #3b3b42; color: #e9e6df; border: 1px solid #2e2e33; border-radius: 4px; padding: 3px 10px; }
 QPushButton:hover { background: #4a4a52; }
-QPushButton:pressed, QPushButton:checked { background: #c9a24a; color: #fff; }
-QPushButton#bigBtn { background: #c9a24a; color: #fff; font-weight: 600; padding: 7px; border: 0; }
+QPushButton:pressed, QPushButton:checked { background: #c9a24a; color: #ffffff; }
+QPushButton#bigBtn { background: #c9a24a; color: #ffffff; font-weight: 600; padding: 7px; border: 0; }
 QPushButton#bigBtn:hover { background: #dcb65e; }
 QPushButton#studioRender { background: #c9a24a; color: #141210; font-weight: 700; padding: 5px 18px; border: 0; border-radius: 4px; }
 QPushButton#studioRender:hover { background: #dcb65e; }
 QWidget#studioLibrary, QListWidget#studioLibList { background: #1d1d20; border: 0; }
 QListWidget#studioLibList::item { color: #cfcfd2; border-radius: 6px; padding: 4px; }
 QListWidget#studioLibList::item:hover { background: #2c2c31; }
-QListWidget#studioLibList::item:selected { background: #3a3220; color: #fff; }
+QListWidget#studioLibList::item:selected { background: #3a3220; color: #ffffff; }
 QTabBar#studioLibTabs::tab { background: #18181b; color: #989898; padding: 6px 8px; border: 0; }
-QTabBar#studioLibTabs::tab:selected { background: #1d1d20; color: #fff; border-bottom: 2px solid #c9a24a; }
+QTabBar#studioLibTabs::tab:selected { background: #1d1d20; color: #ffffff; border-bottom: 2px solid #c9a24a; }
 QToolButton#studioCamChip { background: #2c2c31; color: #ddd; border: 1px solid #3b3b42; border-radius: 4px; padding: 2px 8px; }
 QToolButton#studioCamChip:hover { border-color: #c9a24a; }
 QLabel#studioStatus { color: #a8a8ad; }
 QTreeWidget#studioScene { background: #1d1d20; border: 0; }
 QToolButton { color: #e9e6df; padding: 3px 6px; border-radius: 4px; }
 QToolButton:hover { background: #2e2e33; }
-QToolButton:checked { background: #c9a24a; color: #fff; }
+QToolButton:checked { background: #c9a24a; color: #ffffff; }
 QComboBox { background: #3b3b42; color: #e9e6df; border: 1px solid #2e2e33; border-radius: 4px; padding: 2px 8px; min-height: 16px; }
 QComboBox:hover { background: #4a4a52; }
 QComboBox QAbstractItemView { background: #141416; selection-background-color: #c9a24a; border: 1px solid #242424; }
@@ -271,7 +271,7 @@ QLineEdit:focus { border-color: #c9a24a; }
 QCheckBox::indicator { width: 14px; height: 14px; }
 QTabBar::tab { background: #18181b; color: #989898; padding: 4px 10px; border: 0; }
 QTabBar::tab:selected { background: #232327; color: #ffffff; }
-QTabBar::tab:hover { color: #fff; }
+QTabBar::tab:hover { color: #ffffff; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background: #3b3b42; border-radius: 4px; min-height: 30px; }
 QScrollBar:horizontal { background: transparent; height: 8px; }
@@ -283,7 +283,7 @@ QWidget#splashCard { background: #141416; border: 1px solid #29292d; border-radi
 QLabel#splashBanner { border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QLabel#splashHeading { color: #989898; padding: 0 0 4px 4px; }
 QToolButton#splashItem { color: #e9e6df; text-align: left; padding: 3px 4px; border-radius: 3px; background: transparent; }
-QToolButton#splashItem:hover { background: #c9a24a; color: #fff; }
+QToolButton#splashItem:hover { background: #c9a24a; color: #ffffff; }
 QWidget#splashRecover { background: #3a3220; border: 1px solid #6b5a2e; border-radius: 6px; }
 QPushButton#splashRecoverBtn { background: #c9a24a; color: #141414; border: 0; font-weight: 600; }
 
@@ -1977,6 +1977,34 @@ static int selftest(MainWindow& w, const QString& shotDir) {
 
 // ---- --audit: press every ribbon command on a real design, answer its prompts like a user, and report
 // anything that does nothing, leaves errors or produces no geometry. Dialogs are driven too (files land in <dir>).
+// Contact sheets for looking at many states by eye: 3 x 3 screenshots per page, each labelled.
+static void writeSheets(const QString& dir, const std::vector<std::pair<QString, QImage>>& shots, const QString& prefix) {
+  QDir().mkpath(dir);
+  const int tw = 660, th = 430, cols = 3, rows = 3;
+  for (size_t first = 0, page = 1; first < shots.size(); first += cols * rows, page++) {
+    QImage sheet(cols * tw, rows * (th + 22), QImage::Format_RGB32);
+    sheet.fill(QColor(12, 12, 14));
+    QPainter p(&sheet);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    QFont f = p.font();
+    f.setPixelSize(14);
+    f.setBold(true);
+    p.setFont(f);
+    for (size_t i = first; i < std::min(shots.size(), first + cols * rows); i++) {
+      const int k = int(i - first), x = (k % cols) * tw, y = (k / cols) * (th + 22);
+      p.setPen(shots[i].first.contains("✗") ? QColor(255, 90, 80) : QColor(240, 210, 130));
+      p.drawText(QRect(x + 6, y + 2, tw - 12, 20), Qt::AlignLeft | Qt::AlignVCenter, shots[i].first);
+      QImage full = shots[i].second;
+      full.setDevicePixelRatio(1);  // a Retina grab is drawn at its pixel size, not half
+      full.save(QString("%1/%2-%3.png").arg(dir, prefix).arg(i + 1, 3, 10, QChar('0')));
+      const QImage im = full.scaled(tw - 4, th - 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+      p.drawImage(x + 2, y + 22, im);
+    }
+    p.end();
+    sheet.save(QString("%1/sheet-%2-%3.png").arg(dir, prefix).arg(page, 2, 10, QChar('0')));
+  }
+}
+
 int runAudit(MainWindow& w, const QString& dir) {
   using namespace facet;
   QDir().mkpath(dir);
@@ -2095,8 +2123,10 @@ int runAudit(MainWindow& w, const QString& dir) {
   d->save(dir + "/scene.facet", nullptr);
   d->exportStl(dir + "/scene.stl", false, nullptr);
   int bad = 0, n = 0;
+  const bool shotsOn = qEnvironmentVariableIsSet("FACET_AUDIT_SHOTS");  // a picture after every command, for review by eye
+  std::vector<std::pair<QString, QImage>> shots;
   std::vector<Command> cmds = w.commands();
-  if (!qEnvironmentVariable("FACET_AUDIT_PANELS_ONLY").isEmpty()) cmds.clear();
+  if (!qEnvironmentVariable("FACET_AUDIT_PANELS_ONLY").isEmpty() || qEnvironmentVariableIsSet("FACET_AUDIT_TOUR_ONLY")) cmds.clear();
   if (!qEnvironmentVariable("FACET_AUDIT_ONLY").isEmpty()) {  // e.g. FACET_AUDIT_ONLY=line,circle
     const QStringList only = qEnvironmentVariable("FACET_AUDIT_ONLY").split(',');
     std::erase_if(cmds, [&](const Command& c) { return !only.contains(c.id); });
@@ -2208,6 +2238,13 @@ int runAudit(MainWindow& w, const QString& dir) {
     if (!boxes.isEmpty()) out += " · box: " + boxes.join(" | ");
     if (w.promptBar_->isVisible()) out += " · prompt: " + w.promptLabel_->text().remove(QRegularExpression("<[^>]*>")).left(90);
     std::printf("%s %-16s %-26s %5lld ms  %s\n", fail ? "✗" : "✓", qPrintable(c.id), qPrintable(c.label), took.elapsed(), qPrintable(out));
+    if (shotsOn) {
+      QImage im = w.grab().toImage();
+      if (w.renderWin_ && w.renderWin_->isVisible()) im = w.renderWin_->grab().toImage();  // the window the command opened
+      for (QWidget* tl : QApplication::topLevelWidgets())
+        if (tl != &w && tl->isVisible() && tl->isWindow() && qobject_cast<QDialog*>(tl)) im = tl->grab().toImage();
+      shots.push_back({QString("%1%2 · %3").arg(fail ? "✗ " : "").arg(c.id, c.label), im});
+    }
     std::fflush(stdout);
     bad += fail;
     n++;
@@ -2239,6 +2276,7 @@ int runAudit(MainWindow& w, const QString& dir) {
   std::vector<QString> keys;
   for (auto& [k, b] : panelButtons()) keys.push_back(k);
   int bad2 = 0;
+  if (qEnvironmentVariableIsSet("FACET_AUDIT_TOUR_ONLY")) keys.clear();
   for (auto& key : keys) {
     scene();
     QAbstractButton* b = nullptr;
@@ -2285,6 +2323,85 @@ int runAudit(MainWindow& w, const QString& dir) {
   }
   bad += bad2;
   modal.stop();
+  if (shotsOn) {  // the tour: every place a person looks, for review by eye
+    writeSheets(dir + "/sheets", shots, "commands");
+    modal.stop();  // the tour closes its own dialogs after photographing them
+    std::vector<std::pair<QString, QImage>> tour;
+    auto snap = [&](const QString& what, QWidget* wd = nullptr) { pump(250); tour.push_back({what, (wd ? wd : static_cast<QWidget*>(&w))->grab().toImage()}); };
+    scene();
+    for (QSize sz : {QSize(1512, 945), QSize(1280, 760)}) {
+      w.resize(sz);
+      for (const QString& ws : {"Model", "Stones", "Production", "Four Views", "Render"}) {
+        w.applyWorkspace(ws, false);
+        snap(QString("workspace %1 at %2x%3").arg(ws).arg(sz.width()).arg(sz.height()));
+      }
+      w.applyWorkspace("Model", false);
+    }
+    w.resize(1512, 945);
+    // the N sidebar's tabs and the Properties editor's pages
+    SideBar* side = nullptr;
+    if (!w.areas_->areas().empty()) side = qobject_cast<SideBar*>(w.areas_->areas().front()->sidebar());  // the shown view's N sidebar
+    {
+      int n = 0, vis = 0;
+      for (auto* sb : w.findChildren<SideBar*>()) if (sb->objectName() == "sideBar") { n++; vis += sb->isVisible(); }
+      std::printf("tour: %d N sidebars in the window (%d visible), %zu views, %zu areas\n", n, vis, w.views_.size(), w.areas_->areas().size());
+    }
+    std::printf("tour: sidebar %s\n", side ? "found" : "MISSING");
+    if (side) side->show();
+    if (side)
+      for (const char* tab : {"Curve", "Surface", "Solid", "Rings", "Gems", "Settings", "Cutters", "Transform", "Mesh", "Measure"}) {
+        side->setCurrent(tab);
+        snap(QString("sidebar tab %1").arg(tab));
+      }
+    for (const char* page : {"object", "library", "info", "metalweights", "gemreport", "production"}) {
+      w.showPanel(page);
+      snap(QString("properties page %1").arg(page));
+    }
+    // every menu, opened
+    QStringList seenMenus;
+    for (auto* m : w.findChildren<QMenu*>()) {
+      const QString t = m->title().isEmpty() ? m->objectName() : m->title();
+      if (t.isEmpty() || seenMenus.contains(t) || m->actions().isEmpty()) continue;
+      seenMenus << t;
+      m->popup(w.mapToGlobal(QPoint(200, 120)));
+      pump(150);
+      tour.push_back({"menu " + t, m->grab().toImage()});
+      m->hide();
+    }
+    // the Render workspace's Project tabs and Library tabs
+    w.applyWorkspace("Render", false);
+    if (auto* proj = w.studio()->findChild<SideBar*>("studioProject"))
+      for (const char* tab : {"Scene", "Material", "Environment", "Lighting", "Camera", "Image"}) {
+        proj->setCurrent(tab);
+        snap(QString("render studio tab %1").arg(tab));
+      }
+    if (auto* lt = w.studio()->findChild<QTabBar*>("studioLibTabs"))
+      for (int i = 1; i < lt->count(); i++) { lt->setCurrentIndex(i); snap("render studio library " + lt->tabText(i)); }
+    w.applyWorkspace("Model", false);
+    // dialogs: Preferences pages, the Render Output window, the splash
+    for (const char* tab : {"General", "Display", "Navigation", "Prices", "Keys"}) {
+      PreferencesDialog pd(&w, tab);
+      pd.show();
+      snap(QString("preferences %1").arg(tab), &pd);
+    }
+    if (RenderWindow* rw = w.openRender()) { snap("render output window", rw); rw->close(); }
+    QTimer::singleShot(400, &w, [&] {
+      if (QWidget* sp = QApplication::activePopupWidget() ? QApplication::activePopupWidget() : QApplication::activeModalWidget()) {
+        tour.push_back({"splash", sp->grab().toImage()});
+        sp->close();
+      }
+    });
+    w.showWelcome();
+    // the light appearance
+    QSettings().setValue("prefs/appearance", "light");
+    prefs::applyTheme();
+    snap("light appearance: Model");
+    w.showPanel("library");
+    snap("light appearance: Gem Library");
+    QSettings().setValue("prefs/appearance", "dark");
+    prefs::applyTheme();
+    writeSheets(dir + "/sheets", tour, "tour");
+  }
   std::printf("audit: %d commands + %zu panel buttons, %d problem(s)\n", n, keys.size(), bad);
   return bad;
 }

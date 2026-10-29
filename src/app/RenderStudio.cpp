@@ -487,6 +487,7 @@ QWidget* RenderStudio::buildProject() {
   rough_ = slider(0, 60);
   rough_->setObjectName("studioRoughness");
   roughVal_ = new QLabel;
+  roughVal_->setMinimumWidth(52);
   auto* rr = new QHBoxLayout;
   rr->addWidget(rough_, 1);
   rr->addWidget(roughVal_);
@@ -529,6 +530,7 @@ QWidget* RenderStudio::buildProject() {
   exposure_ = slider(-30, 30);
   exposure_->setObjectName("studioExposure");
   exposureVal_ = new QLabel;
+  exposureVal_->setMinimumWidth(52);
   auto* er = new QHBoxLayout;
   er->addWidget(exposure_, 1);
   er->addWidget(exposureVal_);
@@ -574,6 +576,7 @@ QWidget* RenderStudio::buildProject() {
   bounces_ = slider(2, 64);
   bounces_->setObjectName("studioBounces");
   bouncesVal_ = new QLabel;
+  bouncesVal_->setMinimumWidth(52);
   auto* br = new QHBoxLayout;
   br->addWidget(bounces_, 1);
   br->addWidget(bouncesVal_);
@@ -624,6 +627,7 @@ QWidget* RenderStudio::buildProject() {
   lens_ = slider(15, 200);
   lens_->setObjectName("studioLens");
   lensVal_ = new QLabel;
+  lensVal_->setMinimumWidth(52);  // "135 mm" whole
   auto* lr = new QHBoxLayout;
   lr->addWidget(lens_, 1);
   lr->addWidget(lensVal_);
@@ -718,7 +722,8 @@ QWidget* RenderStudio::buildProject() {
   preview_->addItem("Fast (half resolution)", 0.5);
   preview_->addItem("Sharp (full resolution)", 1.0);
   imf->addRow("Live view", preview_);
-  auto* denoise = new QCheckBox("Denoise (clean speckle in stones and shadows)");
+  auto* denoise = new QCheckBox("Clean up speckle");
+  denoise->setToolTip("Removes the grain in stones and soft shadows while the picture is still sharpening");
   denoise->setObjectName("studioDenoise");
   denoise->setChecked(st.value("render/denoise", true).toBool());
   connect(denoise, &QCheckBox::toggled, this, [this](bool on) { QSettings().setValue("render/denoise", on); changed(); });

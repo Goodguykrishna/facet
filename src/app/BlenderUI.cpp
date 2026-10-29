@@ -96,7 +96,7 @@ void NavGizmo::paintEvent(QPaintEvent*) {
     p.setPen(Qt::NoPen);
     p.setBrush(hot_ == 20 + i || drag_ == 20 + i ? QColor(255, 255, 255, 40) : QColor(0, 0, 0, 70));
     p.drawEllipse(r);
-    svgIcon(icons[i], QColor(220, 220, 220)).paint(&p, r.adjusted(6, 6, -6, -6).toRect());
+    svgIcon(icons[i], QColor(220, 220, 220), true).paint(&p, r.adjusted(6, 6, -6, -6).toRect());
   }
 }
 
@@ -165,7 +165,7 @@ ToolStrip::ToolStrip(const std::vector<Tool>& tools, QWidget* parent) : QWidget(
     auto* b = new QToolButton;
     b->setObjectName("toolBtn");
     b->setProperty("toolId", t.id);
-    b->setIcon(svgIcon(t.icon, QColor(225, 225, 225)));  // Blender's toolbar: flat white line icons
+    b->setIcon(svgIcon(t.icon, QColor(225, 225, 225), true));  // Blender's toolbar: flat white line icons, over the view
     b->setIconSize(QSize(22, 22));
     b->setCheckable(true);
     b->setAutoRaise(true);

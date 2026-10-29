@@ -42,7 +42,10 @@ bool hasPrices() {
   for (auto& [k, s] : facet::stones()) if (stonePricePerCarat(k) > 0) return true;
   return false;
 }
-QString appearance() { return st().value("prefs/appearance", "system").toString(); }
+QString appearance() {
+  if (qEnvironmentVariableIsSet("FACET_APPEARANCE")) return qEnvironmentVariable("FACET_APPEARANCE");  // screenshot checks of each look
+  return st().value("prefs/appearance", "system").toString();
+}
 static QString& baseStyle() { static QString s; return s; }
 void setBaseStyle(const QString& css) { baseStyle() = css; }
 static bool& appliedLight() { static bool b = false; return b; }
@@ -132,7 +135,7 @@ QString money(double v) {
 PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : QDialog(parent) {
   setWindowTitle("Settings");
   setObjectName("prefsDialog");
-  resize(560, 620);
+  resize(820, 640);  // room for the long option texts (a checkbox does not wrap)
   QSettings s;
   auto* v = new QVBoxLayout(this);
   auto* tabs = new QTabWidget;

@@ -259,7 +259,7 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   osnapMask_ = Viewport::End | Viewport::Mid | Viewport::Cen | Viewport::Quad | Viewport::GemPt | Viewport::Int | Viewport::Origin;
   for (auto [name, bit, tip] : std::vector<std::tuple<const char*, int, const char*>>{
            {"End", Viewport::End, "Curve and line ends"}, {"Near", Viewport::Near, "Anywhere on a curve"}, {"Mid", Viewport::Mid, "Middle of a segment"},
-           {"Cen", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Int", Viewport::Int, "Where two curves cross"},
+           {"Centre", Viewport::Cen, "Centre of a circle or arc"}, {"Quad", Viewport::Quad, "Quadrant points of circles"}, {"Intersection", Viewport::Int, "Where two curves cross"},
            {"Perp", Viewport::Perp, "Square off from the last point onto a curve"}, {"Tan", Viewport::Tan, "Touch a curve from the last point"},
            {"Gem", Viewport::GemPt, "Gem centres"}, {"Origin", Viewport::Origin, "The world centre (0, 0, 0)"}}) {
     auto* cb = new QCheckBox(name);
@@ -304,7 +304,9 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   pb->addLayout(promptButtons_);
   escBtn_ = new QPushButton("Cancel  Esc");
   escBtn_->setObjectName("promptBtn");
+  escBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);  // never a bar across the window
   connect(escBtn_, &QPushButton::clicked, this, &MainWindow::escape);
+  pb->addStretch(0);  // takes the room while the command line is hidden (the line has stretch 1 when shown)
   pb->addWidget(escBtn_);
   // Blender: the tool-settings strip under the 3D view's header carries the command line; the Info editor sits below
   cl->addWidget(areasW, 1);
@@ -573,7 +575,12 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   connect(history_, &QTreeWidget::itemSelectionChanged, this, [this] {
     if (refreshingHistory_) return;
     auto items = history_->selectedItems();
-    if (items.size() == 1 && !items[0]->data(0, Qt::UserRole).toString().startsWith("group:")) { doc_->select(items[0]->data(0, Qt::UserRole).toString()); return; }
+    if (items.size() == 1 && !items[0]->data(0, Qt::UserRole).toString().startsWith("group:")) {
+      const QString id = items[0]->data(0, Qt::UserRole).toString();
+      if (!pending_ && !doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();  // as a click in the view does
+      doc_->select(id);
+      return;
+    }
     QStringList ids;  // ⌘ / Shift click in the list: several; a group row brings its members
     for (auto* it : items) {
       const QString d = it->data(0, Qt::UserRole).toString();
@@ -1072,8 +1079,12 @@ void MainWindow::buildCommands() {
   add("saveas", "Save As", "save", "File", "Design", false, "Save under a new name", [this] { saveFile(true); }, true);
   add("jobDetails", "Job Details", "jobDetails", "File", "Design", false, "Customer, designer, job number, status, finger size, tags and notes, saved with the design", [this] { editJobDetails(); }, true);
   add("newwindow", "New Window", "oneView", "File", "Design", false, "Open another design window", [] { MainWindow::newWindow(); }, true);
+  // each template shows what it makes (a rendered icon of its main part)
+  static const std::map<std::string, QString> tplIcon{{"solitaire", "head"}, {"halo", "halo"}, {"eternity", "eternity"}, {"pendant", "bail"},
+                                                      {"necklace", "chain"}, {"tennis", "gemsOnCurve"}, {"stud", "earringPost"}, {"name", "text"},
+                                                      {"cluster", "polarArray"}, {"blank", "box"}};
   for (auto& t : templates())
-    add(qs("tpl_" + t.key), qs(t.label), "templates", "File", "Templates", false, qs(t.description), [this, k = t.key] {
+    add(qs("tpl_" + t.key), qs(t.label), tplIcon.count(t.key) ? tplIcon.at(t.key) : QString("templates"), "File", "Templates", false, qs(t.description), [this, k = t.key] {
       MainWindow* w = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
       w->doc_->newFromTemplate(k);
     }, true);
@@ -1451,10 +1462,10 @@ void MainWindow::buildCommands() {
   add("an_metal", "Metal Weights", "metalWeights", "Analyze", "Reports", false, "Weight in every alloy", [this] { showPanel("metalweights"); });
   // VIEW
   add("render", "Render", "render", "Render", "Render", true, "Photo-real picture from this view: polished metal, diamond fire (F12)", [this] { openRender()->start(); }, true);
-  add("v_material", "Material", "material", "View", "Display", true, "Polished metal and stones", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
-  add("v_studio", "Studio", "studio", "View", "Display", false, "White studio background", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
-  add("v_clay", "Clay", "clay", "View", "Display", false, "Matte form check", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
-  add("v_ghosted", "Ghosted", "ghosted", "View", "Display", false, "See-through metal with its edges: check what is inside", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Ghosted); });
+  add("v_material", "Material Preview", "material", "View", "Display", true, "Polished metal and stones (Blender's Material Preview)", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Material); });
+  add("v_studio", "Rendered", "studio", "View", "Display", false, "The real render, live in the view", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Studio); });
+  add("v_clay", "Solid", "clay", "View", "Display", false, "Matte, to judge the form (Blender's Solid)", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Clay); });
+  add("v_ghosted", "X-Ray", "ghosted", "View", "Display", false, "See through the metal, edges shown: check what is inside (Alt+Z)", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Ghosted); });
   add("v_wire", "Wireframe", "wireframe", "View", "Display", false, "Metal as its edges only", [this] { for (auto* v : views_) v->setShading(Viewport::Shading::Wireframe); });
   add("v_one", "1 View", "oneView", "View", "Viewports", true, "One large view", [this] {
     const Viewport::ViewKind k = view_ ? view_->viewKind() : Viewport::ViewKind::Perspective;
@@ -1480,7 +1491,7 @@ void MainWindow::buildCommands() {
       [this] { areas_->split(areas_->areaOf(view_), Qt::Vertical); });
   add("v_join", "Join Area", "oneView", "View", "Areas", false, "Close the active view: its neighbour takes the space", [this] { areas_->close(areas_->areaOf(view_)); });
   add("v_max", "Maximise Area", "frame", "View", "Areas", false, "Show only the active view, or all again (Ctrl+Space)", [this] { toggleMaximize(); });
-  for (const char* ws : {"Model", "Stones", "Production", "Four Views"})
+  for (const char* ws : {"Model", "Stones", "Production", "Four Views", "Render"})
     add(QString("ws_") + QString(ws).toLower().remove(' '), ws, "layers", "View", "Workspaces", false, QString("Switch to the %1 workspace").arg(ws), [this, ws] { applyWorkspace(ws); });
   add("ws_save", "Save Workspace As…", "save", "View", "Workspaces", false, "Keep this arrangement of views and panels as a new workspace", [this] { newWorkspace(); }, true);
   add("ws_reset", "Reset Workspace", "undo", "View", "Workspaces", false, "Put this workspace back to how Facet arranges it", [this] { resetWorkspace(); });
@@ -1648,7 +1659,12 @@ void MainWindow::promptNext() {
 }
 
 void MainWindow::onPicked(const QString& id) {
-  if (!pending_ || view_->tool() != Viewport::Tool::Pick) { doc_->select(id); return; }
+  if (!pending_ || view_->tool() != Viewport::Tool::Pick) {
+    // MatrixGold: clicking another object finishes the open command (its banner and Dynamic Command close)
+    if (!doc_->editing().isEmpty() && doc_->editing() != id) doc_->acceptEdit();
+    doc_->select(id);
+    return;
+  }
   Pending& p = *pending_;
   const ParamDef& pd = p.todo[p.idx];
   Node* n = doc_->node(id);
@@ -2110,7 +2126,7 @@ void MainWindow::buildTopMenus() {
     for (auto& c : cmds_) {
       if (c.tab == "File" || c.tab == "View" || c.tab == "Analyze" || c.tab == "Render" || c.tab == "Dimension") continue;
       const QString tabName = c.tab == "Tools" ? "Rings & Tools" : c.tab;
-      if (!sub.contains(tabName)) sub[tabName] = addMenu_->addMenu(tabName);
+      if (!sub.contains(tabName)) sub[tabName] = addMenu_->addMenu(QString(tabName).replace("&", "&&"));  // && shows "&" (one is a shortcut mark)
       sub[tabName]->addAction(c.icon, c.label, this, [this, id = c.id] { runCommand(id); })->setToolTip(c.tip);
     }
   }
@@ -2167,8 +2183,7 @@ void MainWindow::buildTopMenus() {
     defaultDocks(workspace_);
   })->setToolTip("Put every panel back where this workspace has it");
   win->addSeparator();
-  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"quick", "Quick Commands"}, {"projects", "Projects"}, {"recent", "Recent Commands"}, {"layers", "Layers"}, {"display", "Display Modes"},
-                                                                   {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {
+  for (auto [id, title] : std::vector<std::pair<QString, QString>>{{"projects", "Projects"}, {"layers", "Layers"}, {"history", "Dynamic Commands"}, {"properties", "Properties"}}) {
     auto* a = win->addAction(title);
     a->setCheckable(true);
     connect(win, &QMenu::aboutToShow, a, [this, a, id] { a->setChecked(docks_.at(id)->isVisible()); });
@@ -2183,7 +2198,7 @@ void MainWindow::buildTopMenus() {
     for (auto* a : win->actions()) if (a->property("windowEntry").toBool()) { win->removeAction(a); a->deleteLater(); }
     for (auto& w : MainWindow::windows())
       if (w) {
-        auto* a = win->addAction(w->windowTitle(), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
+        auto* a = win->addAction(QString(w->windowTitle()).replace("[*]", w->isWindowModified() ? " •" : ""), [p = QPointer<MainWindow>(w)] { if (p) { p->raise(); p->activateWindow(); } });
         a->setProperty("windowEntry", true);
       }
   });
@@ -2267,7 +2282,7 @@ void MainWindow::buildKeymap() {
   key(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F1), [this] { ribbon_->setFolded(!ribbon_->folded()); });  // Ctrl+F1 / F2 are Matrix's mirror
   key(QKeySequence(Qt::Key_F4), [this] {  // Matrix: F4 toggles the Centre object snap everywhere
     osnapMask_ ^= Viewport::Cen;
-    for (auto* cb : findChildren<QCheckBox*>()) if (cb->text() == "Cen") cb->setChecked(osnapMask_ & Viewport::Cen);
+    for (auto* cb : findChildren<QCheckBox*>()) if (cb->text() == "Centre") cb->setChecked(osnapMask_ & Viewport::Cen);
     setPrompt(osnapMask_ & Viewport::Cen ? "Centre snap on (F4)" : "Centre snap off (F4)");
   });
   auto cycle = [this](int step) {
@@ -2297,8 +2312,8 @@ void MainWindow::buildKeymap() {
                  {"Frame all", [this] { for (auto* v : views_) v->frameAll(); }}, {"Maximise", [this] { toggleMaximize(); }}});
   });
   key(QKeySequence(Qt::Key_Z), [this] {
-    pie("Shading", {{"Clay", [this] { runCommand("v_clay"); }}, {"Studio", [this] { runCommand("v_studio"); }},
-                    {"Material", [this] { runCommand("v_material"); }}, {"Grid on/off  F7", [this] { for (auto* v : views_) v->setGrid(!v->gridOn()); }}});
+    pie("Shading", {{"Wireframe", [this] { runCommand("v_wire"); }}, {"Solid", [this] { runCommand("v_clay"); }},
+                    {"Material Preview", [this] { runCommand("v_material"); }}, {"Rendered", [this] { runCommand("v_studio"); }}});
   });
   // MatrixGold hotkeys
   key(QKeySequence(Qt::Key_F5), [this] { editSelected(); });

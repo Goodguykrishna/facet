@@ -63,7 +63,7 @@ static QIcon inkIcon(std::function<QPixmap(int, QColor)> draw) { return QIcon(ne
 static QPixmap scaled64(const QPixmap& pm, int side) { return side == 64 ? pm : pm.scaled(side, side, Qt::IgnoreAspectRatio, Qt::SmoothTransformation); }
 
 static const std::map<std::string, const char*>& svgNames();
-QIcon svgIcon(const QString& name, const QColor& color);
+QIcon svgIcon(const QString& name, const QColor& color, bool onView);
 
 static QPixmap builderPixmap(const std::string& type, QColor ink, bool record);
 static QIcon renderedIcon(const std::string& key);
@@ -222,8 +222,12 @@ static QPixmap toolPixmap(const QString& name, QColor ink, bool record) {
   return pm;
 }
 
-QIcon svgIcon(const QString& name, const QColor& color) {
+QIcon svgIcon(const QString& name, const QColor& asked, bool onView) {
   static QMap<QString, QIcon> cache;
+  // interface glyphs asked for in light grey (made for the dark look) turn dark grey in the light look, or they
+  // vanish against light panels
+  QColor color = asked;
+  if (!onView && color.isValid() && color.hslSaturation() < 40 && color.lightness() > 170 && prefs::lightTheme()) color = QColor(58, 58, 64);
   const QString key = name + (color.isValid() ? color.name() : QString("ink"));
   if (cache.contains(key)) return cache[key];
   QFile f(":/icons/" + name + ".svg");

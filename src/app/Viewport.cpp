@@ -1025,9 +1025,9 @@ void Viewport::buildOverlay(std::vector<float>& v) {
       V3 side = facet::cross(d, toEye);
       side = len(side) < 1e-6 ? p1 : norm(side);
       (void)p2;
-      const V3 tip = at + d * (L * 2.8), base = at + d * (L * 2.0);
+      const V3 tip = at + d * (L * 2.4), base = at + d * (L * 1.85);
       seg(at + d * (L * 0.6), base, c);
-      for (double w = 0; w <= L * 0.42; w += L * 0.07) { seg(base + side * w, tip, c); seg(base - side * w, tip, c); }
+      for (double w = 0; w <= L * 0.22; w += L * 0.02) { seg(base + side * w, tip, c); seg(base - side * w, tip, c); }
     }
   }
   // production check findings: a ring facing the camera and a cross, so they read from any side

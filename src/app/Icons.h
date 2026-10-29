@@ -16,7 +16,8 @@ QIcon toolIcon(const QString& name);
 QStringList& missingIcons();
 /** Tabler (MIT) line icon from the app resources, recoloured for the dark theme. */
 /** color left out: the theme's ink (follows Appearance). */
-QIcon svgIcon(const QString& name, const QColor& color = QColor());
+/** onView: drawn over the 3D view (dark in both looks), so the colour is kept in the light look too. */
+QIcon svgIcon(const QString& name, const QColor& color = QColor(), bool onView = false);
 QColor iconInk();
 /** Best icon for a command / builder: Tabler where one fits, our own drawn jewellery icons otherwise. */
 QIcon commandIcon(const std::string& key);
