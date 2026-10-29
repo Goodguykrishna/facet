@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QHBoxLayout>
 #include <QScrollArea>
@@ -292,6 +293,10 @@ void CommandBanner::show(const QString& html, const std::vector<std::pair<QStrin
   while (auto* it = buttons_->takeAt(0)) { if (it->widget()) { it->widget()->hide(); it->widget()->deleteLater(); } delete it; }
   if (html.isEmpty()) { hide(); return; }
   text_->setText(html);
+  QString plain = html;
+  plain.remove(QRegularExpression("<[^>]*>"));
+  text_->setWordWrap(plain.size() > 90);  // a short instruction stays on one line; a long one wraps at a readable width
+  text_->setMinimumWidth(plain.size() > 90 ? 520 : 0);
   for (auto& [label, fn] : buttons) {
     auto* b = new QPushButton(label);
     b->setObjectName(label.startsWith("Cancel") ? "bannerCancel" : label.startsWith("Done") || label.startsWith("Accept") ? "bannerDone" : "bannerBtn");

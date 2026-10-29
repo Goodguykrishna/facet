@@ -2380,6 +2380,10 @@ int main(int argc, char** argv) {
   }
   if (cli.isSet(shot)) {
     const QString out = cli.value(shot);
+    if (cli.isSet(sizeOpt)) {  // the window at this size (layout checks at 1280 x 800 and the like)
+      const QStringList wh = cli.value(sizeOpt).split('x');
+      if (wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());
+    }
     auto* timer = new QTimer(&w);
     QObject::connect(timer, &QTimer::timeout, &w, [&w, out, timer] {
       static int ticks = 0;

@@ -910,6 +910,7 @@ void MainWindow::buildStatusBar() {
   statusHints_ = new QLabel;
   statusHints_->setObjectName("statusHints");
   statusHints_->setTextFormat(Qt::RichText);
+  statusHints_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // a narrow window: the hints give way to the design's numbers
   statusBar()->addWidget(statusHints_);
   refreshHints();
   topRight_->addWidget(fileLabel_);

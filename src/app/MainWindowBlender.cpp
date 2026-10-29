@@ -377,6 +377,7 @@ void MainWindow::refreshHints() {
   else if (t == Viewport::Tool::Curve || t == Viewport::Tool::Polyline || t == Viewport::Tool::Line) { left = "Add Point"; right = "Finish"; }
   else if (t != Viewport::Tool::Select) { left = "Place"; right = "Finish"; }
   const bool selecting = !(view_ && view_->modalActive()) && t == Viewport::Tool::Select;
-  statusHints_->setText(QString("<b>Click</b> %1 &nbsp;&nbsp; %2<b>Right-drag</b> or <b>⌥-drag</b> Rotate View &nbsp;&nbsp; <b>Shift</b> + that Pan &nbsp;&nbsp; <b>Right-click</b> %3")
-                            .arg(left, selecting ? QString("<b>Drag</b> Box Select &nbsp;&nbsp; ") : QString(), right));
+  statusHints_->setText(QString("<b>Click</b> %1 &nbsp; %2<b>Right-drag</b> Rotate &nbsp; <b>Shift</b> Pan &nbsp; <b>Right-click</b> %3")
+                            .arg(left, selecting ? QString("<b>Drag</b> Box &nbsp; ") : QString(), right));
+  statusHints_->setToolTip("Rotate: right-drag, middle-drag or ⌥-drag · add Shift to pan · scroll to zoom · trackpad: two fingers rotate, pinch zooms");
 }
