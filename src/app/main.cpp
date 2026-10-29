@@ -323,6 +323,10 @@ static void dragFrom(QWidget* v, QPointF a, QPointF b) {
   QMouseEvent rel(QEvent::MouseButtonRelease, b, v->mapToGlobal(b), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
   QApplication::sendEvent(v, &rel);
 }
+#ifdef Q_OS_MACOS
+void quietMacBackground();  // QuietMac.mm
+#endif
+
 static int selftest(MainWindow& w, const QString& shotDir) {
   using namespace facet;
   QDir().mkpath(shotDir);
@@ -1798,6 +1802,37 @@ static int selftest(MainWindow& w, const QString& shotDir) {
     pw->deleteLater();
     QApplication::processEvents();
   }
+  {  // stones are solid in Solid / Material; Rendered runs the path tracer in the view, refining
+    v->viewFrom({0.3f, -1, 0.35f});
+    v->setShading(Viewport::Shading::Material);
+    waitIdle(w);
+    check(!v->gemsAsWire(), "stones draw as solids in Material shading (not wireframe)");
+    v->setShading(Viewport::Shading::Clay);
+    check(!v->gemsAsWire(), "stones draw as solids in Solid shading");
+    v->setShading(Viewport::Shading::Studio);
+    QElapsedTimer t;
+    t.start();
+    while (v->livePasses() < 6 && t.elapsed() < 30000) { v->update(); QApplication::processEvents(QEventLoop::AllEvents, 50); }
+    auto* live = v->findChild<QLabel*>("liveRender");
+    QImage img = live ? live->pixmap().toImage() : QImage();
+    int lo = 255, hi = 0;
+    for (int y = 0; y < img.height(); y += 7) for (int x = 0; x < img.width(); x += 7) { const int g = qGray(img.pixel(x, y)); lo = std::min(lo, g); hi = std::max(hi, g); }
+    std::printf("    rendered view: %d passes in %lld ms, grey %d..%d\n", v->livePasses(), t.elapsed(), lo, hi);
+    check(live && live->isVisible() && v->livePasses() >= 6 && hi - lo > 40, "Rendered shading shows the live path-traced picture in the view");
+    if (live) live->grab().save(shotDir + "/rendered-view.png");
+    v->orbitBy(40, 0);
+    waitIdle(w);
+    t.restart();
+    while (v->livePasses() < 6 && t.elapsed() < 30000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    const QImage after = live ? live->pixmap().toImage() : QImage();
+    int changed = 0;
+    for (int y = 0; y < std::min(img.height(), after.height()); y += 7)
+      for (int x = 0; x < std::min(img.width(), after.width()); x += 7) changed += std::abs(qGray(img.pixel(x, y)) - qGray(after.pixel(x, y))) > 30;
+    check(changed > 20, "orbiting renders the new angle");
+    v->setShading(Viewport::Shading::Material);
+    waitIdle(w);
+    check(live && !live->isVisible(), "leaving Rendered shading removes the picture");
+  }
   d->select(QString::fromStdString(ring.id));
   w.editSelected();
   v->viewFrom({0.3f, -1, 0.35f});
@@ -2306,7 +2341,12 @@ int main(int argc, char** argv) {
       return false;
     }
   };
-  if (cli.isSet(quietOpt)) app.installEventFilter(new Invisible);
+  if (cli.isSet(quietOpt)) {
+    app.installEventFilter(new Invisible);
+#ifdef Q_OS_MACOS
+    quietMacBackground();
+#endif
+  }
   const bool automated = cli.isSet(selftestOpt) || cli.isSet(auditOpt) || cli.isSet(shot) || cli.isSet(smokeOpt) || cli.isSet(perfOpt) || cli.isSet(renderOpt);
   QTemporaryDir settingsDir;
   if (automated) {  // tests never read or change the user's preferences (process limits, saved styles)

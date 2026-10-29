@@ -1,5 +1,9 @@
 #include "Viewport.h"
 
+#include <QSettings>
+
+#include "LiveRender.h"
+
 #include <QLabel>
 #include <QRubberBand>
 
@@ -84,6 +88,49 @@ QString Viewport::cplane() const {
   if (ay >= 0.85f) return "front";
   if (ax >= 0.85f) return "right";
   return "top";  // perspective: draw on the ground plane like Rhino
+}
+
+void Viewport::updateLive() {
+  auto res = doc_->resultPtr();
+  if (shading_ != Shading::Studio || print_ || !res || res->parts.empty()) {
+    if (live_ && !rtKey_.isEmpty()) { live_->stop(); rtView_->hide(); rtKey_.clear(); rtPass_ = 0; }
+    return;
+  }
+  const QVector3D e = eye();
+  const QString key = QString("%1 %2 %3 %4 %5 %6 %7").arg(e.x()).arg(e.y()).arg(e.z()).arg(target_.x()).arg(target_.y()).arg(target_.z()).arg(width()) +
+                      QString(" %1 %2").arg(height()).arg(quintptr(res.get()));
+  if (key == rtKey_) return;
+  rtKey_ = key;
+  if (!live_) {
+    live_ = new LiveRender(this);
+    rtView_ = new QLabel(this);
+    rtView_->setObjectName("liveRender");
+    rtView_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    connect(live_, &LiveRender::frame, this, [this](const QImage& img, int pass) {
+      const qreal dpr = devicePixelRatioF();
+      QPixmap pm = QPixmap::fromImage(img.scaled(size() * dpr, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+      pm.setDevicePixelRatio(dpr);
+      rtView_->setGeometry(rect());
+      rtView_->setPixmap(pm);
+      rtView_->lower();  // gem labels, dimensions and the legend stay readable on top
+      rtView_->show();
+      rtPass_ = pass;
+    });
+  }
+  if (rtFor_ != res.get()) { rtScene_ = facet::render::buildScene(*res); rtFor_ = res.get(); }
+  facet::render::Settings s;
+  // half the view's pixels: the first passes arrive at once, and the view's own scaling smooths the rest
+  s.width = std::max(32, width() / 2);
+  s.height = std::max(24, height() / 2);
+  s.samples = 1024;
+  const int st = QSettings().value("render/studio", 0).toInt();
+  s.studio = st == 1 ? facet::render::Studio::Black : st == 2 ? facet::render::Studio::Warm : facet::render::Studio::White;
+  s.eye = {e.x(), e.y(), e.z()};
+  s.target = {target_.x(), target_.y(), target_.z()};
+  if (std::fabs(pitch_) > 89.5f) s.up = {-std::cos(qDegreesToRadians(yaw_)), -std::sin(qDegreesToRadians(yaw_)), 0};
+  s.fovY = 30.0;
+  rtPass_ = 0;
+  live_->start(rtScene_, s);
 }
 
 void Viewport::releaseResources() {
@@ -411,6 +458,7 @@ QPointF Viewport::project(const V3& p) const {
 }
 
 void Viewport::render(QRhiCommandBuffer* cb) {
+  updateLive();
   {  // the gizmo and the view's name follow the camera
     const QVector4D cam(yaw_, pitch_, dist_, parallel_ ? 1.f : 0.f);
     if (cam != lastCam_) { lastCam_ = cam; QMetaObject::invokeMethod(this, [this] { emit cameraChanged(); }, Qt::QueuedConnection); }
@@ -465,7 +513,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
   cb->setViewport(QRhiViewport(0, 0, s.width(), s.height()));
   cb->setGraphicsPipeline(meshPipe_.get());
   for (auto& d : draws_) {
-    if (d.kind == 2 || d.kind == 4 || d.kind == 5 || d.kind == 6 || !d.vertices || (d.kind == 1 && gemWire_)) continue;
+    if (d.kind == 2 || d.kind == 4 || d.kind == 5 || d.kind == 6 || !d.vertices || (d.kind == 1 && gemsAsWire())) continue;
     if (d.kind == 0 && (shading_ == Shading::Wireframe || shading_ == Shading::Ghosted)) continue;  // metal: edges only, or see-through below
     if (d.kind == 0 && thickMap_) continue;  // drawn coloured by thickness below
     cb->setShaderResources(d.srb.get());
@@ -502,7 +550,7 @@ void Viewport::render(QRhiCommandBuffer* cb) {
     cb->draw(quint32(d.vertices));
   };
   if (!studio && gridOn_) for (auto& g : grid_) drawLines(g);
-  for (auto& d : draws_) if ((d.kind == 2 && !print_) || d.kind == 5 || (d.kind == 4 && gemWire_)) drawLines(d);
+  for (auto& d : draws_) if ((d.kind == 2 && !print_) || d.kind == 5 || (d.kind == 4 && gemsAsWire())) drawLines(d);
   if (!ov.empty()) {
     cb->setGraphicsPipeline(overlayPipe_.get());
     cb->setShaderResources(overlaySrb_.get());

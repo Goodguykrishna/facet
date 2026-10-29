@@ -15,6 +15,8 @@
 
 class QRubberBand;
 class QLabel;
+class LiveRender;
+namespace facet::render { class Scene; }
 
 namespace facet { class Bvh; }
 
@@ -28,12 +30,15 @@ class Viewport : public QRhiWidget {
   explicit Viewport(Document* doc, QWidget* parent = nullptr);
   void setShading(Shading s) { if (s != shading_) dirty_ = true; shading_ = s; update(); }  // dirty: the metal's edges are built only for the modes that show them
   Shading shading() const { return shading_; }
+  int livePasses() const { return rtPass_; }  // Rendered shading: passes shown so far (0 = not rendering)
   /** MatrixGold: the objects under the mouse in Dynamic Commands glow cyan in the view. */
   void setHover(const QStringList& ids) { if (ids != hoverIds_) { hoverIds_ = ids; update(); } }
   QStringList hover() const { return hoverIds_; }
   /** MatrixGold-style "hollow" stones: facet edges as lines instead of a filled stone (picking unchanged). */
   void setGemWire(bool on) { gemWire_ = on; update(); }
   bool gemWire() const { return gemWire_; }
+  /** Stones follow the shading: facet lines in Wireframe and X-ray (or when the overlay asks), real stones otherwise. */
+  bool gemsAsWire() const { return gemWire_ || shading_ == Shading::Wireframe || shading_ == Shading::Ghosted; }
   void frameAll();
   void viewFrom(QVector3D dir);
   bool ready() const { return uploadedOnce_; }
@@ -186,7 +191,7 @@ class Viewport : public QRhiWidget {
   std::shared_ptr<const facet::Result> shown_;
   bool dirty_ = true, uploadedOnce_ = false;
   Shading shading_ = Shading::Material;
-  bool gemWire_ = true;
+  bool gemWire_ = false;
   QStringList hoverIds_;
 
   // camera (turntable around target, Z up)
@@ -214,6 +219,14 @@ class Viewport : public QRhiWidget {
   bool captureXforms();
   bool boxing_ = false;
   bool showBox_ = true, gemLabels_ = false, gemGuides_ = false, print_ = false;
+  // Rendered shading: the path tracer's picture over the view, restarted when the camera or the design changes
+  void updateLive();
+  LiveRender* live_ = nullptr;
+  QLabel* rtView_ = nullptr;
+  QString rtKey_;
+  std::shared_ptr<const facet::render::Scene> rtScene_;
+  const void* rtFor_ = nullptr;  // the result rtScene_ was built from
+  int rtPass_ = 0;
   bool thickMap_ = false;
   double thickMin_ = 0.8, thinnest_ = 0;
   std::unique_ptr<QRhiGraphicsPipeline> thickPipe_;

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(Facet VERSION 0.7.0 LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -105,6 +108,8 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
   src/app/Areas.cpp
   src/app/BlenderUI.cpp
   src/app/MainWindowBlender.cpp
+  src/app/LiveRender.cpp
+  $<$<PLATFORM_ID:Darwin>:src/app/QuietMac.mm>
   src/app/Perf.cpp
   src/app/Ribbon.cpp
   src/app/Panels.cpp
@@ -115,6 +120,9 @@ qt_add_executable(Facet MACOSX_BUNDLE WIN32
 if(WIN32)
   target_sources(Facet PRIVATE src/app/facet.rc)  # the logo as the .exe icon
   target_link_libraries(Facet PRIVATE psapi)      # memory figures for --perf
+endif()
+if(APPLE)
+  target_link_libraries(Facet PRIVATE "-framework AppKit")
 endif()
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)

@@ -178,8 +178,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
   g->addRow("Projects folder", projRow);
   // Display
   QFormLayout* d = page("Display");
-  auto* wire = new QCheckBox("Show stones as wireframe (see-through), like MatrixGold");
-  wire->setChecked(s.value("display/gemWire", true).toBool());
+  auto* wire = new QCheckBox("Always show stones as wireframe (otherwise they follow the 3D view's shading)");
+  wire->setChecked(s.value("display/gemsWireOverlay", false).toBool());
   d->addRow("Gems", wire);
   auto* look = new QComboBox;
   look->addItem("Same as the system", "system");
@@ -279,7 +279,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, const QString& openTab) : 
     s.setValue("prefs/defaultRegion", region->currentData());
     s.setValue("prefs/defaultMetal", metal->currentData());
     if (!projPath->text().trimmed().isEmpty()) s.setValue("prefs/projectsFolder", projPath->text().trimmed());
-    s.setValue("display/gemWire", wire->isChecked());
+    s.setValue("display/gemsWireOverlay", wire->isChecked());
     s.setValue("prefs/startFolded", folded->isChecked());
     s.setValue("prefs/appearance", look->currentData());
     s.setValue("prefs/uiScale", uiScale->currentData());

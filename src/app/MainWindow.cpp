@@ -141,7 +141,7 @@ QWidget* MainWindow::buildViewports() {
 
 Viewport* MainWindow::makeView() {
   auto* v = new Viewport(doc_);
-  v->setGemWire(QSettings().value("display/gemWire", true).toBool());
+  v->setGemWire(QSettings().value("display/gemsWireOverlay", false).toBool());  // off: stones follow the shading
   if (view_) v->copySettings(*view_);  // a new area works like the one it came from
   else v->setWallLimit(production_ ? production_->rules().minWall : 0.6);
   wireViewport(v);
@@ -503,9 +503,9 @@ MainWindow::MainWindow() : doc_(new Document(this)) {
   gemWireBox_ = new QCheckBox("Gems as wireframe");
   gemWireBox_->setObjectName("aidCheck");
   gemWireBox_->setToolTip("Show stones as their facet edges (see-through, like MatrixGold), or as shaded stones");
-  gemWireBox_->setChecked(QSettings().value("display/gemWire", true).toBool());
+  gemWireBox_->setChecked(QSettings().value("display/gemsWireOverlay", false).toBool());
   connect(gemWireBox_, &QCheckBox::toggled, this, [this](bool on) {
-    QSettings().setValue("display/gemWire", on);
+    QSettings().setValue("display/gemsWireOverlay", on);
     for (auto* v : views_) v->setGemWire(on);
   });
   auto* gwRow = new QHBoxLayout;
@@ -797,7 +797,7 @@ bool MainWindow::defaultFolded() const {
 void MainWindow::applySettings() {
   doc_->setNewNodeDefaults({{"metal", prefs::defaultMetal().toStdString()}, {"region", prefs::defaultRegion().toStdString()}});
   doc_->enableRecovery(Document::defaultRecoveryDir(), prefs::autosaveMinutes() * 60000);
-  if (gemWireBox_) gemWireBox_->setChecked(QSettings().value("display/gemWire", true).toBool());
+  if (gemWireBox_) gemWireBox_->setChecked(QSettings().value("display/gemsWireOverlay", false).toBool());
   if (metalTable_) refreshProduction();
   if (status_) refreshStatus();
   prefs::applyKeys(this);  // the user's shortcuts (Settings ▸ Keys)
