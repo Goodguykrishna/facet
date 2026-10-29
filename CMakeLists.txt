@@ -119,7 +119,7 @@ endif()
 target_link_libraries(Facet PRIVATE facet_core Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Concurrent Qt6::Svg Qt6::PrintSupport)
 file(GLOB ICON_SVGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons/*.svg)
 qt_add_resources(Facet "icons" PREFIX "/" BASE src/app FILES ${ICON_SVGS})
-qt_add_resources(Facet "docs" PREFIX "/" BASE src/app FILES src/app/guide.html)
+qt_add_resources(Facet "docs" PREFIX "/" BASE src/app FILES src/app/guide.html src/app/splash.png)  # splash: a Facet ring rendered by Facet
 file(GLOB ICON_PNGS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/app/icons3d/*.png)  # rendered by Facet --icons
 qt_add_resources(Facet "icons3d" PREFIX "/" BASE src/app FILES ${ICON_PNGS})
 qt_add_shaders(Facet "shaders" PREFIX "/" BASE src/app FILES

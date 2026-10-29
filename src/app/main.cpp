@@ -242,6 +242,13 @@ QScrollBar:horizontal { background: transparent; height: 8px; }
 QScrollBar::handle:horizontal { background: #545454; border-radius: 4px; min-width: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 
+/* splash (Blender's): picture on top, New File and Recent Files below */
+QWidget#splashCard { background: #181818; border: 1px solid #2d2d2d; border-radius: 8px; }
+QLabel#splashBanner { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QLabel#splashHeading { color: #989898; padding: 0 0 4px 4px; }
+QToolButton#splashItem { color: #e6e6e6; text-align: left; padding: 3px 4px; border-radius: 3px; background: transparent; }
+QToolButton#splashItem:hover { background: #4772b3; color: #fff; }
+
 /* pie menus */
 QPushButton#pieBtn { background: #181818; color: #d9d9d9; border: 1px solid #242424; border-radius: 12px; padding: 5px 14px; }
 QPushButton#pieBtn:hover { background: #4772b3; border-color: #4772b3; }
@@ -1363,6 +1370,23 @@ static int selftest(MainWindow& w, const QString& shotDir) {
         std::printf("    sidebar: %d command buttons%s; N toggled it %s\n", sideCmds, missing.isEmpty() ? "" : qPrintable(", missing: " + missing.join(", ")), toggled ? "off and on" : "NOT");
         check(missing.isEmpty() && toggled, "N sidebar: every MatrixGold command as a button, N shows / hides it");
       }
+      {  // Blender's splash: picture, New File templates, Recent Files; it closes
+        QStringList items;
+        bool banner = false;
+        QTimer::singleShot(300, [&] {
+          for (auto* d : QApplication::topLevelWidgets())
+            if (d->objectName() == "welcome" && d->isVisible()) {
+              for (auto* b : d->findChildren<QToolButton*>("splashItem")) items << b->text();
+              auto* l = d->findChild<QLabel*>("splashBanner");
+              banner = l && !l->pixmap().isNull();
+              if (!shotDir.isEmpty()) d->grab().save(shotDir + "/splash.png");
+              static_cast<QDialog*>(d)->reject();
+            }
+        });
+        w.showWelcome();
+        std::printf("    splash: %s\n", qPrintable(items.join(" · ")));
+        check(banner && items.contains("Halo Ring") && items.contains("Open…"), "Splash: a picture, New File templates and Open…, like Blender's");
+      }
       int loose = 0;
       for (auto* b : w.findChildren<QToolButton*>("quickBtn")) loose += b->isVisible();
       check(loose == 0, "no loose file / undo icons in the top bar");
@@ -2168,6 +2192,8 @@ int main(int argc, char** argv) {
   cli.addOption(samplesOpt);
   QCommandLineOption iconsOpt("icons", "Render the command icons with Facet's own builders and renderer into <dir>, then quit.", "dir");
   QCommandLineOption camOpt("camera", "Render camera as ex,ey,ez,tx,ty,tz in mm (with --render).", "eye,target");
+  QCommandLineOption sizeOpt("size", "Render size WxH in pixels (with --render).", "WxH", "900x900");
+  cli.addOption(sizeOpt);
   QCommandLineOption studioOpt("studio", "Render backdrop: white, black or warm (with --render).", "name", "white");
   cli.addOption(studioOpt);
   cli.addOption(camOpt);
@@ -2254,8 +2280,9 @@ int main(int argc, char** argv) {
     waitIdle(w);
     auto scene = facet::render::buildScene(w.document()->result());
     facet::render::Settings rs;
-    rs.width = 900;
-    rs.height = 900;
+    const QStringList wh = cli.value(sizeOpt).split('x');
+    rs.width = wh.size() == 2 ? std::clamp(wh[0].toInt(), 16, 4000) : 900;
+    rs.height = wh.size() == 2 ? std::clamp(wh[1].toInt(), 16, 4000) : 900;
     const QVector3D e = w.viewport()->cameraEye(), t = w.viewport()->cameraTarget();
     rs.eye = {e.x(), e.y(), e.z()};
     rs.target = {t.x(), t.y(), t.z()};

@@ -3638,61 +3638,112 @@ void MainWindow::showGuide() {
 }
 
 void MainWindow::showWelcome() {
-  QDialog d(this);
-  d.setWindowTitle("Welcome to Facet");
+  // Blender's splash: a picture on top, New File templates on the left, Recent Files on the right; a click
+  // anywhere else closes it
+  QDialog d(this, Qt::Popup | Qt::FramelessWindowHint);
   d.setObjectName("welcome");
-  auto* v = new QVBoxLayout(&d);
-  v->setContentsMargins(28, 24, 28, 22);
-  v->setSpacing(12);
-  auto* t = new QLabel("<span style='font-size:22px;font-weight:600'>Welcome to Facet</span><br><span style='color:#9a9aa2'>Jewellery CAD: MatrixGold's tools, Blender's keys.</span>");
-  v->addWidget(t);
-  auto* grid = new QGridLayout;
-  grid->setSpacing(8);
-  int i = 0;
-  for (auto [id, label] : std::vector<std::pair<QString, QString>>{{"blank", "Blank design"}, {"solitaire", "Solitaire ring"}, {"halo", "Halo ring"}, {"eternity", "Eternity band"},
-                                                                   {"pendant", "Pendant"}, {"stud", "Stud earring"}}) {
-    auto* b = new QPushButton(label);
-    b->setMinimumHeight(40);
-    connect(b, &QPushButton::clicked, &d, [this, &d, id] {
+  d.setAttribute(Qt::WA_TranslucentBackground);
+  auto* outer = new QVBoxLayout(&d);
+  outer->setContentsMargins(0, 0, 0, 0);
+  auto* card = new QWidget;
+  card->setObjectName("splashCard");
+  outer->addWidget(card);
+  auto* v = new QVBoxLayout(card);
+  v->setContentsMargins(0, 0, 0, 12);
+  v->setSpacing(10);
+  auto* banner = new QLabel;
+  banner->setObjectName("splashBanner");
+  QPixmap art(":/splash.png");
+  const qreal dpr = devicePixelRatioF();
+  art = art.scaled(QSize(520, 240) * dpr, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+  art.setDevicePixelRatio(dpr);
+  {  // the name and version on the picture, like Blender's
+    QPainter p(&art);
+    p.setRenderHint(QPainter::Antialiasing);
+    QFont f = font();
+    f.setPixelSize(26);
+    f.setWeight(QFont::DemiBold);
+    p.setFont(f);
+    p.setPen(QColor(240, 240, 240));
+    p.drawText(QRectF(18, 14, 300, 40), Qt::AlignLeft | Qt::AlignVCenter, "Facet");
+    f.setPixelSize(11);
+    f.setWeight(QFont::Normal);
+    p.setFont(f);
+    p.setPen(QColor(170, 170, 170));
+    p.drawText(QRectF(18, 44, 300, 18), Qt::AlignLeft | Qt::AlignVCenter, "Jewellery CAD");
+    p.drawText(QRectF(0, 240 - 24, 520 - 14, 18), Qt::AlignRight | Qt::AlignVCenter, QApplication::applicationVersion());
+  }
+  banner->setPixmap(art);
+  banner->setFixedSize(520, 240);
+  v->addWidget(banner);
+  auto* cols = new QHBoxLayout;
+  cols->setContentsMargins(16, 0, 16, 0);
+  cols->setSpacing(24);
+  auto column = [](const QString& title) {
+    auto* box = new QVBoxLayout;
+    box->setSpacing(1);
+    auto* t = new QLabel(title);
+    t->setObjectName("splashHeading");
+    box->addWidget(t);
+    return box;
+  };
+  auto item = [](const QIcon& icon, const QString& text, const QString& tip) {
+    auto* b = new QToolButton;
+    b->setObjectName("splashItem");
+    b->setIcon(icon);
+    b->setText(text);
+    b->setToolTip(tip);
+    b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    b->setIconSize(QSize(14, 14));
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    return b;
+  };
+  QVBoxLayout* left = column("New File");
+  for (auto [id, label] : std::vector<std::pair<QString, QString>>{{"blank", "General (empty)"}, {"solitaire", "Solitaire Ring"}, {"halo", "Halo Ring"},
+                                                                   {"eternity", "Eternity Band"}, {"pendant", "Pear Pendant"}, {"stud", "Stud Earring"}}) {
+    auto* b = item(svgIcon(id == "blank" ? "file" : "circle", QColor(200, 200, 200)), label, "Start a new design from this template");
+    connect(b, &QToolButton::clicked, &d, [this, &d, id = id] {
       d.accept();
-      if (id != "blank") doc_->newFromTemplate(id.toStdString());
+      if (id == "blank") runCommand("new");
+      else doc_->newFromTemplate(id.toStdString());
     });
-    grid->addWidget(b, i / 3, i % 3);
-    i++;
+    left->addWidget(b);
   }
-  v->addLayout(grid);
+  left->addSpacing(6);
+  auto* open = item(svgIcon("folder", QColor(200, 200, 200)), "Open…", "Open a .facet design");
+  connect(open, &QToolButton::clicked, &d, [this, &d] { d.accept(); openFile(); });
+  left->addWidget(open);
+  left->addStretch();
+  QVBoxLayout* right = column("Recent Files");
   const QStringList rec = recentFiles();
-  if (!rec.isEmpty()) {
-    auto* rl = new QLabel("RECENT");
-    rl->setObjectName("section");
-    v->addWidget(rl);
-    for (int k = 0; k < std::min<int>(4, int(rec.size())); k++) {
-      auto* b = new QPushButton(QFileInfo(rec[k]).fileName());
-      b->setToolTip(rec[k]);
-      b->setObjectName("linkBtn");
-      connect(b, &QPushButton::clicked, &d, [&d, f = rec[k]] { d.accept(); MainWindow::openPath(f); });
-      v->addWidget(b);
-    }
+  for (int k = 0; k < std::min<int>(8, int(rec.size())); k++) {
+    auto* b = item(svgIcon("file", QColor(200, 200, 200)), QFileInfo(rec[k]).completeBaseName(), rec[k]);
+    connect(b, &QToolButton::clicked, &d, [&d, f = rec[k]] { d.accept(); MainWindow::openPath(f); });
+    right->addWidget(b);
   }
-  auto* tips = new QLabel("<b>Start:</b> pick a template, or a command on the ribbon (Gems, Settings, Tools…).<br>"
-                          "<b>Edit:</b> click an object, change it in Properties; F5 / Tab reopens its command; Enter accepts, Esc cancels.<br>"
-                          "<b>Select:</b> Shift-click adds, ⌘-drag draws a box, ⌘A selects all.<br>"
-                          "<b>Move:</b> G / R / S then X / Y / Z and a number, or drag the gumball.<br>"
-                          "<b>View:</b> drag to orbit, Shift-drag to pan, scroll or pinch to zoom, F frames everything.<br>"
-                          "<b>Render:</b> F12 for a photo of the piece. The full guide is under Help.");
-  tips->setWordWrap(true);
-  tips->setObjectName("hint");
-  v->addWidget(tips);
-  auto* row = new QHBoxLayout;
+  if (rec.isEmpty()) {
+    auto* none = new QLabel("No recent designs yet");
+    none->setObjectName("hint");
+    right->addWidget(none);
+  }
+  right->addStretch();
+  cols->addLayout(left, 1);
+  cols->addLayout(right, 1);
+  v->addLayout(cols);
+  auto* foot = new QHBoxLayout;
+  foot->setContentsMargins(16, 4, 16, 0);
   auto* again = new QCheckBox("Show at startup");
   again->setChecked(QSettings().value("prefs/showWelcome", true).toBool());
   connect(again, &QCheckBox::toggled, &d, [](bool on) { QSettings().setValue("prefs/showWelcome", on); });
-  row->addWidget(again);
-  row->addStretch();
-  auto* close = new QPushButton("Close");
-  connect(close, &QPushButton::clicked, &d, &QDialog::reject);
-  row->addWidget(close);
-  v->addLayout(row);
+  foot->addWidget(again);
+  foot->addStretch();
+  auto* guide = item({}, "Facet Guide", "How Facet works: Blender's keys, MatrixGold's tools");
+  guide->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  connect(guide, &QToolButton::clicked, &d, [this, &d] { d.accept(); showGuide(); });
+  foot->addWidget(guide);
+  v->addLayout(foot);
+  d.adjustSize();
+  d.move(geometry().center() - QPoint(d.width() / 2, d.height() / 2));
   d.exec();
 }
 
