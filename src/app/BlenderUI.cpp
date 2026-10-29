@@ -4,6 +4,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
+#include <QHBoxLayout>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -263,6 +265,45 @@ void SideBar::setCurrent(const QString& tab) {
   for (int i = 0; i < tabs_->count(); i++) if (tabs_->tabText(i) == tab) tabs_->setCurrentIndex(i);
 }
 QString SideBar::current() const { return tabs_->tabText(tabs_->currentIndex()); }
+
+// ---------------------------------------------------------------- command banner
+
+CommandBanner::CommandBanner(QWidget* parent) : QWidget(parent) {
+  setObjectName("commandBanner");
+  setAttribute(Qt::WA_StyledBackground);
+  auto* h = new QHBoxLayout(this);
+  h->setContentsMargins(14, 7, 8, 7);
+  h->setSpacing(10);
+  text_ = new QLabel;
+  text_->setObjectName("bannerText");
+  text_->setTextFormat(Qt::RichText);
+  text_->setMaximumWidth(620);
+  text_->setWordWrap(true);
+  h->addWidget(text_);
+  buttons_ = new QHBoxLayout;
+  buttons_->setSpacing(6);
+  h->addLayout(buttons_);
+  hide();
+}
+
+QSize CommandBanner::sizeHint() const { return QWidget::sizeHint().boundedTo(QSize(900, 120)); }
+
+void CommandBanner::show(const QString& html, const std::vector<std::pair<QString, std::function<void()>>>& buttons) {
+  while (auto* it = buttons_->takeAt(0)) { if (it->widget()) { it->widget()->hide(); it->widget()->deleteLater(); } delete it; }
+  if (html.isEmpty()) { hide(); return; }
+  text_->setText(html);
+  for (auto& [label, fn] : buttons) {
+    auto* b = new QPushButton(label);
+    b->setObjectName(label.startsWith("Cancel") ? "bannerCancel" : label.startsWith("Done") || label.startsWith("Accept") ? "bannerDone" : "bannerBtn");
+    b->setFocusPolicy(Qt::NoFocus);  // the view keeps the keyboard (Enter, Esc, typed values)
+    connect(b, &QPushButton::clicked, this, [fn = fn] { fn(); });
+    buttons_->addWidget(b);
+  }
+  adjustSize();
+  QWidget::show();
+  raise();
+  if (parentWidget()) QMetaObject::invokeMethod(parentWidget(), "update");
+}
 
 // ---------------------------------------------------------------- shading icons
 

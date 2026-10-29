@@ -87,5 +87,19 @@ class SideBar : public QWidget {
   QStackedWidget* stack_;
 };
 
+/** Top centre of a 3D view while a command needs you: what to do now, and Done / Cancel (or the commands that
+    would make what it needs). Hidden when nothing is asked. */
+class CommandBanner : public QWidget {
+  Q_OBJECT
+ public:
+  explicit CommandBanner(QWidget* parent = nullptr);
+  void show(const QString& html, const std::vector<std::pair<QString, std::function<void()>>>& buttons);
+  QSize sizeHint() const override;
+
+ private:
+  QLabel* text_;
+  class QHBoxLayout* buttons_;
+};
+
 /** Blender's four shading buttons: 0 wireframe, 1 solid, 2 material preview, 3 rendered. */
 QIcon shadingIcon(int kind);

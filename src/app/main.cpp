@@ -157,6 +157,15 @@ QToolButton#toolBtn:hover { background: #3a3a3a; }
 QToolButton#toolBtn:checked { background: #4772b3; }
 QLabel#viewInfo { color: #e6e6e6; font-size: 12px; background: transparent; }
 
+/* the command banner: what the command in progress needs, top centre of the view */
+QWidget#commandBanner { background: rgba(24, 24, 26, 235); border: 1px solid #c9a24a; border-radius: 8px; }
+QLabel#bannerText { color: #f3e6c4; background: transparent; }
+QPushButton#bannerDone { background: #c9a24a; color: #141414; border: 0; font-weight: 600; padding: 4px 12px; }
+QPushButton#bannerDone:hover { background: #dcb65e; }
+QPushButton#bannerCancel { background: #3a3a3e; color: #e6e6e6; border: 0; padding: 4px 10px; }
+QPushButton#bannerBtn { background: #4a4a50; color: #fff; border: 0; padding: 4px 10px; }
+QPushButton#bannerBtn:hover { background: #5a5a62; }
+
 /* the N sidebar: pages of panels, tabs down its right edge */
 QWidget#sideBar { background: #303030; border-left: 1px solid #262626; }
 QStackedWidget#sideStack, QScrollArea#sidePage, QWidget#sidePageBody { background: #303030; }
@@ -249,6 +258,8 @@ QLabel#splashBanner { border-top-left-radius: 8px; border-top-right-radius: 8px;
 QLabel#splashHeading { color: #989898; padding: 0 0 4px 4px; }
 QToolButton#splashItem { color: #e6e6e6; text-align: left; padding: 3px 4px; border-radius: 3px; background: transparent; }
 QToolButton#splashItem:hover { background: #4772b3; color: #fff; }
+QWidget#splashRecover { background: #3a3220; border: 1px solid #6b5a2e; border-radius: 6px; }
+QPushButton#splashRecoverBtn { background: #c9a24a; color: #141414; border: 0; font-weight: 600; }
 
 /* pie menus */
 QPushButton#pieBtn { background: #181818; color: #d9d9d9; border: 1px solid #242424; border-radius: 12px; padding: 5px 14px; }
@@ -1371,6 +1382,35 @@ static int selftest(MainWindow& w, const QString& shotDir) {
         std::printf("    sidebar: %d command buttons%s; N toggled it %s\n", sideCmds, missing.isEmpty() ? "" : qPrintable(", missing: " + missing.join(", ")), toggled ? "off and on" : "NOT");
         check(missing.isEmpty() && toggled, "N sidebar: every MatrixGold command as a button, N shows / hides it");
       }
+      {  // a command that waits says so where the eyes are: a banner over the view, with the way out
+        auto banner = [&]() -> CommandBanner* { for (auto* b : w.findChildren<CommandBanner*>()) if (b->isVisible()) return b; return nullptr; };
+        auto bannerText = [&] { auto* b = banner(); auto* l = b ? b->findChild<QLabel*>("bannerText") : nullptr; return l ? l->text() : QString(); };
+        auto bannerButtons = [&] { QStringList t; if (auto* b = banner()) for (auto* p : b->findChildren<QPushButton*>()) if (p->isVisibleTo(b)) t << p->text(); return t; };
+        Document* d = w.document();
+        const QStringList all = [&] { QStringList l; for (auto& n : d->nodes()) l << QString::fromStdString(n.id); return l; }();
+        d->setVisible(all, false);  // no metal shown
+        waitIdle(w);
+        w.runCommand("gemsOnSurface");
+        QApplication::processEvents();
+        const QString noMetal = bannerText();
+        const QStringList fixes = bannerButtons();
+        std::printf("    Gems on Surface, no metal: banner '%s' buttons %s\n", qPrintable(QString(noMetal).remove(QRegularExpression("<[^>]*>")).left(70)), qPrintable(fixes.join(" | ")));
+        check(noMetal.contains("needs metal") && fixes.contains("Box"), "A command that can't start says why on the view, with buttons that make what it needs");
+        d->setVisible(all, true);
+        waitIdle(w);
+        w.runCommand("gemsOnSurface");
+        QApplication::processEvents();
+        const QString asks = bannerText();
+        const QStringList ways = bannerButtons();
+        if (!shotDir.isEmpty()) w.grab().save(shotDir + "/banner.png");
+        QPushButton* cancel = nullptr;
+        if (auto* b = banner()) for (auto* p : b->findChildren<QPushButton*>()) if (p->isVisibleTo(b) && p->text().startsWith("Cancel")) cancel = p;
+        if (cancel) cancel->click();
+        QApplication::processEvents();
+        std::printf("    Gems on Surface on a ring: banner buttons %s; after Cancel the tool is %s\n", qPrintable(ways.join(" | ")), w.viewport()->tool() == Viewport::Tool::Select ? "Select" : "still placing");
+        check(asks.contains("Click on the metal") && ways.size() == 2 && cancel && w.viewport()->tool() == Viewport::Tool::Select && !banner(),
+              "A waiting command's banner says what to click, Done and Cancel; Cancel ends it and the banner goes");
+      }
       {  // Blender's splash: picture, New File templates, Recent Files; it closes
         QStringList items;
         bool banner = false;
@@ -2225,8 +2265,13 @@ int main(int argc, char** argv) {
   // the checks still draw through the GPU (an off-screen platform has none), the windows just can't be seen
   struct Invisible : QObject {
     bool eventFilter(QObject* o, QEvent* e) override {
-      if (e->type() == QEvent::Show)
-        if (auto* wd = qobject_cast<QWidget*>(o); wd && wd->isWindow()) wd->setWindowOpacity(0.02);  // not 0: macOS lets clicks fall through a fully transparent window
+      // not 0: macOS lets clicks fall through a fully transparent window. Set again once macOS has made the real
+      // window (set at Show alone, it was lost and the test window showed fully)
+      if (e->type() == QEvent::Show || e->type() == QEvent::WindowActivate || e->type() == QEvent::Expose)
+        if (auto* wd = qobject_cast<QWidget*>(o); wd && wd->isWindow() && wd->windowOpacity() > 0.03) {
+          wd->setWindowOpacity(0.02);
+          QTimer::singleShot(0, wd, [wd] { wd->setWindowOpacity(0.02); });
+        }
       return false;
     }
   };
@@ -2248,30 +2293,13 @@ int main(int argc, char** argv) {
   if (cli.isSet(selOpt)) w.document()->select(cli.value(selOpt));
   if (cli.isSet(tabOpt)) if (auto* rb = w.findChild<Ribbon*>()) rb->setCurrentTab(cli.value(tabOpt));
   w.show();
-  // first start (and until switched off): the welcome screen with templates, recent designs and the main keys
-  if (!automated && cli.positionalArguments().isEmpty() && !cli.isSet(tplOpt) && QSettings().value("prefs/showWelcome", true).toBool())
-    QTimer::singleShot(400, &w, [&w] { w.showWelcome(); });
-  // Facet stopped unexpectedly last time: offer what it autosaved (not in the automated modes)
-  if (const QStringList orphans = Document::orphanedRecoveries(Document::defaultRecoveryDir()); !orphans.isEmpty() && !automated) {
-    QMessageBox box(QMessageBox::Warning, "Facet",
-                    orphans.size() == 1 ? "Facet closed unexpectedly. Recover the design that had unsaved changes?"
-                                        : QString("Facet closed unexpectedly. Recover the %1 designs that had unsaved changes?").arg(orphans.size()),
-                    QMessageBox::NoButton, &w);
-    auto* recover = box.addButton("Recover", QMessageBox::AcceptRole);
-    box.addButton("Not Now", QMessageBox::RejectRole);  // kept: offered again next launch
-    auto* discard = box.addButton("Delete", QMessageBox::DestructiveRole);
-    box.setDefaultButton(recover);
-    box.exec();
-    if (box.clickedButton() == recover) {
-      for (const QString& f : orphans) {
-        MainWindow* target = w.document()->nodes().empty() && !w.document()->dirty() ? &w : MainWindow::newWindow();
-        QString err;
-        if (!target->document()->openRecovery(f, &err)) QMessageBox::warning(target, "Facet", "Could not recover " + QFileInfo(f).fileName() + ": " + err);
-      }
-    } else if (box.clickedButton() == discard) {
-      for (const QString& f : orphans) QFile::remove(f);
-    }
-  }
+  // Facet stopped unexpectedly last time: what it autosaved is offered once, inside the splash (Blender's "Recover
+  // Last Session"), never as a second window fighting it. Without the splash, the question comes alone.
+  const QStringList orphans = automated ? QStringList() : Document::orphanedRecoveries(Document::defaultRecoveryDir());
+  const bool splash = !automated && cli.positionalArguments().isEmpty() && !cli.isSet(tplOpt) && QSettings().value("prefs/showWelcome", true).toBool();
+  w.setPendingRecovery(orphans);
+  if (splash) QTimer::singleShot(400, &w, [&w] { w.showWelcome(); });
+  else if (!orphans.isEmpty()) QTimer::singleShot(400, &w, [&w] { w.askRecovery(); });
   if (cli.isSet(selftestOpt)) return withRefused(selftest(w, cli.value(selftestOpt)));
   if (cli.isSet(perfOpt)) {
     w.resize(1440, 900);

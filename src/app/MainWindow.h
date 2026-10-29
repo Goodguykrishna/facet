@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QSet>
+#include <QTimer>
 #include <map>
 #include <optional>
 #include <string>
@@ -141,6 +142,10 @@ class MainWindow : public QMainWindow {
   static void openPath(const QString& file);  // open a design (Finder, drag & drop, Open Recent)
   void showGuide();
   void showWelcome();
+  /** Autosaved designs left by a crash: offered in the splash, or by askRecovery() when there's no splash. */
+  void setPendingRecovery(const QStringList& files) { pendingRecovery_ = files; }
+  void askRecovery();
+  void recoverFiles(const QStringList& files);
  protected:
   void dragEnterEvent(QDragEnterEvent* e) override;
   void dropEvent(QDropEvent* e) override;
@@ -217,6 +222,7 @@ class MainWindow : public QMainWindow {
   QWidget* promptBar_;
   QHBoxLayout* promptButtons_;
   QLineEdit* cmdLine_;
+  QStringList pendingRecovery_;
   QWidget* topBar_ = nullptr;
   class QHBoxLayout* topMenus_ = nullptr;
   class QHBoxLayout* wsSlot_ = nullptr;
@@ -227,6 +233,8 @@ class MainWindow : public QMainWindow {
   QLabel* statusHints_ = nullptr;
   std::vector<QPointer<class ToolStrip>> toolStrips_;
   std::vector<QPointer<class ViewInfo>> viewInfos_;
+  std::vector<QPointer<class CommandBanner>> banners_;
+  QTimer bannerTimer_;
   QString lastParam_;  // the value last changed: where a bare typed number goes
   const facet::ParamDef* primaryParam(const facet::Node& n) const;
   class QPlainTextEdit* cmdHistory_ = nullptr;

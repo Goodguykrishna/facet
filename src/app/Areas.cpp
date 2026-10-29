@@ -98,6 +98,8 @@ void ViewArea::setSidebar(QWidget* w) {
   placeOverlays();
 }
 
+void ViewArea::relayoutOverlays() { placeOverlays(); }
+
 void ViewArea::placeOverlays() {
   // over the view itself (not the header or the sidebar), each in its corner
   const QRect r = view_->geometry();
@@ -105,7 +107,8 @@ void ViewArea::placeOverlays() {
     if (!o.w) continue;
     o.w->adjustSize();
     const QSize s = o.w->size();
-    const int x = o.corner & Qt::AlignRight ? r.right() - s.width() - o.margin.x() + 1 : r.left() + o.margin.x();
+    const int x = o.corner & Qt::AlignHCenter ? r.left() + (r.width() - s.width()) / 2
+                : o.corner & Qt::AlignRight   ? r.right() - s.width() - o.margin.x() + 1 : r.left() + o.margin.x();
     const int y = o.corner & Qt::AlignBottom ? r.bottom() - s.height() - o.margin.y() + 1 : r.top() + o.margin.y();
     o.w->move(x, y);
     o.w->raise();

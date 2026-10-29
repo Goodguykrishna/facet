@@ -1478,6 +1478,23 @@ void MainWindow::setPrompt(const QString& text, const std::vector<std::pair<QStr
     promptButtons_->addWidget(b);
   }
   escBtn_->setVisible(!text.isEmpty() || !doc_->editing().isEmpty());
+  // the same words where the eyes are: a banner at the top of every 3D view
+  const bool waiting = pending_ || !doc_->editing().isEmpty() || (view_ && (view_->tool() != Viewport::Tool::Select || view_->modalActive()));
+  std::vector<std::pair<QString, std::function<void()>>> buttons;
+  for (auto& [label, cmd] : suggestions) buttons.push_back({label, [this, c = cmd] { runCommand(c); }});
+  if (waiting) {
+    buttons.push_back({doc_->editing().isEmpty() ? "Done  ⏎" : "Accept  ⏎", [this] { finishCommand(); }});
+    buttons.push_back({"Cancel  Esc", [this] { escape(); }});
+  }
+  const QString html = t.isEmpty() ? QString() : "<span style='font-size:13px'>" + t + "</span>";
+  for (auto& b : banners_) {
+    if (!b) continue;
+    b->show(html, buttons);
+    if (auto* a = qobject_cast<ViewArea*>(b->parentWidget())) a->relayoutOverlays();
+  }
+  // a message that asks nothing ("Finger size set to 9", "Select an object first") goes away by itself
+  bannerTimer_.stop();
+  if (!t.isEmpty() && !waiting) bannerTimer_.start(suggestions.empty() ? 3500 : 9000);
 }
 
 bool MainWindow::fits(const Node& n, const ParamDef& pd) const {
@@ -3646,6 +3663,30 @@ void MainWindow::showGuide() {
   d->show();
 }
 
+void MainWindow::recoverFiles(const QStringList& files) {
+  for (const QString& f : files) {
+    MainWindow* target = doc_->nodes().empty() && !doc_->dirty() ? this : MainWindow::newWindow();
+    QString err;
+    if (!target->document()->openRecovery(f, &err)) QMessageBox::warning(target, "Facet", "Could not recover " + QFileInfo(f).fileName() + ": " + err);
+  }
+}
+
+void MainWindow::askRecovery() {
+  if (pendingRecovery_.isEmpty()) return;
+  QMessageBox box(QMessageBox::Warning, "Facet",
+                  pendingRecovery_.size() == 1 ? "Facet closed unexpectedly. Recover the design that had unsaved changes?"
+                                               : QString("Facet closed unexpectedly. Recover the %1 designs that had unsaved changes?").arg(pendingRecovery_.size()),
+                  QMessageBox::NoButton, this);
+  auto* recover = box.addButton("Recover", QMessageBox::AcceptRole);
+  box.addButton("Discard", QMessageBox::DestructiveRole);
+  box.setDefaultButton(recover);
+  box.exec();
+  const QStringList f = pendingRecovery_;
+  pendingRecovery_.clear();
+  if (box.clickedButton() == recover) recoverFiles(f);
+  else for (const QString& x : f) QFile::remove(x);
+}
+
 void MainWindow::showWelcome() {
   // Blender's splash: a picture on top, New File templates on the left, Recent Files on the right; a click
   // anywhere else closes it
@@ -3685,6 +3726,27 @@ void MainWindow::showWelcome() {
   banner->setPixmap(art);
   banner->setFixedSize(520, 240);
   v->addWidget(banner);
+  if (!pendingRecovery_.isEmpty()) {  // a crash left unsaved work: say so first, one click either way
+    auto* rec = new QWidget;
+    rec->setObjectName("splashRecover");
+    auto* rh = new QHBoxLayout(rec);
+    rh->setContentsMargins(12, 8, 12, 8);
+    auto* msg = new QLabel(pendingRecovery_.size() == 1 ? QString("Facet closed unexpectedly. A design had unsaved changes.")
+                                                        : QString("Facet closed unexpectedly. %1 designs had unsaved changes.").arg(pendingRecovery_.size()));
+    msg->setWordWrap(true);
+    rh->addWidget(msg, 1);
+    auto* yes = new QPushButton("Recover");
+    yes->setObjectName("splashRecoverBtn");
+    auto* no = new QPushButton("Discard");
+    rh->addWidget(yes);
+    rh->addWidget(no);
+    connect(yes, &QPushButton::clicked, &d, [this, &d] { d.accept(); const QStringList f = pendingRecovery_; pendingRecovery_.clear(); recoverFiles(f); });
+    connect(no, &QPushButton::clicked, &d, [this, rec] { for (const QString& f : pendingRecovery_) QFile::remove(f); pendingRecovery_.clear(); rec->hide(); });
+    auto* wrap = new QHBoxLayout;
+    wrap->setContentsMargins(16, 0, 16, 0);
+    wrap->addWidget(rec);
+    v->addLayout(wrap);
+  }
   auto* cols = new QHBoxLayout;
   cols->setContentsMargins(16, 0, 16, 0);
   cols->setSpacing(24);

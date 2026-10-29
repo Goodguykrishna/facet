@@ -250,6 +250,14 @@ void MainWindow::decorateArea(ViewArea* a) {
   viewInfos_.push_back(info);
   a->addOverlay(info, Qt::AlignTop | Qt::AlignLeft, QPoint(54, 8));
   a->addOverlay(new NavGizmo(v), Qt::AlignTop | Qt::AlignRight, QPoint(10, 8));
+  auto* banner = new CommandBanner;  // what the command in progress needs, with Done / Cancel
+  banners_.push_back(banner);
+  a->addOverlay(banner, Qt::AlignTop | Qt::AlignHCenter, QPoint(0, 10));
+  banner->hide();
+  if (!bannerTimer_.isSingleShot()) {
+    bannerTimer_.setSingleShot(true);
+    connect(&bannerTimer_, &QTimer::timeout, this, [this] { for (auto& b : banners_) if (b) b->hide(); });
+  }
   connect(v, &Viewport::cameraChanged, this, &MainWindow::refreshViewInfo);
   // the N sidebar: the first view has it open, like Blender's default with an add-on's tab chosen
   auto* side = new SideBar;

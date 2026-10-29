@@ -30,6 +30,7 @@ class ViewArea : public QFrame {
   void addOverlay(QWidget* w, Qt::Alignment corner, QPoint margin);
   /** The N sidebar: a panel at the view's right edge, inside the area. */
   void setSidebar(QWidget* w);
+  void relayoutOverlays();  // after an overlay changed its size (the command banner)
   QWidget* sidebar() const { return sidebar_; }
 
  signals:
