@@ -13,3 +13,4 @@ release/
 build-rel
 build.noindex/
 dist/
+!src/app/splash.png
